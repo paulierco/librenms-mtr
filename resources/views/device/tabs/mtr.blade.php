@@ -142,6 +142,16 @@
             </select>
         </div>
 
+        <div class="mtr-field" style="width: 82px;">
+            <label for="mtr-autorefresh">Live <span id="mtr-auto-cd" style="font-weight: normal; color: #5cb85c;"></span></label>
+            <select id="mtr-autorefresh" class="form-control input-sm" title="Live continuous auto-refresh mode">
+                <option value="0">Off</option>
+                <option value="15">15s</option>
+                <option value="30">30s</option>
+                <option value="60">60s</option>
+            </select>
+        </div>
+
         <div class="mtr-field" style="flex-direction: row; align-items: center; gap: 6px; padding-bottom: 1px;">
             <button type="button" id="mtr-run-btn" class="btn btn-primary btn-sm">
                 <i class="fa fa-play"></i> Run MTR
@@ -1025,6 +1035,48 @@
 
     document.getElementById('mtr-run-btn').addEventListener('click', () => executeRun(false, null));
     document.getElementById('mtr-baseline-btn').addEventListener('click', () => executeRun(true, null));
+
+    // Live Continuous Auto-Refresh (Off / 15s / 30s / 60s)
+    const autoSel = document.getElementById('mtr-autorefresh');
+    const autoCd = document.getElementById('mtr-auto-cd');
+    let autoTimer = null;
+    let autoRemaining = 0;
+    let autoInFlight = false;
+
+    function stopAutoRefresh() {
+        if (autoTimer) {
+            clearInterval(autoTimer);
+            autoTimer = null;
+        }
+        if (autoCd) autoCd.textContent = '';
+    }
+
+    if (autoSel) {
+        autoSel.addEventListener('change', () => {
+            stopAutoRefresh();
+            const sec = Number(autoSel.value || 0);
+            if (sec <= 0) return;
+            autoRemaining = sec;
+            if (autoCd) autoCd.textContent = '(' + autoRemaining + 's)';
+            autoTimer = setInterval(async () => {
+                if (autoInFlight) return;
+                autoRemaining--;
+                if (autoRemaining <= 0) {
+                    autoInFlight = true;
+                    if (autoCd) autoCd.textContent = '(live)';
+                    try {
+                        await executeRun(false, null);
+                    } finally {
+                        autoInFlight = false;
+                        autoRemaining = Number(autoSel.value || 0);
+                        if (autoCd && autoRemaining > 0) autoCd.textContent = '(' + autoRemaining + 's)';
+                    }
+                } else if (autoCd) {
+                    autoCd.textContent = '(' + autoRemaining + 's)';
+                }
+            }, 1000);
+        });
+    }
 
     const vpToggle = document.getElementById('mtr-vpicker-toggle');
     const vpBar = document.getElementById('mtr-vpicker-bar');

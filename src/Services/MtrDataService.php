@@ -342,6 +342,129 @@ final class MtrDataService
         return $list;
     }
 
+    /**
+     * Build the list of Poller Mesh nodes with each poller's probeable IP/hostname.
+     *
+     * @param array<string, mixed>|null $settings
+     * @return array<int, array{id: string, name: string, host: string, is_local: bool}>
+     */
+    public function meshNodes(?array $settings = null): array
+    {
+        $cfg = $settings ?? SettingsStore::all();
+        $localHost = gethostname() ?: 'localhost';
+        $localIp = gethostbyname($localHost);
+        $localTarget = ($localIp !== $localHost && filter_var($localIp, FILTER_VALIDATE_IP) !== false && ! str_starts_with($localIp, '127.'))
+            ? $localIp
+            : $localHost;
+
+        $nodes = [[
+            'id' => 'local',
+            'name' => 'Local Poller ('.$localHost.')',
+            'host' => $localTarget,
+            'is_local' => true,
+        ]];
+
+        foreach ((array) ($cfg['vantages'] ?? []) as $v) {
+            if (! is_array($v) || empty($v['enabled'])) {
+                continue;
+            }
+            $host = (string) (parse_url((string) ($v['url'] ?? ''), PHP_URL_HOST) ?? '');
+            if ($host === '') {
+                continue;
+            }
+            $nodes[] = [
+                'id' => (string) $v['id'],
+                'name' => (string) $v['name'],
+                'host' => trim($host, '[]'),
+                'is_local' => false,
+            ];
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * Build an N x N Poller <-> Poller mesh matrix from recent snapshots.
+     *
+     * @param array<int, array{id: string, name: string, host: string, is_local: bool}> $nodes
+     * @return array<string, array<string, array<string, mixed>>>
+     */
+    public function buildMeshMatrix(array $nodes): array
+    {
+        $recent = $this->snapshots->listRecent(200);
+        $byHost = [];
+        foreach ($nodes as $n) {
+            $byHost[strtolower($n['host'])] = $n['id'];
+        }
+
+        $matrix = [];
+        foreach ($recent as $r) {
+            $srcId = (string) ($r['vantage_id'] ?? 'local');
+            $dstId = null;
+            $note = (string) ($r['note'] ?? '');
+            if (preg_match('/^mesh:([^->\s]+)->([^->\s]+)$/', $note, $m)) {
+                $srcId = $m[1];
+                $dstId = $m[2];
+            } else {
+                $tgt = strtolower(trim((string) ($r['target'] ?? '')));
+                if (isset($byHost[$tgt])) {
+                    $dstId = $byHost[$tgt];
+                }
+            }
+            if ($dstId === null || $dstId === $srcId) {
+                continue;
+            }
+            // listRecent is newest-first, so keep first match per (src, dst)
+            if (! isset($matrix[$srcId][$dstId])) {
+                $matrix[$srcId][$dstId] = $r;
+            }
+        }
+
+        return $matrix;
+    }
+
+    /**
+     * Run a single Poller -> Poller mesh MTR trace and store it tagged with `mesh:<src>-><dst>`.
+     *
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function runMeshPair(string $srcId, string $dstId, string $triggeredBy, array $options = []): array
+    {
+        if ($srcId === $dstId) {
+            throw new RuntimeException('Source and destination pollers must be different.');
+        }
+        $nodes = $this->meshNodes();
+        $nodeMap = [];
+        foreach ($nodes as $n) {
+            $nodeMap[$n['id']] = $n;
+        }
+        if (! isset($nodeMap[$srcId], $nodeMap[$dstId])) {
+            throw new RuntimeException('Unknown source or destination poller.');
+        }
+
+        $src = $nodeMap[$srcId];
+        $dst = $nodeMap[$dstId];
+        $trace = $this->runner->run($dst['host'], array_merge($options, ['vantage' => $srcId]));
+        $enriched = $this->enricher->enrich($trace['hops']);
+        $trace['hops'] = $enriched['hops'];
+        $trace['internal_count'] = $enriched['internal_count'];
+        $trace['isp_count'] = $enriched['isp_count'];
+
+        $snapshotId = $this->snapshots->save(
+            null,
+            "Mesh: {$src['name']} → {$dst['name']}",
+            $trace,
+            'manual',
+            $triggeredBy,
+            null,
+            "mesh:{$srcId}->{$dstId}"
+        );
+        $trace['snapshot_id'] = $snapshotId;
+
+        return $trace;
+    }
+
     public function snapshotStore(): SnapshotStore
     {
         return $this->snapshots;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0 — Live Continuous Auto-Refresh & Poller ↔ Poller Backbone Mesh
+- Added **Live Continuous Auto-Refresh** (`Off / 15s / 30s / 60s`) with countdown indicator and overlap protection on the device `MTR` tab.
+- Added **Poller ↔ Poller Backbone Mesh Matrix** (`/plugin/mtr/mesh`) to probe between all colocations / remote pollers (`Source → Destination` N × N grid) with per-pair **Probe** and parallel **Run Full Mesh** (`0% → 100%`) controls.
+
 ## 1.4.0 — Combined Path Topology, Hop × Time Heatmap, SLA Report & MTU/IPv4/IPv6
 - Added **Combined Multi-Vantage Path Topology** SVG graph on the device MTR tab (merges shared hops across all pollers into one directed graph).
 - Added **Hop × Time Latency & Loss Heatmap** SVG with automatic **Route / Path-Change** detection (`path_hash`) and visual change indicators.

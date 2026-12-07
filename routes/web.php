@@ -27,6 +27,12 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::get('/sla/export', [MtrOverviewController::class, 'exportSlaCsv'])
         ->name('sla.export');
 
+    Route::get('/mesh', [MtrOverviewController::class, 'mesh'])
+        ->name('mesh');
+
+    Route::post('/mesh/run', [MtrOverviewController::class, 'runMeshPair'])
+        ->name('mesh.run');
+
     Route::post('/run', [MtrOverviewController::class, 'runAdHoc'])
         ->name('run');
 

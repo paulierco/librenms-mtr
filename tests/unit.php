@@ -248,4 +248,14 @@ ok($localSla['samples'] === 2 && $localSla['healthy_pct'] === 50.0 && $localSla[
 $analytics = $store->deviceAnalytics(104, 'local', 20);
 ok(count($analytics['vantage_traces']) === 2 && count($analytics['heatmap_runs']) === 2 && $analytics['path_changes'] === 1, 'builds device analytics for topology graph and hop heatmap');
 
+// 17. Poller Mesh node extraction & N x N matrix mapping
+$svc = new MtrDataService(new MtrRunner(), new HopEnricher(), $store);
+$meshNodes = $svc->meshNodes(['vantages' => [
+    ['id' => 'poller2', 'name' => 'Poller2', 'url' => 'http://192.168.195.183:8765', 'enabled' => true],
+]]);
+ok(count($meshNodes) === 2 && $meshNodes[1]['host'] === '192.168.195.183', 'extracts remote poller host for mesh matrix');
+$store->save(null, 'Mesh: Local -> Poller2', $traceA, 'manual', 'admin', null, 'mesh:local->poller2');
+$meshMat = $svc->buildMeshMatrix($meshNodes);
+ok(isset($meshMat['local']['poller2']), 'maps mesh:<src>-><dst> snapshots into N x N poller mesh matrix');
+
 echo "\nAll {$passed} unit assertions passed.\n";

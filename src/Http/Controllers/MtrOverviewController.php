@@ -203,4 +203,40 @@ final class MtrOverviewController extends Controller
             fclose($out);
         }, "librenms-mtr-sla-{$days}d.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
+
+    public function mesh(MtrDataService $service): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $settings = SettingsStore::all();
+        $nodes = $service->meshNodes($settings);
+
+        return view('mtr::overview.mesh', [
+            'nodes' => $nodes,
+            'matrix' => $service->buildMeshMatrix($nodes),
+            'defaultProtocol' => (string) $settings['default_protocol'],
+            'defaultCount' => (int) $settings['default_count'],
+        ]);
+    }
+
+    public function runMeshPair(Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $user = (string) ($request->user()?->username ?? 'user');
+        $src = trim((string) $request->input('src', ''));
+        $dst = trim((string) $request->input('dst', ''));
+
+        try {
+            $service->assertRateLimit($user);
+            $res = $service->runMeshPair($src, $dst, $user, [
+                'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
+                'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
+            ]);
+
+            return response()->json($res);
+        } catch (RuntimeException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        }
+    }
 }
