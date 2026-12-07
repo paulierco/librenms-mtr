@@ -3,6 +3,9 @@
 @section('title', 'MTR SLA & ISP Escalation Report')
 
 @section('content')
+<style>
+@media print { .mtr-no-print { display: none !important; } }
+</style>
 <div class="container-fluid" style="margin-top: 10px;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
         <div>
@@ -50,6 +53,9 @@
                         <th class="text-right">Max Loss</th>
                         <th class="text-right">Path Changes</th>
                         <th>Worst Status</th>
+                        @if (! empty($isAdmin))
+                            <th class="text-right mtr-no-print">Actions</th>
+                        @endif
                     </tr>
                 </thead>
                 <tbody>
@@ -85,13 +91,73 @@
                                 @endif
                             </td>
                             <td><span class="label {{ $wsCls }}">{{ strtoupper($ws) }}</span></td>
+                            @if (! empty($isAdmin))
+                                <td class="text-right mtr-no-print" style="white-space: nowrap;">
+                                    @if ($ws !== 'healthy')
+                                        <button type="button"
+                                                class="btn btn-xs btn-warning sla-purge-btn"
+                                                data-mode="unhealthy"
+                                                data-device-id="{{ $r['device_id'] ?? '' }}"
+                                                data-target="{{ $r['target'] }}"
+                                                data-vantage="{{ $r['vantage_id'] }}"
+                                                data-label="{{ $r['device_hostname'] }} ({{ $r['vantage_name'] }})"
+                                                title="Remove only warning/degraded/unreachable samples">
+                                            <i class="fa fa-eraser"></i> Prune Bad
+                                        </button>
+                                    @endif
+                                    <button type="button"
+                                            class="btn btn-xs btn-danger sla-purge-btn"
+                                            data-mode="all"
+                                            data-device-id="{{ $r['device_id'] ?? '' }}"
+                                            data-target="{{ $r['target'] }}"
+                                            data-vantage="{{ $r['vantage_id'] }}"
+                                            data-label="{{ $r['device_hostname'] }} ({{ $r['vantage_name'] }})"
+                                            title="Reset all MTR history for this device & location">
+                                        <i class="fa fa-trash"></i> Reset
+                                    </button>
+                                </td>
+                            @endif
                         </tr>
                     @empty
-                        <tr><td colspan="12" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots recorded in the last {{ $days }} day(s).</td></tr>
+                        <tr><td colspan="{{ ! empty($isAdmin) ? 13 : 12 }}" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots recorded in the last {{ $days }} day(s).</td></tr>
                     @endforelse
                 </tbody>
             </table>
         </div>
     </div>
 </div>
+
+@if (! empty($isAdmin))
+<script>
+(function () {
+    document.querySelectorAll('.sla-purge-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const mode = btn.dataset.mode;
+            const label = btn.dataset.label || btn.dataset.target;
+            const msg = mode === 'all'
+                ? 'Reset ALL saved MTR snapshots for ' + label + '?'
+                : 'Remove all non-healthy (warning/degraded/unreachable) samples for ' + label + '?';
+            if (!window.confirm(msg)) return;
+            btn.disabled = true;
+            try {
+                const res = await fetch('{{ route('mtr_plugin.sla.purge') }}', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+                    body: JSON.stringify({
+                        device_id: btn.dataset.deviceId || null,
+                        target: btn.dataset.target,
+                        vantage_id: btn.dataset.vantage,
+                        mode: mode
+                    })
+                });
+                if (res.ok) window.location.reload();
+                else btn.disabled = false;
+            } catch (e) {
+                btn.disabled = false;
+            }
+        });
+    });
+})();
+</script>
+@endif
 @endsection

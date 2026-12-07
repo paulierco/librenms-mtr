@@ -208,7 +208,29 @@ final class MtrOverviewController extends Controller
             'vantageFilter' => $vantageFilter,
             'vantages' => $service->availableVantages($settings),
             'rows' => $service->snapshotStore()->buildSlaReport($days, $vantageFilter),
+            'isAdmin' => SettingsStore::isAdminUser($request->user()),
         ]);
+    }
+
+    public function purgeSla(Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        abort_unless(SettingsStore::isAdminUser($request->user()), 403);
+
+        $rawDev = $request->input('device_id');
+        $deviceId = ($rawDev !== null && $rawDev !== '' && is_numeric($rawDev)) ? (int) $rawDev : null;
+        $target = trim((string) $request->input('target', ''));
+        $vantageId = trim((string) $request->input('vantage_id', 'local'));
+        $mode = strtolower(trim((string) $request->input('mode', 'unhealthy')));
+        $onlyUnhealthy = ($mode !== 'all');
+
+        if ($deviceId === null && $target === '') {
+            return response()->json(['ok' => false, 'error' => 'Missing device_id or target.'], 422);
+        }
+
+        $deleted = $service->snapshotStore()->purgeForScope($deviceId, $target, $vantageId, $onlyUnhealthy);
+
+        return response()->json(['ok' => true, 'deleted' => $deleted]);
     }
 
     public function exportSlaCsv(Request $request, MtrDataService $service): StreamedResponse

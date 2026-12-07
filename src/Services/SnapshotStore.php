@@ -707,6 +707,61 @@ final class SnapshotStore
     }
 
     /**
+     * Purge snapshots for a specific (device or external target, vantage) scope.
+     * When $onlyUnhealthy is true, removes only warning/degraded/unreachable rows.
+     */
+    public function purgeForScope(?int $deviceId, string $target, string $vantageId, bool $onlyUnhealthy = false): int
+    {
+        if ($this->driver === 'json') {
+            $removed = 0;
+            $this->jsonMutate(static function (array &$data) use ($deviceId, $target, $vantageId, $onlyUnhealthy, &$removed): bool {
+                $before = count($data['rows']);
+                $data['rows'] = array_values(array_filter($data['rows'], static function (array $r) use ($deviceId, $target, $vantageId, $onlyUnhealthy): bool {
+                    $matchesVantage = (string) ($r['vantage_id'] ?? 'local') === $vantageId;
+                    $matchesTarget = $deviceId !== null
+                        ? (int) ($r['device_id'] ?? 0) === $deviceId
+                        : (empty($r['device_id']) && strtolower((string) ($r['target'] ?? '')) === strtolower($target));
+                    if (! $matchesVantage || ! $matchesTarget) {
+                        return true;
+                    }
+                    if ($onlyUnhealthy && (string) ($r['status'] ?? 'healthy') === 'healthy') {
+                        return true;
+                    }
+
+                    return false;
+                }));
+                $removed = $before - count($data['rows']);
+
+                return $removed > 0;
+            });
+
+            return $removed;
+        }
+
+        $pdo = $this->connect();
+        $where = ['vantage_id = :vantage'];
+        $params = [':vantage' => $vantageId];
+
+        if ($deviceId !== null) {
+            $where[] = 'device_id = :device_id';
+            $params[':device_id'] = $deviceId;
+        } else {
+            $where[] = 'device_id IS NULL';
+            $where[] = 'LOWER(target) = LOWER(:target)';
+            $params[':target'] = $target;
+        }
+
+        if ($onlyUnhealthy) {
+            $where[] = "status != 'healthy'";
+        }
+
+        $stmt = $pdo->prepare('DELETE FROM mtr_snapshots WHERE '.implode(' AND ', $where));
+        $stmt->execute($params);
+
+        return $stmt->rowCount();
+    }
+
+    /**
      * Compare two snapshots hop-by-hop (path divergence, latency delta, loss delta).
      *
      * @param array<string, mixed> $baseSnapshot

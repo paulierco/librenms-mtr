@@ -33,6 +33,9 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::get('/sla/export', [MtrOverviewController::class, 'exportSlaCsv'])
         ->name('sla.export');
 
+    Route::post('/sla/purge', [MtrOverviewController::class, 'purgeSla'])
+        ->name('sla.purge');
+
     Route::get('/mesh', [MtrOverviewController::class, 'mesh'])
         ->name('mesh');
 

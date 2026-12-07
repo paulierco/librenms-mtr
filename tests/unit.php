@@ -266,4 +266,10 @@ $exts = SettingsStore::sanitizeExternalTargets([
 ]);
 ok(count($exts) === 2 && $exts[0]['name'] === 'Microsoft 365' && $exts[0]['protocol'] === 'tcp' && $exts[1]['name'] === '1.1.1.1', 'sanitizes external targets and rejects unsafe targets');
 
+// 19. SLA Purge (prune unhealthy only vs full reset)
+$pruned = $store->purgeForScope(104, '10.42.100.1', 'local', true);
+ok($pruned === 1 && count($store->listForDevice(104)) === 2, 'prunes only unhealthy samples for (device, vantage)');
+$reset = $store->purgeForScope(104, '10.42.100.1', 'hkg-01', false);
+ok($reset === 1 && count($store->listForDevice(104)) === 1, 'resets all samples for a specific (device, vantage)');
+
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.2 — SLA Prune Bad Samples & Reset Actions
+- Added admin-only **Prune Bad** (deletes only warning/degraded/unreachable samples so healthy history stays intact) and **Reset** (clears all samples for a specific device & location) buttons directly on the SLA Report page (`/plugin/mtr/sla`).
+
 ## 1.6.1 — Smooth Overall Progress on Run All Listed
 - Wired per-row progress callbacks into the Fleet Overview **Run All Listed** button so the total percentage updates smoothly alongside the active row (e.g., `46% (1/1)` instead of staying at `0%` until row completion).
 
