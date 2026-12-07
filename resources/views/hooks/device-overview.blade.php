@@ -1,8 +1,23 @@
 @if (! empty($vantageTraces))
+@php
+    $latestRunAt = '';
+    foreach ($vantageTraces as $vt) {
+        $ts = (string) ($vt['captured_at'] ?? '');
+        if ($ts !== '' && ($latestRunAt === '' || $ts > $latestRunAt)) {
+            $latestRunAt = $ts;
+        }
+    }
+    $latestRunDisplay = $latestRunAt !== '' ? str_replace('T', ' ', substr($latestRunAt, 0, 19)) . ' UTC' : '';
+@endphp
 <div class="tw:mb-5 tw:rounded-lg tw:border tw:border-gray-300 tw:shadow-sm tw:dark:border-dark-gray-200">
     <div class="tw:px-4 tw:py-2.5 tw:bg-neutral-100 tw:border-b tw:border-gray-300 tw:text-neutral-700 tw:dark:bg-dark-gray-200 tw:dark:border-zinc-800 tw:dark:text-dark-white-200" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
         <strong><i class="fa fa-share-alt"></i> {{ count($vantageTraces) > 1 ? 'Combined Multi-Vantage Path Topology' : 'MTR Path Topology' }}</strong>
-        <a href="{{ $mtrUrl }}" style="font-size: 12px; font-weight: 600;">Open MTR Tab <i class="fa fa-arrow-right"></i></a>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            @if ($latestRunDisplay !== '')
+                <small style="font-family: monospace; font-size: 11px; opacity: 0.72;" title="Most recent MTR capture shown in this topology"><i class="fa fa-clock-o"></i> {{ $latestRunDisplay }}</small>
+            @endif
+            <a href="{{ $mtrUrl }}" style="font-size: 12px; font-weight: 600;">Open MTR Tab <i class="fa fa-arrow-right"></i></a>
+        </div>
     </div>
     <div class="tw:flex tw:min-w-0 tw:flex-col tw:bg-white tw:dark:bg-dark-gray-400">
         <div class="tw:px-4 tw:py-3" style="overflow-x: auto;">

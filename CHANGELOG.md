@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.1 — Last Capture Timestamp on Device Overview Topology Card
+- Added the most recent capture date & time (`YYYY-MM-DD HH:MM:SS UTC`) on the top right of the **Combined Multi-Vantage Path Topology** card on the Device Overview page.
+
 ## 2.1.0 — MTR Path Topology Card on Device Overview Page
 - Added native LibreNMS **`DeviceOverviewHook`** (`MtrDeviceOverviewHook` + `hooks/device-overview.blade.php`) that renders the **Combined Multi-Vantage Path Topology** SVG (with Last RTT `ms` under every hop and a quick **Open MTR Tab** link) directly on the Device **Overview** page right alongside plugin overview cards (between Semaphore Automation and Overall Traffic / Ports). Automatically hides itself on devices with no MTR captures yet.
 
