@@ -75,6 +75,7 @@ def build_mtr_argv(
     resolve_dns: bool = True,
     packet_size: int | None = None,
     ip_version: str = "auto",
+    tos: int = 0,
 ) -> list[str]:
     clean_target = validate_target(target)
     proto = protocol.lower().strip() if isinstance(protocol, str) else "icmp"
@@ -96,6 +97,9 @@ def build_mtr_argv(
     if packet_size is not None:
         psize = max(64, min(1500, int(packet_size)))
         argv.extend(["-s", str(psize)])
+    tos_val = max(0, min(255, int(tos or 0)))
+    if tos_val > 0:
+        argv.extend(["-Q", str(tos_val)])
     if proto == "tcp":
         argv.extend(["-T", "-P", str(tcp_port)])
     elif proto == "udp":
@@ -163,6 +167,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
                 resolve_dns=bool(req.get("resolve_dns", True)),
                 packet_size=int(psize_raw) if psize_raw is not None and str(psize_raw).strip() != "" else None,
                 ip_version=str(req.get("ip_version", "auto")),
+                tos=int(req.get("tos", 0) or 0),
             )
             timeout = max(5, min(120, int(req.get("timeout", 30))))
         except (ValueError, TypeError, json.JSONDecodeError) as exc:

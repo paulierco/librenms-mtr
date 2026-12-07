@@ -145,6 +145,17 @@
             </select>
         </div>
 
+        <div class="mtr-field" style="width: 98px;">
+            <label for="mtr-tos">QoS / DSCP</label>
+            <select id="mtr-tos" class="form-control input-sm" title="DSCP / ToS class (-Q) for QoS path comparison">
+                <option value="0">BE (CS0)</option>
+                <option value="184">EF (Voice)</option>
+                <option value="136">AF41 (Video)</option>
+                <option value="72">AF21 (Crit)</option>
+                <option value="32">CS1 (Bulk)</option>
+            </select>
+        </div>
+
         <div class="mtr-field" style="width: 82px;">
             <label for="mtr-autorefresh">Live <span id="mtr-auto-cd" style="font-weight: normal; color: #5cb85c;"></span></label>
             <select id="mtr-autorefresh" class="form-control input-sm" title="Live continuous auto-refresh mode">
@@ -290,6 +301,28 @@
                 <span id="mtr-path-changes-badge" class="mtr-badge mtr-badge-ok" style="font-size: 10px;">0 path changes</span>
             </div>
             <div id="mtr-heatmap-chart" style="overflow-x: auto;"></div>
+        </div>
+    </div>
+
+    {{-- Path Change History (Route-Flip Timeline) --}}
+    <div class="panel panel-default" id="mtr-path-history-panel" style="display: none;">
+        <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+            <span><strong><i class="fa fa-exchange"></i> Path Change History (Route-Flip Timeline)</strong></span>
+            <small style="opacity: 0.75;">Detected BGP / ISP hop transitions for this location</small>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-condensed table-hover" style="margin-bottom: 0; font-size: 12px;">
+                <thead>
+                    <tr>
+                        <th>Detected (UTC)</th>
+                        <th>Location</th>
+                        <th>Hop Transition(s)</th>
+                        <th class="text-right">RTT Impact</th>
+                        <th class="text-right">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="mtr-path-history-body"></tbody>
+            </table>
         </div>
     </div>
 
@@ -840,9 +873,45 @@
             const a = data.analytics;
             renderCombinedTopology(a.vantage_traces || []);
             renderHopHeatmap(a.heatmap_runs || [], Number(a.path_changes || 0));
+            renderPathChangeHistory(a.path_change_events || []);
             const show = (a.vantage_traces && a.vantage_traces.length >= 2) || (a.heatmap_runs && a.heatmap_runs.length >= 2);
             grid.style.display = show ? 'grid' : 'none';
         } catch (e) {}
+    }
+
+    function renderPathChangeHistory(events) {
+        const panel = document.getElementById('mtr-path-history-panel');
+        const tbody = document.getElementById('mtr-path-history-body');
+        if (!panel || !tbody) return;
+        if (!Array.isArray(events) || !events.length) {
+            panel.style.display = 'none';
+            return;
+        }
+        panel.style.display = 'block';
+        tbody.innerHTML = events.map(ev => {
+            const hopsHtml = (ev.changed_hops || []).map(ch =>
+                '<div><span class="label label-warning" style="font-size:10px;">#' + esc(ch.hop) + '</span> ' +
+                '<span class="mtr-mono" style="opacity:0.8;">' + esc(ch.from_host) + '</span> → ' +
+                '<strong class="mtr-mono">' + esc(ch.to_host) + '</strong></div>'
+            ).join('') || '<span style="opacity:0.7;">Hop sequence changed</span>';
+            const rttD = Number(ev.rtt_delta_ms || 0);
+            const rttCol = rttD > 10 ? '#d9534f' : (rttD < -5 ? '#5cb85c' : 'inherit');
+            return '<tr>' +
+                '<td class="mtr-mono">' + esc(String(ev.timestamp || '').slice(0, 19)) + '</td>' +
+                '<td>' + esc(ev.vantage_name || ev.vantage_id) + '</td>' +
+                '<td>' + hopsHtml + '</td>' +
+                '<td class="text-right mtr-mono" style="color:' + rttCol + ';font-weight:600;">' + (rttD >= 0 ? '+' : '') + rttD.toFixed(1) + ' ms</td>' +
+                '<td class="text-right"><button type="button" class="btn btn-xs btn-default mtr-flip-diff" data-base="' + esc(ev.prev_snapshot_id) + '" data-cmp="' + esc(ev.snapshot_id) + '"><i class="fa fa-exchange"></i> Diff</button></td>' +
+                '</tr>';
+        }).join('');
+        tbody.querySelectorAll('.mtr-flip-diff').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.getElementById('mtr-diff-base').value = btn.dataset.base;
+                document.getElementById('mtr-diff-compare').value = btn.dataset.cmp;
+                document.getElementById('mtr-diff-btn').click();
+                document.getElementById('mtr-diff-output')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            });
+        });
     }
 
     function renderTrace(trace, snapshotId) {
@@ -884,7 +953,8 @@
         kpiJit.style.color = jitVal > 10 ? '#f0ad4e' : '';
 
         document.getElementById('kpi-hops').textContent = (sum.hop_count || trace.hops.length) + ' (' + (trace.internal_count || 0) + ' Int / ' + (trace.isp_count || 0) + ' ISP)';
-        document.getElementById('mtr-meta-label').textContent = (trace.vantage_name || 'local') + ' → ' + (trace.target || '') + ' · ' + String(trace.protocol || 'icmp').toUpperCase() + ' · ' + (trace.captured_at || '');
+        const dscpPart = Number(trace.tos || 0) > 0 ? (' · ' + (trace.dscp_label || ('ToS ' + trace.tos))) : '';
+        document.getElementById('mtr-meta-label').textContent = (trace.vantage_name || 'local') + ' → ' + (trace.target || '') + ' · ' + String(trace.protocol || 'icmp').toUpperCase() + dscpPart + ' · ' + (trace.captured_at || '');
 
         const expWrap = document.getElementById('mtr-export-links');
         if (snapshotId) {
@@ -923,7 +993,9 @@
         tbody.innerHTML = currentSnapshots.map(s => {
             const isBase = Number(s.is_baseline) === 1;
             const badge = isBase ? '<span class="label label-primary">Baseline</span>'
-                : (s.trigger_type === 'alert' ? '<span class="label label-danger">Alert</span>' : '<span class="label label-default">Manual</span>');
+                : (s.trigger_type === 'alert' ? '<span class="label label-danger">Alert</span>'
+                : (s.trigger_type === 'maintenance' ? '<span class="label label-warning" title="Captured during LibreNMS Maintenance Window — excluded from SLA penalties">Maint</span>'
+                : (s.trigger_type === 'scheduled' ? '<span class="label label-info">Scheduled</span>' : '<span class="label label-default">Manual</span>')));
             const active = currentSnapshotId && Number(currentSnapshotId) === Number(s.id);
             return '<tr class="' + (active ? 'mtr-row-selected' : '') + '">' +
                 '<td class="mtr-mono">#' + esc(s.id) + '</td>' +
@@ -1011,6 +1083,7 @@
                 count: Number(document.getElementById('mtr-count').value || 10),
                 packet_size: psizeVal !== '' ? Number(psizeVal) : null,
                 ip_version: document.getElementById('mtr-ipver')?.value || 'auto',
+                tos: Number(document.getElementById('mtr-tos')?.value || 0),
                 as_baseline: !!asBaseline,
                 save: true
             };
@@ -1233,6 +1306,7 @@
                         count: 1,
                         packet_size: psizeVal !== '' ? Number(psizeVal) : null,
                         ip_version: document.getElementById('mtr-ipver')?.value || 'auto',
+                        tos: Number(document.getElementById('mtr-tos')?.value || 0),
                         live: true,
                         save: false
                     })

@@ -183,6 +183,7 @@ final class MtrOverviewController extends Controller
             'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
             'packet_size' => $request->filled('packet_size') ? (int) $request->input('packet_size') : null,
             'ip_version' => (string) $request->input('ip_version', 'auto'),
+            'tos' => $request->filled('tos') ? (int) $request->input('tos') : 0,
         ];
 
         try {

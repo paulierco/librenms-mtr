@@ -113,8 +113,27 @@
         </div>
 
         <div class="panel panel-default">
-            <div class="panel-heading"><strong>Snapshot Storage &amp; Retention</strong></div>
+            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                <strong>Snapshot Storage &amp; Retention</strong>
+                @if (! empty($storageInfo))
+                    @php
+                        $isSqlite = ($storageInfo['driver'] ?? 'json') === 'sqlite';
+                    @endphp
+                    <span style="font-size: 11px;">
+                        <span class="label {{ $isSqlite ? 'label-success' : 'label-info' }}">{{ $isSqlite ? 'SQLite WAL Active' : 'JSON File Fallback' }}</span>
+                        <span style="font-family: monospace; margin-left: 6px; opacity: 0.85;">{{ $storageInfo['size_human'] ?? '0 B' }} · {{ (int) ($storageInfo['count'] ?? 0) }} snapshots</span>
+                    </span>
+                @endif
+            </div>
             <div class="panel-body">
+                @if (! empty($storageInfo))
+                    <div style="font-size: 11.5px; margin-bottom: 10px; padding: 7px 10px; border-radius: 4px; background: rgba(128,128,128,0.06); border: 1px solid rgba(128,128,128,0.2);">
+                        <strong>Active Storage File:</strong> <code>{{ $storageInfo['path'] ?? '' }}</code>
+                        @if (($storageInfo['driver'] ?? 'json') === 'json')
+                            <span style="opacity: 0.8; margin-left: 6px;">— Install <code>php-sqlite3</code> &amp; restart PHP-FPM to automatically enable indexed SQLite WAL storage for large fleets.</span>
+                        @endif
+                    </div>
+                @endif
                 <div class="row">
                     <div class="col-sm-6 form-group" style="margin-bottom: 0;">
                         <label>SQLite Snapshot DB Path <small style="font-weight: normal; opacity: 0.75;">(leave blank for default <code>storage/app/librenms-mtr/snapshots.sqlite</code>)</small></label>

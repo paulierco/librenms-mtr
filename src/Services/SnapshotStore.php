@@ -51,6 +51,42 @@ final class SnapshotStore
     }
 
     /**
+     * Report active storage backend (SQLite WAL vs JSON file fallback), file path, size, and total snapshots.
+     *
+     * @return array{driver: string, path: string, size_bytes: int, size_human: string, count: int, pdo_sqlite_loaded: bool}
+     */
+    public function storageInfo(): array
+    {
+        $path = $this->driver === 'json' ? $this->jsonFilePath() : $this->dbPath;
+        $bytes = is_file($path) ? (int) (filesize($path) ?: 0) : 0;
+        if ($this->driver === 'sqlite' && is_file($path.'-wal')) {
+            $bytes += (int) (filesize($path.'-wal') ?: 0);
+        }
+        $stats = $this->stats();
+
+        return [
+            'driver' => $this->driver,
+            'path' => $path,
+            'size_bytes' => $bytes,
+            'size_human' => self::formatBytes($bytes),
+            'count' => (int) ($stats['total'] ?? 0),
+            'pdo_sqlite_loaded' => self::hasSqliteDriver(),
+        ];
+    }
+
+    private static function formatBytes(int $bytes): string
+    {
+        if ($bytes < 1024) {
+            return $bytes.' B';
+        }
+        if ($bytes < 1048576) {
+            return number_format($bytes / 1024, 1).' KB';
+        }
+
+        return number_format($bytes / 1048576, 2).' MB';
+    }
+
+    /**
      * Save an enriched MTR trace snapshot and prune expired non-baseline rows.
      *
      * @param array<string, mixed> $trace
@@ -65,7 +101,7 @@ final class SnapshotStore
         ?string $note = null
     ): int {
         $summary = is_array($trace['summary'] ?? null) ? $trace['summary'] : [];
-        $trigger = in_array($triggerType, ['manual', 'alert', 'baseline'], true) ? $triggerType : 'manual';
+        $trigger = in_array($triggerType, ['manual', 'alert', 'baseline', 'scheduled', 'maintenance'], true) ? $triggerType : 'manual';
 
         $record = [
             'device_id' => $deviceId,
@@ -482,7 +518,9 @@ final class SnapshotStore
         }
 
         $heatmapRuns = [];
+        $pathChangeEvents = [];
         $prevHash = null;
+        $prevFull = null;
         $pathChanges = 0;
         // Chronological order (oldest -> newest) for heatmap & path-change counting
         foreach (array_reverse($heatmapIds) as $id) {
@@ -493,10 +531,45 @@ final class SnapshotStore
             $hops = $full['payload']['hops'];
             $hash = (string) ($full['payload']['path_hash'] ?? MtrRunner::computePathHash($hops));
             $changed = ($prevHash !== null && $hash !== $prevHash);
-            if ($changed) {
+            if ($changed && $prevFull !== null) {
                 $pathChanges++;
+                $prevHops = is_array($prevFull['payload']['hops'] ?? null) ? $prevFull['payload']['hops'] : [];
+                $prevByHop = [];
+                foreach ($prevHops as $ph) {
+                    $prevByHop[(int) ($ph['hop'] ?? 0)] = $ph;
+                }
+                $currByHop = [];
+                foreach ($hops as $ch) {
+                    $currByHop[(int) ($ch['hop'] ?? 0)] = $ch;
+                }
+                $maxH = max(
+                    $prevByHop !== [] ? max(array_keys($prevByHop)) : 0,
+                    $currByHop !== [] ? max(array_keys($currByHop)) : 0
+                );
+                $changedHops = [];
+                for ($hi = 1; $hi <= $maxH; $hi++) {
+                    $pIp = (string) ($prevByHop[$hi]['ip'] ?? '');
+                    $cIp = (string) ($currByHop[$hi]['ip'] ?? '');
+                    if ($pIp !== $cIp) {
+                        $changedHops[] = [
+                            'hop' => $hi,
+                            'from_host' => (string) ($prevByHop[$hi]['host'] ?? '—'),
+                            'to_host' => (string) ($currByHop[$hi]['host'] ?? '—'),
+                        ];
+                    }
+                }
+                $pathChangeEvents[] = [
+                    'timestamp' => (string) ($full['created_at'] ?? ''),
+                    'vantage_id' => (string) ($full['vantage_id'] ?? 'local'),
+                    'vantage_name' => (string) ($full['vantage_name'] ?? 'Local Poller'),
+                    'prev_snapshot_id' => (int) ($prevFull['id'] ?? 0),
+                    'snapshot_id' => $id,
+                    'rtt_delta_ms' => round(((float) ($full['avg_rtt'] ?? 0.0)) - ((float) ($prevFull['avg_rtt'] ?? 0.0)), 1),
+                    'changed_hops' => array_slice($changedHops, 0, 5),
+                ];
             }
             $prevHash = $hash;
+            $prevFull = $full;
 
             $heatmapRuns[] = [
                 'id' => $id,
@@ -519,6 +592,7 @@ final class SnapshotStore
             'vantage_traces' => $vantageTraces,
             'heatmap_runs' => $heatmapRuns,
             'path_changes' => $pathChanges,
+            'path_change_events' => array_reverse($pathChangeEvents),
         ];
     }
 
@@ -583,6 +657,7 @@ final class SnapshotStore
                     'losses' => [],
                     'healthy_count' => 0,
                     'samples' => 0,
+                    'maintenance_skipped' => 0,
                     'worst_status' => 'healthy',
                     'path_changes' => 0,
                     'prev_hash' => null,
@@ -591,6 +666,11 @@ final class SnapshotStore
             }
 
             $b = &$buckets[$key];
+            if (strtolower((string) ($r['trigger_type'] ?? '')) === 'maintenance') {
+                $b['maintenance_skipped']++;
+                unset($b);
+                continue;
+            }
             $b['samples']++;
             $b['rtts'][] = (float) ($r['avg_rtt'] ?? 0.0);
             $b['losses'][] = (float) ($r['end_to_end_loss'] ?? 0.0);
@@ -620,6 +700,9 @@ final class SnapshotStore
 
         $report = [];
         foreach ($buckets as $b) {
+            if ($b['samples'] === 0) {
+                continue;
+            }
             $rtts = $b['rtts'];
             sort($rtts);
             $n = count($rtts);
@@ -637,6 +720,7 @@ final class SnapshotStore
                 'vantage_id' => $b['vantage_id'],
                 'vantage_name' => $b['vantage_name'],
                 'samples' => $b['samples'],
+                'maintenance_skipped' => $b['maintenance_skipped'],
                 'healthy_pct' => $healthyPct,
                 'avg_rtt' => $avgRtt,
                 'p95_rtt' => $p95,

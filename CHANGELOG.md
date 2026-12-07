@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0 — DSCP/QoS Probing, Maintenance Window Exclusion, Path Change Timeline & Storage Status
+- **DSCP / QoS Class Probing (`-Q` / `--tos`):** Added QoS selector (`BE/CS0`, `EF/Voice`, `AF41/Video`, `AF21/Critical`, `CS1/Bulk`) to the Device `MTR` tab, External Target workspace, local `MtrRunner`, and remote `probe/mtr-probe.py` so you can probe and compare QoS classes side-by-side.
+- **LibreNMS Maintenance Window Exclusion:** Scheduled captures automatically check LibreNMS `alert_schedule` / `alert_schedulables`; captures during active maintenance are tagged `Maint` and excluded from SLA `Healthy %` / `Worst Status` penalties (with `+N maint` shown in the SLA table).
+- **Path Change History (Route-Flip Timeline):** Added a dedicated timeline panel on both Device `MTR` tabs and External Target workspaces showing every BGP/ISP route flip (`Hop #N: old → new`), RTT impact, and one-click **Diff**.
+- **Storage Backend Status Indicator:** Added a live SQLite WAL vs. JSON File Fallback badge, active file path, file size, and snapshot count inside **Settings → Snapshot Storage & Retention**.
+
 ## 1.8.0 — CLI-Style Continuous Live MTR Stream (Ephemeral)
 - Added **Live Stream (`▶ Live Stream` / `■ Stop`)** with **Reset Stats** (like pressing `r` in CLI `mtr`) on the **Device `MTR` tab**, **External Target Detail Workspace**, and **Fleet Overview Ad-Hoc Path Trace** (so you can live-stream *any* IP/hostname not in LibreNMS like `8.8.8.8` in a dark terminal-style live table).
 - Runs fast 1-packet ticks (`count: 1`, `live: true`, `save: false`) with rolling cumulative Welford `Snt / Loss% / Last / Avg / Best / Wrst / StDev` statistics, **zero snapshot disk writes**, **zero eventlog spam**, and a dedicated live-tick rate limit.

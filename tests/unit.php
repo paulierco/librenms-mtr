@@ -308,4 +308,26 @@ ok(count($slaGroup) === 1 && (int) $slaGroup[0]['device_id'] === 104, 'filters S
 $liveArgv = MtrRunner::buildArgv('/usr/bin/mtr', '8.8.8.8', 'icmp', 1, 30, 443, true);
 ok(in_array('-c', $liveArgv, true) && in_array('1', $liveArgv, true), 'allows 1-packet cycle for CLI-style Live Stream ticks');
 
+// 23. DSCP / QoS Class (-Q) argv & labels
+$qosArgv = MtrRunner::buildArgv('/usr/bin/mtr', '10.0.0.1', 'icmp', 10, 30, 443, true, null, 'auto', 184);
+ok(in_array('-Q', $qosArgv, true) && in_array('184', $qosArgv, true), 'builds argv with -Q 184 (DSCP EF Voice)');
+ok(str_contains(MtrRunner::dscpLabel(184), 'EF') && str_contains(MtrRunner::dscpLabel(136), 'AF41'), 'formats human-readable DSCP QoS labels');
+
+// 24. Path Change History (Route-Flip Timeline), Maintenance Window SLA Exclusion, and Storage Info
+$extAnalytics2 = $store->targetAnalytics('1.1.1.1', 'local', 20);
+ok(count($extAnalytics2['path_change_events']) === 1 && ! empty($extAnalytics2['path_change_events'][0]['changed_hops']), 'extracts detailed path_change_events with changed hops and RTT delta');
+
+$maintTrace = $traceB; // degraded trace captured during maintenance
+$store->save(104, 'edge-lon-01.corp.net', $maintTrace, 'maintenance', 'scheduler');
+$slaAfterMaint = $store->buildSlaReport(30, 'local', [104], null, false);
+ok(count($slaAfterMaint) === 1 && $slaAfterMaint[0]['healthy_pct'] === 100.0 && $slaAfterMaint[0]['maintenance_skipped'] === 1, 'excludes maintenance-window snapshots from SLA Healthy % penalties');
+
+$sInfo = $store->storageInfo();
+$tmpInfoPath = sys_get_temp_dir().'/librenms-mtr-sinfo-'.getmypid().'.json';
+$infoStore = new SnapshotStore($tmpInfoPath, 'json');
+$infoStore->save(104, 'edge-lon-01.corp.net', $traceA, 'manual', 'admin');
+$jInfo = $infoStore->storageInfo();
+@unlink($tmpInfoPath);
+ok(in_array($sInfo['driver'], ['sqlite', 'json'], true) && $sInfo['count'] > 0 && $jInfo['driver'] === 'json' && $jInfo['size_bytes'] > 0 && $jInfo['count'] === 1, 'reports active storage driver, file size, and snapshot count');
+
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -14,6 +14,7 @@ use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
 use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
+use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 use RuntimeException;
 
 final class MtrSettingsController extends Controller
@@ -32,6 +33,7 @@ final class MtrSettingsController extends Controller
             'availableGroups' => SettingsStore::availableDeviceGroups(),
             'availableDevices' => SettingsStore::availableDevices(),
             'probeInstallScript' => SettingsStore::probeInstallScript(),
+            'storageInfo' => (new SnapshotStore())->storageInfo(),
             'embedded' => false,
         ]);
     }

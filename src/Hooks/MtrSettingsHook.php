@@ -7,6 +7,7 @@ namespace LibreNMS\Plugins\Mtr\Hooks;
 use App\Models\User;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
+use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 
 /**
  * Native LibreNMS Overview -> Plugins -> Plugin Admin -> MTR Settings hook.
@@ -32,6 +33,7 @@ final class MtrSettingsHook extends \App\Plugins\Hooks\SettingsHook
             'availableGroups' => SettingsStore::availableDeviceGroups(),
             'availableDevices' => SettingsStore::availableDevices(),
             'probeInstallScript' => SettingsStore::probeInstallScript(),
+            'storageInfo' => (new SnapshotStore())->storageInfo(),
             'embedded' => true,
         ];
     }

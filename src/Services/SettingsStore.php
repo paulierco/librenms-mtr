@@ -597,6 +597,58 @@ final class SettingsStore
     }
 
     /**
+     * Check whether a LibreNMS device is currently inside an active Scheduled Maintenance window
+     * (via LibreNMS `alert_schedule` + `alert_schedulables` tables).
+     */
+    public static function isDeviceInMaintenance(?int $deviceId): bool
+    {
+        if ($deviceId === null || $deviceId <= 0 || ! class_exists(DB::class)) {
+            return false;
+        }
+        try {
+            $now = gmdate('Y-m-d H:i:s');
+            $activeSchedules = DB::table('alert_schedule')
+                ->where('start', '<=', $now)
+                ->where('end', '>=', $now)
+                ->pluck('schedule_id')
+                ->all();
+
+            if ($activeSchedules === []) {
+                return false;
+            }
+
+            $direct = DB::table('alert_schedulables')
+                ->whereIn('schedule_id', $activeSchedules)
+                ->where('alert_schedulable_type', 'device')
+                ->where('alert_schedulable_id', $deviceId)
+                ->exists();
+            if ($direct) {
+                return true;
+            }
+
+            $groupIds = DB::table('device_group_device')
+                ->where('device_id', $deviceId)
+                ->pluck('device_group_id')
+                ->all();
+
+            if ($groupIds !== []) {
+                $byGroup = DB::table('alert_schedulables')
+                    ->whereIn('schedule_id', $activeSchedules)
+                    ->where('alert_schedulable_type', 'device_group')
+                    ->whereIn('alert_schedulable_id', $groupIds)
+                    ->exists();
+                if ($byGroup) {
+                    return true;
+                }
+            }
+
+            return false;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Fetch active LibreNMS devices for the Settings UI picker.
      *
      * @return array<int, array{device_id: int, hostname: string, label: string}>

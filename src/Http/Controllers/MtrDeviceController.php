@@ -52,6 +52,7 @@ final class MtrDeviceController extends Controller
                 'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
                 'packet_size' => $request->filled('packet_size') ? (int) $request->input('packet_size') : null,
                 'ip_version' => (string) $request->input('ip_version', 'auto'),
+                'tos' => $request->filled('tos') ? (int) $request->input('tos') : 0,
                 'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
                 'note' => trim((string) $request->input('note', '')) ?: null,
             ];

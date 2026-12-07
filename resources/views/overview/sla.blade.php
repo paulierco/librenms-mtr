@@ -105,7 +105,12 @@
                             </td>
                             <td style="font-family: monospace;">{{ $r['target'] }}</td>
                             <td>{{ $r['vantage_name'] }}</td>
-                            <td class="text-right" style="font-family: monospace;">{{ $r['samples'] }}</td>
+                            <td class="text-right" style="font-family: monospace;">
+                                {{ $r['samples'] }}
+                                @if ((int) ($r['maintenance_skipped'] ?? 0) > 0)
+                                    <span class="label label-default" style="font-size: 9px;" title="Excluded from SLA penalties (captured during LibreNMS Maintenance Window)">+{{ (int) $r['maintenance_skipped'] }} maint</span>
+                                @endif
+                            </td>
                             <td class="text-right"><span class="label {{ $hpCls }}">{{ number_format($hp, 1) }}%</span></td>
                             <td class="text-right" style="font-family: monospace;">{{ number_format((float) $r['avg_rtt'], 1) }} ms</td>
                             <td class="text-right" style="font-family: monospace;"><strong>{{ number_format((float) $r['p95_rtt'], 1) }} ms</strong></td>

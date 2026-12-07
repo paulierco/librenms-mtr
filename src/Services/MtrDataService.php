@@ -97,13 +97,17 @@ final class MtrDataService
         $trace['internal_count'] = $enriched['internal_count'];
         $trace['isp_count'] = $enriched['isp_count'];
 
+        $inMaint = SettingsStore::isDeviceInMaintenance((int) $device->device_id);
+        $trace['in_maintenance'] = $inMaint;
+        $effectiveTrigger = ($inMaint && $triggerType === 'scheduled') ? 'maintenance' : $triggerType;
+
         $snapshotId = null;
         if ($saveSnapshot) {
             $snapshotId = $this->snapshots->save(
                 (int) $device->device_id,
                 (string) $device->hostname,
                 $trace,
-                $triggerType,
+                $effectiveTrigger,
                 $triggeredBy,
                 $alertRule,
                 isset($options['note']) ? (string) $options['note'] : null
@@ -170,13 +174,17 @@ final class MtrDataService
             $trace['internal_count'] = $enriched['internal_count'];
             $trace['isp_count'] = $enriched['isp_count'];
 
+            $inMaint = SettingsStore::isDeviceInMaintenance((int) $device->device_id);
+            $trace['in_maintenance'] = $inMaint;
+            $effectiveTrigger = ($inMaint && $triggerType === 'scheduled') ? 'maintenance' : $triggerType;
+
             $snapshotId = null;
             if ($saveSnapshot) {
                 $snapshotId = $this->snapshots->save(
                     (int) $device->device_id,
                     (string) $device->hostname,
                     $trace,
-                    $triggerType,
+                    $effectiveTrigger,
                     $triggeredBy,
                     $alertRule,
                     isset($options['note']) ? (string) $options['note'] : null
