@@ -1,0 +1,214 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Mtr\Console;
+
+use App\Models\Device;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+use LibreNMS\Plugins\Mtr\MtrServiceProvider;
+use LibreNMS\Plugins\Mtr\Services\MtrDataService;
+use LibreNMS\Plugins\Mtr\Services\SettingsStore;
+use Throwable;
+
+/**
+ * Artisan command for scheduled/batch MTR captures (usable via LibreNMS scheduler or cron).
+ *
+ * Examples:
+ *   php artisan mtr:capture --group="WAN" --baseline
+ *   php artisan mtr:capture --device=104 --device=core-rtr-01 --count=20
+ *   php artisan mtr:capture --from-settings
+ */
+final class MtrCaptureCommand extends Command
+{
+    protected $signature = 'mtr:capture
+        {--device=* : Specific device ID(s) or hostname(s)}
+        {--group=* : LibreNMS device group name(s) or ID(s)}
+        {--poller-group= : Restrict to devices in this LibreNMS poller_group}
+        {--protocol= : Override protocol (icmp|tcp|udp)}
+        {--count= : Override packet cycles (3-50)}
+        {--vantage= : Override source vantage ID (defaults to poller_group auto-match)}
+        {--baseline : Pin captured snapshots as baselines}
+        {--limit=50 : Maximum number of devices to probe in one run}
+        {--from-settings : Run using the Scheduled Capture settings configured in the LibreNMS UI}';
+
+    protected $description = 'Run scheduled or batch MTR path captures for LibreNMS devices or device groups';
+
+    public function handle(MtrDataService $service): int
+    {
+        if (! MtrServiceProvider::isEnabled()) {
+            $this->warn('LibreNMS MTR plugin is disabled.');
+
+            return self::SUCCESS;
+        }
+
+        $settings = SettingsStore::all(true);
+        $fromSettings = (bool) $this->option('from-settings');
+
+        if ($fromSettings && empty($settings['schedule_enabled'])) {
+            $this->info('Scheduled MTR captures are disabled in plugin settings.');
+
+            return self::SUCCESS;
+        }
+
+        $devicesOpt = (array) $this->option('device');
+        $groupsOpt = (array) $this->option('group');
+        $asBaseline = (bool) $this->option('baseline');
+        $limit = SettingsStore::clampInt((int) $this->option('limit'), 1, 200);
+
+        if ($fromSettings) {
+            if ($groupsOpt === [] && ! empty($settings['schedule_groups'])) {
+                $groupsOpt = array_values(array_filter(array_map('trim', explode(',', (string) $settings['schedule_groups']))));
+            }
+            if ($devicesOpt === [] && ! empty($settings['schedule_devices'])) {
+                $devicesOpt = array_values(array_filter(array_map('trim', explode(',', (string) $settings['schedule_devices']))));
+            }
+            if (! $asBaseline) {
+                $asBaseline = ! empty($settings['schedule_as_baseline']);
+            }
+            $limit = SettingsStore::clampInt((int) ($settings['schedule_max_devices'] ?? 25), 1, 200);
+        }
+
+        $pollerGroupOpt = $this->option('poller-group');
+        $pollerGroup = ($pollerGroupOpt !== null && $pollerGroupOpt !== '' && is_numeric($pollerGroupOpt))
+            ? (int) $pollerGroupOpt
+            : null;
+
+        $devices = $this->resolveDevices($devicesOpt, $groupsOpt, $pollerGroup, $limit);
+        if ($devices === []) {
+            $this->warn('No matching active devices found. Specify --group=<name>, --device=<id|hostname>, or configure Scheduled Captures in Settings.');
+
+            return self::SUCCESS;
+        }
+
+        $protocol = trim((string) ($this->option('protocol') ?: $settings['default_protocol']));
+        $count = (int) ($this->option('count') ?: $settings['default_count']);
+        $vantageOverride = trim((string) ($this->option('vantage') ?: ''));
+
+        $this->info(sprintf(
+            'Running MTR capture for %d device(s) [protocol=%s, count=%d, baseline=%s]...',
+            count($devices),
+            strtoupper($protocol),
+            $count,
+            $asBaseline ? 'yes' : 'no'
+        ));
+
+        $okCount = 0;
+        $failCount = 0;
+
+        foreach ($devices as $device) {
+            $vantage = $vantageOverride !== ''
+                ? $vantageOverride
+                : $service->resolveDefaultVantageForDevice($device, $settings);
+
+            try {
+                $res = $service->runForDevice(
+                    $device,
+                    null,
+                    [
+                        'vantage' => $vantage,
+                        'protocol' => $protocol,
+                        'count' => $count,
+                        'port' => (int) $settings['default_tcp_port'],
+                        'resolve_dns' => (bool) $settings['resolve_dns'],
+                    ],
+                    'scheduler',
+                    $asBaseline ? 'baseline' : 'manual',
+                    null,
+                    true
+                );
+                $sum = $res['summary'] ?? [];
+                $this->line(sprintf(
+                    '  [OK] %-30s via %-12s -> %s (%.1f%% loss, %.1f ms avg, %d hops, #%s)',
+                    (string) $device->hostname,
+                    $vantage,
+                    strtoupper((string) ($sum['status'] ?? 'ok')),
+                    (float) ($sum['end_to_end_loss'] ?? 0.0),
+                    (float) ($sum['avg_rtt'] ?? 0.0),
+                    (int) ($sum['hop_count'] ?? 0),
+                    (string) ($res['snapshot_id'] ?? '-')
+                ));
+                $okCount++;
+            } catch (Throwable $e) {
+                $this->error(sprintf('  [FAIL] %s: %s', (string) $device->hostname, $e->getMessage()));
+                $failCount++;
+            }
+        }
+
+        $this->info("Completed: {$okCount} succeeded, {$failCount} failed.");
+
+        return $failCount > 0 && $okCount === 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * @param array<int, string> $deviceRefs
+     * @param array<int, string> $groupRefs
+     * @return array<int, Device>
+     */
+    private function resolveDevices(array $deviceRefs, array $groupRefs, ?int $pollerGroup, int $limit): array
+    {
+        $ids = [];
+
+        if ($deviceRefs !== []) {
+            $numIds = array_values(array_filter($deviceRefs, static fn (string $v): bool => ctype_digit($v)));
+            $hostnames = array_values(array_filter($deviceRefs, static fn (string $v): bool => ! ctype_digit($v)));
+
+            $q = Device::query()->where('disabled', 0);
+            $q->where(static function ($sub) use ($numIds, $hostnames): void {
+                if ($numIds !== []) {
+                    $sub->orWhereIn('device_id', array_map('intval', $numIds));
+                }
+                if ($hostnames !== []) {
+                    $sub->orWhereIn('hostname', $hostnames);
+                }
+            });
+            foreach ($q->pluck('device_id') as $id) {
+                $ids[(int) $id] = true;
+            }
+        }
+
+        if ($groupRefs !== []) {
+            try {
+                $gIds = array_values(array_filter($groupRefs, static fn (string $v): bool => ctype_digit($v)));
+                $gNames = array_values(array_filter($groupRefs, static fn (string $v): bool => ! ctype_digit($v)));
+
+                $gq = DB::table('device_groups');
+                $gq->where(static function ($sub) use ($gIds, $gNames): void {
+                    if ($gIds !== []) {
+                        $sub->orWhereIn('id', array_map('intval', $gIds));
+                    }
+                    if ($gNames !== []) {
+                        $sub->orWhereIn('name', $gNames);
+                    }
+                });
+                $matchedGroupIds = $gq->pluck('id')->all();
+
+                if ($matchedGroupIds !== []) {
+                    $devIds = DB::table('device_group_device')
+                        ->whereIn('device_group_id', $matchedGroupIds)
+                        ->pluck('device_id')
+                        ->all();
+                    foreach ($devIds as $id) {
+                        $ids[(int) $id] = true;
+                    }
+                }
+            } catch (Throwable) {
+                // Ignore if device_groups table unavailable
+            }
+        }
+
+        $query = Device::query()->where('disabled', 0);
+        if ($ids !== []) {
+            $query->whereIn('device_id', array_keys($ids));
+        } elseif ($pollerGroup === null) {
+            return [];
+        }
+
+        if ($pollerGroup !== null) {
+            $query->where('poller_group', $pollerGroup);
+        }
+
+        return $query->orderBy('hostname')->limit($limit)->get()->all();
+    }
+}

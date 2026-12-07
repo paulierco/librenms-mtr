@@ -19,6 +19,7 @@ final class SettingsStore
     public const PLUGIN_NAME = 'mtr';
     public const CONFIG_KEY = 'mtr_plugin';
     public const PROTOCOLS = ['icmp', 'tcp', 'udp'];
+    public const FREQUENCIES = ['hourly', 'every_six_hours', 'daily', 'weekly'];
 
     /** @var array<string, mixed>|null */
     private static ?array $memo = null;
@@ -52,6 +53,13 @@ final class SettingsStore
             'webhook_secret' => trim((string) self::cfg($k.'.webhook_secret', '')),
             'has_db_webhook_secret' => false,
             'has_db_settings' => false,
+            'schedule_enabled' => (bool) self::cfg($k.'.schedule_enabled', false),
+            'schedule_frequency' => self::normalizeFrequency((string) self::cfg($k.'.schedule_frequency', 'daily')),
+            'schedule_time' => self::sanitizeTime((string) self::cfg($k.'.schedule_time', '06:00')),
+            'schedule_groups' => trim((string) self::cfg($k.'.schedule_groups', '')),
+            'schedule_devices' => trim((string) self::cfg($k.'.schedule_devices', '')),
+            'schedule_as_baseline' => (bool) self::cfg($k.'.schedule_as_baseline', true),
+            'schedule_max_devices' => self::clampInt((int) self::cfg($k.'.schedule_max_devices', 25), 1, 200),
             'vantages' => self::sanitizeVantages((array) self::cfg($k.'.vantages', [])),
         ];
 
@@ -91,10 +99,25 @@ final class SettingsStore
         if (isset($stored['snapshot_max_per_device']) && is_numeric($stored['snapshot_max_per_device'])) {
             $defaults['snapshot_max_per_device'] = self::clampInt((int) $stored['snapshot_max_per_device'], 10, 1000);
         }
-        foreach (['device_tab', 'allow_custom_targets', 'resolve_dns', 'enrich_librenms', 'enrich_asn'] as $boolKey) {
+        foreach (['device_tab', 'allow_custom_targets', 'resolve_dns', 'enrich_librenms', 'enrich_asn', 'schedule_enabled', 'schedule_as_baseline'] as $boolKey) {
             if (array_key_exists($boolKey, $stored)) {
                 $defaults[$boolKey] = (bool) $stored[$boolKey];
             }
+        }
+        if (isset($stored['schedule_frequency']) && is_string($stored['schedule_frequency'])) {
+            $defaults['schedule_frequency'] = self::normalizeFrequency($stored['schedule_frequency']);
+        }
+        if (isset($stored['schedule_time']) && is_string($stored['schedule_time'])) {
+            $defaults['schedule_time'] = self::sanitizeTime($stored['schedule_time']);
+        }
+        if (isset($stored['schedule_groups']) && is_string($stored['schedule_groups'])) {
+            $defaults['schedule_groups'] = trim($stored['schedule_groups']);
+        }
+        if (isset($stored['schedule_devices']) && is_string($stored['schedule_devices'])) {
+            $defaults['schedule_devices'] = trim($stored['schedule_devices']);
+        }
+        if (isset($stored['schedule_max_devices']) && is_numeric($stored['schedule_max_devices'])) {
+            $defaults['schedule_max_devices'] = self::clampInt((int) $stored['schedule_max_devices'], 1, 200);
         }
         if (! empty($stored['webhook_secret_encrypted']) && is_string($stored['webhook_secret_encrypted'])) {
             $dec = self::decryptSecret($stored['webhook_secret_encrypted']);
@@ -150,6 +173,13 @@ final class SettingsStore
             $next['resolve_dns'] = ! empty($input['resolve_dns']);
             $next['enrich_librenms'] = ! empty($input['enrich_librenms']);
             $next['enrich_asn'] = ! empty($input['enrich_asn']);
+            $next['schedule_enabled'] = ! empty($input['schedule_enabled']);
+            $next['schedule_frequency'] = self::normalizeFrequency((string) ($input['schedule_frequency'] ?? 'daily'));
+            $next['schedule_time'] = self::sanitizeTime((string) ($input['schedule_time'] ?? '06:00'));
+            $next['schedule_groups'] = substr(trim((string) ($input['schedule_groups'] ?? '')), 0, 500);
+            $next['schedule_devices'] = substr(trim((string) ($input['schedule_devices'] ?? '')), 0, 500);
+            $next['schedule_as_baseline'] = ! empty($input['schedule_as_baseline']);
+            $next['schedule_max_devices'] = self::clampInt((int) ($input['schedule_max_devices'] ?? 25), 1, 200);
 
             if (! empty($input['clear_webhook_secret'])) {
                 unset($next['webhook_secret_encrypted']);
@@ -188,6 +218,23 @@ final class SettingsStore
         $clean = strtolower(trim($proto));
 
         return in_array($clean, self::PROTOCOLS, true) ? $clean : 'icmp';
+    }
+
+    public static function normalizeFrequency(string $freq): string
+    {
+        $clean = strtolower(trim($freq));
+
+        return in_array($clean, self::FREQUENCIES, true) ? $clean : 'daily';
+    }
+
+    public static function sanitizeTime(string $time): string
+    {
+        $clean = trim($time);
+        if (preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $clean)) {
+            return $clean;
+        }
+
+        return '06:00';
     }
 
     public static function sanitizeBinary(string $path): string

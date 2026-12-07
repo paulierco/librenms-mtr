@@ -174,4 +174,10 @@ ok(MtrDataService::matchVantageForPollerGroup(2, $vantages) === 'lon-01', 'auto-
 ok(MtrDataService::matchVantageForPollerGroup(3, $vantages) === 'local', 'ignores disabled vantage for poller_group');
 ok(MtrDataService::matchVantageForPollerGroup(99, $vantages) === 'local', 'falls back to local when no poller_group matches');
 
+// 10. Schedule settings sanitization
+ok(SettingsStore::normalizeFrequency('EVERY_SIX_HOURS') === 'every_six_hours', 'normalizes schedule frequency');
+ok(SettingsStore::normalizeFrequency('invalid') === 'daily', 'falls back invalid frequency to daily');
+ok(SettingsStore::sanitizeTime('06:30') === '06:30', 'accepts valid HH:MM schedule time');
+ok(SettingsStore::sanitizeTime('99:99') === '06:00', 'rejects invalid schedule time');
+
 echo "\nAll {$passed} unit assertions passed.\n";

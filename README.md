@@ -42,7 +42,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 0.5.0
+./lnms plugin:add community/librenms-mtr 0.6.0
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```
@@ -117,6 +117,26 @@ curl -s http://127.0.0.1:8765/health
 
 - **Device Tab / Fleet Overview:** Choose `London Poller (LON-01)` in the **Source Vantage** dropdown and click **Run MTR**.
 - **Alert Webhook / n8n:** Pass `"vantage": "poller-lon-01"` in the JSON request body.
+
+---
+
+## Scheduled / Automatic Captures (In-UI & CLI)
+
+Configure periodic baselines or checks directly under **Overview → Plugins → LibreNMS-MTR Settings → Scheduled / Automatic Captures** (wired into LibreNMS's built-in Laravel scheduler — no manual crontab edits required):
+
+- Enable **Automatic Schedule** (`Hourly`, `Every 6 Hours`, `Daily`, or `Weekly` at a chosen UTC time)
+- Specify comma-separated **LibreNMS Device Groups** (e.g., `WAN, Core Routers`) and/or specific hostnames/IDs
+- Optionally **Pin as Baseline** (protected from retention pruning)
+
+You can also run batch captures manually or from your own cron via Artisan:
+
+```bash
+cd /opt/librenms
+php artisan mtr:capture --group="WAN" --baseline
+php artisan mtr:capture --device=104 --device=core-rtr-01 --count=20
+php artisan mtr:capture --poller-group=2 --protocol=tcp
+php artisan mtr:capture --from-settings
+```
 
 ---
 

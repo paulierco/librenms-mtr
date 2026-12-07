@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0 — Scheduled Captures (Artisan Command + In-UI Scheduler)
+- Added `php artisan mtr:capture` Artisan command supporting `--group`, `--device`, `--poller-group`, `--protocol`, `--count`, `--vantage`, `--baseline`, `--limit`, and `--from-settings`.
+- Added **Scheduled / Automatic Captures** settings directly in the LibreNMS UI (`Overview -> Plugins -> LibreNMS-MTR Settings`) wired into LibreNMS's built-in Laravel scheduler (`hourly`, `every_six_hours`, `daily`, `weekly`) with zero manual crontab edits required.
+
 ## 0.5.0 — PNG & PDF Report Exports
 - Added zero-dependency **PNG** export (2x high-DPI Canvas report card with header, diagnosis banner, KPI cards, enriched hop table, and latency bars).
 - Added **PDF** export (print-optimized landscape report view for native browser Save-as-PDF with selectable vector text).

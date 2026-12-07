@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Mtr;
 
 use App\View\Components\Device\PageTabs;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
 use LibreNMS\Interfaces\Plugins\Hooks\MenuEntryHook;
 use LibreNMS\Interfaces\Plugins\Hooks\SettingsHook;
 use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
+use LibreNMS\Plugins\Mtr\Console\MtrCaptureCommand;
 use LibreNMS\Plugins\Mtr\Hooks\MtrMenu;
 use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsHook;
 use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsMenu;
@@ -33,6 +35,12 @@ final class MtrServiceProvider extends ServiceProvider
         $this->app['view']->addLocation(__DIR__.'/../resources/views');
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
 
+        if ($this->app->runningInConsole()) {
+            $this->commands([MtrCaptureCommand::class]);
+        }
+
+        $this->registerScheduledCaptures($plugins);
+
         if ((bool) SettingsStore::get('device_tab', true) && class_exists(PageTabs::class) && $plugins->pluginEnabled(self::NAME)) {
             self::registerDeviceTab();
         }
@@ -45,6 +53,34 @@ final class MtrServiceProvider extends ServiceProvider
         if (class_exists(\App\Plugins\Hooks\SettingsHook::class) && interface_exists(SettingsHook::class)) {
             $plugins->publishHook(self::NAME, SettingsHook::class, MtrSettingsHook::class);
         }
+    }
+
+    private function registerScheduledCaptures(PluginManagerInterface $plugins): void
+    {
+        if (! class_exists(Schedule::class) || ! $plugins->pluginEnabled(self::NAME)) {
+            return;
+        }
+
+        $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
+            $settings = SettingsStore::all();
+            if (empty($settings['schedule_enabled'])) {
+                return;
+            }
+
+            $event = $schedule->command('mtr:capture --from-settings')
+                ->withoutOverlapping()
+                ->runInBackground();
+
+            $freq = (string) ($settings['schedule_frequency'] ?? 'daily');
+            $time = (string) ($settings['schedule_time'] ?? '06:00');
+
+            match ($freq) {
+                'hourly' => $event->hourly(),
+                'every_six_hours' => $event->everySixHours(),
+                'weekly' => $event->weeklyOn(1, $time),
+                default => $event->dailyAt($time),
+            };
+        });
     }
 
     /** Insert the MTR tab immediately before Notes in LibreNMS 26.x. */

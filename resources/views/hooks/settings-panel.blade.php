@@ -122,6 +122,51 @@
         </div>
 
         <div class="panel panel-default">
+            <div class="panel-heading"><strong>Scheduled / Automatic Captures (LibreNMS Scheduler &amp; CLI)</strong></div>
+            <div class="panel-body">
+                <p class="help-block" style="margin-top: 0;">Automatically capture periodic baselines or checks via LibreNMS's built-in scheduler (<code>lnms schedule:run</code> — no manual crontab needed). You can also run manually via <code>php artisan mtr:capture --group="WAN" --baseline</code>.</p>
+                <div class="row">
+                    <div class="col-sm-3 form-group">
+                        <label>Automatic Schedule</label>
+                        <div style="padding-top: 4px;">
+                            <label class="checkbox-inline"><input type="checkbox" name="schedule_enabled" value="1" {{ ! empty($settings['schedule_enabled']) ? 'checked' : '' }}> Enable scheduled captures</label>
+                        </div>
+                    </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Frequency</label>
+                        <select name="schedule_frequency" class="form-control input-sm">
+                            <option value="hourly" {{ ($settings['schedule_frequency'] ?? 'daily') === 'hourly' ? 'selected' : '' }}>Hourly</option>
+                            <option value="every_six_hours" {{ ($settings['schedule_frequency'] ?? 'daily') === 'every_six_hours' ? 'selected' : '' }}>Every 6 Hours</option>
+                            <option value="daily" {{ ($settings['schedule_frequency'] ?? 'daily') === 'daily' ? 'selected' : '' }}>Daily</option>
+                            <option value="weekly" {{ ($settings['schedule_frequency'] ?? 'daily') === 'weekly' ? 'selected' : '' }}>Weekly (Mondays)</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-2 form-group">
+                        <label>Time (UTC)</label>
+                        <input type="text" name="schedule_time" class="form-control input-sm" style="font-family: monospace;" placeholder="06:00" value="{{ $settings['schedule_time'] ?? '06:00' }}">
+                    </div>
+                    <div class="col-sm-2 form-group">
+                        <label>Max Devices / Run</label>
+                        <input type="number" name="schedule_max_devices" min="1" max="200" class="form-control input-sm" value="{{ $settings['schedule_max_devices'] ?? 25 }}">
+                    </div>
+                    <div class="col-sm-2 form-group" style="padding-top: 24px;">
+                        <label class="checkbox-inline"><input type="checkbox" name="schedule_as_baseline" value="1" {{ ! empty($settings['schedule_as_baseline']) ? 'checked' : '' }}> Pin as Baseline</label>
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-sm-6 form-group" style="margin-bottom: 0;">
+                        <label>Target LibreNMS Device Groups <small style="font-weight: normal; opacity: 0.75;">(comma-separated names or IDs)</small></label>
+                        <input type="text" name="schedule_groups" class="form-control input-sm" placeholder="WAN, Core Routers" value="{{ $settings['schedule_groups'] ?? '' }}">
+                    </div>
+                    <div class="col-sm-6 form-group" style="margin-bottom: 0;">
+                        <label>Specific Devices <small style="font-weight: normal; opacity: 0.75;">(optional comma-separated hostnames or IDs)</small></label>
+                        <input type="text" name="schedule_devices" class="form-control input-sm" placeholder="core-rtr-01, 104" value="{{ $settings['schedule_devices'] ?? '' }}">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
             <div class="panel-heading"><strong>Alert Transport / n8n Webhook (Auto-Capture on Alert)</strong></div>
             <div class="panel-body">
                 <div class="form-group">
