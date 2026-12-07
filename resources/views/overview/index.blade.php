@@ -335,29 +335,58 @@
         }
     });
 
+    const allVantageIds = @json(array_map(static fn (array $v): string => (string) $v['id'], $vantages));
+    const defaultCount = {{ (int) $defaultCount }};
+
     async function triggerRowRun(btnEl, reloadAfter) {
         const orig = btnEl.innerHTML;
         btnEl.disabled = true;
-        btnEl.innerHTML = '<i class="fa fa-spinner fa-spin"></i>';
+
+        const isAll = btnEl.dataset.vantage === '__all__' && allVantageIds.length > 1;
+        const vantagesToRun = isAll ? allVantageIds : [btnEl.dataset.vantage || 'local'];
+        const total = vantagesToRun.length;
+        let completed = 0;
+        const estMs = Math.max(2500, defaultCount * 1050);
+        const startTs = Date.now();
+
+        const updatePct = () => {
+            const timePct = Math.min(92, Math.floor(((Date.now() - startTs) / estMs) * 92));
+            const donePct = Math.floor((completed / total) * 100);
+            const pct = completed >= total ? 100 : Math.max(donePct, Math.min(95, Math.round(donePct + (timePct / total))));
+            btnEl.innerHTML = '<i class="fa fa-spinner fa-spin"></i> ' + pct + '%';
+        };
+
+        updatePct();
+        const timer = setInterval(updatePct, 250);
+
         try {
-            const res = await fetch(btnEl.dataset.url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
-                body: JSON.stringify({
-                    target: btnEl.dataset.target,
-                    vantage: btnEl.dataset.vantage,
-                    protocol: btnEl.dataset.protocol || '{{ $defaultProtocol }}',
-                    count: {{ (int) $defaultCount }},
-                    save: true
-                })
-            });
-            if (!res.ok) throw new Error('HTTP ' + res.status);
+            let anyOk = false;
+            await Promise.all(vantagesToRun.map(async (vid) => {
+                const res = await fetch(btnEl.dataset.url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+                    body: JSON.stringify({
+                        target: btnEl.dataset.target,
+                        vantage: vid,
+                        protocol: btnEl.dataset.protocol || '{{ $defaultProtocol }}',
+                        count: defaultCount,
+                        save: true
+                    })
+                });
+                if (res.ok) anyOk = true;
+                completed++;
+                updatePct();
+            }));
+
+            clearInterval(timer);
+            if (!anyOk) throw new Error('All pollers failed');
+            btnEl.innerHTML = '<i class="fa fa-check text-success"></i> 100%';
             if (reloadAfter) {
-                window.location.reload();
+                setTimeout(() => window.location.reload(), 250);
                 return;
             }
-            btnEl.innerHTML = '<i class="fa fa-check text-success"></i>';
         } catch (e) {
+            clearInterval(timer);
             btnEl.innerHTML = '<i class="fa fa-times text-danger"></i>';
             setTimeout(() => { btnEl.innerHTML = orig; btnEl.disabled = false; }, 2000);
         }
@@ -377,10 +406,12 @@
             if (!targets.length) return;
             runAllBtn.disabled = true;
             for (let i = 0; i < targets.length; i++) {
-                runAllBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Running ' + (i + 1) + ' / ' + targets.length + '...';
+                const pct = Math.round((i / targets.length) * 100);
+                runAllBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> ' + pct + '% (' + (i + 1) + '/' + targets.length + ')';
                 await triggerRowRun(targets[i], false);
             }
-            window.location.reload();
+            runAllBtn.innerHTML = '<i class="fa fa-check"></i> 100%';
+            setTimeout(() => window.location.reload(), 250);
         });
     }
 })();

@@ -762,7 +762,14 @@
         errBox.style.display = 'none';
         runBtn.disabled = true;
         baseBtn.disabled = true;
-        runBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Running MTR...';
+        const cyclesVal = Number(document.getElementById('mtr-count').value || 10);
+        const estMs = Math.max(2500, cyclesVal * 1050);
+        const startedAt = Date.now();
+        runBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> 0%';
+        const pctTimer = setInterval(() => {
+            const pct = Math.min(95, Math.floor(((Date.now() - startedAt) / estMs) * 95));
+            runBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> ' + pct + '%';
+        }, 250);
 
         try {
             const payload = {
@@ -806,6 +813,7 @@
             errBox.textContent = err.message || 'MTR execution failed.';
             errBox.style.display = 'block';
         } finally {
+            clearInterval(pctTimer);
             runBtn.disabled = false;
             baseBtn.disabled = false;
             runBtn.innerHTML = '<i class="fa fa-play"></i> Run MTR';

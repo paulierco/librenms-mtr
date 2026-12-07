@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.1 — Live Percentage Progress on MTR Run Buttons
+- Added live percentage progress (`0%` → `100%`) to **Run All**, **Run**, and **Run All Listed** buttons on the Fleet Overview page (combining parallel per-poller completion with smooth packet-cycle progress) as well as the **Run MTR** button on the device tab.
+
 ## 1.3.0 — Single-Line Device × Poller Matrix View
 - Added **Device Matrix** as the default Fleet Overview layout: keeps each device on a **single row** with one dynamic column per remote poller (`Local Poller`, `Poller2`, `Frankfurt`, `Hong Kong`, etc.), showing color-coded RTT / Loss % / Jitter cells and sorting by worst status across all pollers.
 - Preserved **Per Location** and **All Captures** views as one-click toggles.
