@@ -88,6 +88,8 @@ final class MtrSettingsController extends Controller
             'schedule_devices' => (string) $request->input('schedule_devices', ''),
             'schedule_as_baseline' => $request->boolean('schedule_as_baseline'),
             'schedule_max_devices' => (int) $request->input('schedule_max_devices', 25),
+            'schedule_vantage_mode' => (string) $request->input('schedule_vantage_mode', 'auto'),
+            'schedule_vantages' => (string) $request->input('schedule_vantages', ''),
             'webhook_secret' => (string) $request->input('webhook_secret', ''),
             'clear_webhook_secret' => $request->boolean('clear_webhook_secret'),
             'vantages' => $vantages,

@@ -44,10 +44,19 @@
 .mtr-chart-card { border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; padding: 12px 14px; background: rgba(128,128,128,0.02); min-width: 0; }
 .mtr-chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; }
 .mtr-chart-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.mtr-vantage-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.mtr-vcard { padding: 9px 11px; border: 1px solid rgba(128,128,128,0.28); border-radius: 6px; background: rgba(128,128,128,0.03); cursor: pointer; text-align: left; font-size: 12px; transition: border-color 0.15s, background 0.15s; }
+.mtr-vcard:hover { background: rgba(51,122,183,0.06); }
+.mtr-vcard.active { border-color: #337ab7; box-shadow: 0 0 0 1px #337ab7; background: rgba(51,122,183,0.08); }
+.mtr-vcard-bad { border-left: 3px solid #d9534f; }
+.mtr-vcard-warn { border-left: 3px solid #f0ad4e; }
+.mtr-vcard-ok { border-left: 3px solid #5cb85c; }
+.mtr-vpicker-bar { padding: 10px 12px; border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; margin-bottom: 12px; background: rgba(128,128,128,0.04); font-size: 12px; }
 </style>
 
 <div class="mtr-wrap" id="mtr-device-app"
      data-run-url="{{ route('mtr_plugin.device.run', ['device' => $device->device_id]) }}"
+     data-vantages-url="{{ route('mtr_plugin.device.vantages', ['device' => $device->device_id]) }}"
      data-snapshots-url="{{ route('mtr_plugin.device.snapshots', ['device' => $device->device_id]) }}"
      data-compare-url="{{ route('mtr_plugin.device.compare', ['device' => $device->device_id]) }}"
      data-device-id="{{ $device->device_id }}"
@@ -74,11 +83,14 @@
 
     {{-- Controls Toolbar --}}
     <div class="mtr-toolbar">
-        <div class="mtr-field" style="min-width: 190px;">
-            <label for="mtr-vantage">Source Vantage @if (($defaultVantage ?? 'local') !== 'local') <span class="label label-info" style="font-size: 9px; padding: 1px 4px;">Poller Grp {{ $devicePollerGroup ?? 0 }}</span> @endif</label>
+        <div class="mtr-field" style="min-width: 210px;">
+            <label for="mtr-vantage">Source Vantage @if (! empty($pinnedVantages)) <span class="label label-primary" style="font-size: 9px; padding: 1px 4px;">{{ count($pinnedVantages) }} Pinned</span> @elseif (($defaultVantage ?? 'local') !== 'local') <span class="label label-info" style="font-size: 9px; padding: 1px 4px;">Poller Grp {{ $devicePollerGroup ?? 0 }}</span> @endif</label>
             <select id="mtr-vantage" class="form-control input-sm">
+                @if (count($vantages) > 1)
+                    <option value="__all__" {{ count($pinnedVantages ?? []) > 1 ? 'selected' : '' }}>★ All Enabled Locations ({{ count($vantages) }} in parallel)</option>
+                @endif
                 @foreach ($vantages as $v)
-                    <option value="{{ $v['id'] }}" {{ ($defaultVantage ?? 'local') === $v['id'] ? 'selected' : '' }}>{{ $v['name'] }}</option>
+                    <option value="{{ $v['id'] }}" {{ count($pinnedVantages ?? []) <= 1 && (($pinnedVantages[0] ?? ($defaultVantage ?? 'local')) === $v['id']) ? 'selected' : '' }}>{{ $v['name'] }}</option>
                 @endforeach
             </select>
         </div>
@@ -118,13 +130,45 @@
             <button type="button" id="mtr-baseline-btn" class="btn btn-default btn-sm" title="Run MTR and pin as baseline">
                 <i class="fa fa-bookmark-o"></i> Save Baseline
             </button>
+            @if (count($vantages) > 1)
+                <button type="button" id="mtr-vpicker-toggle" class="btn btn-default btn-sm" title="Choose & pin specific locations for this device">
+                    <i class="fa fa-map-marker"></i> Locations
+                </button>
+            @endif
             <a href="{{ route('mtr_plugin.overview') }}" class="btn btn-default btn-sm" title="Fleet MTR Overview">
                 <i class="fa fa-globe"></i> Fleet
             </a>
         </div>
     </div>
 
+    {{-- Multi-Location Picker & Per-Device Pinning --}}
+    @if (count($vantages) > 1)
+        <div class="mtr-vpicker-bar" id="mtr-vpicker-bar" style="display: none;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px;">
+                <strong><i class="fa fa-map-marker"></i> Select Locations for {{ $device->hostname }}</strong>
+                <div style="display: flex; gap: 6px;">
+                    <button type="button" id="mtr-run-selected-btn" class="btn btn-xs btn-primary"><i class="fa fa-play"></i> Run Selected (Parallel)</button>
+                    <button type="button" id="mtr-pin-vantages-btn" class="btn btn-xs btn-default"><i class="fa fa-thumb-tack"></i> Pin for This Device</button>
+                    <span id="mtr-pin-status" style="font-size: 11px; opacity: 0.8;"></span>
+                </div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 12px;">
+                @foreach ($vantages as $v)
+                    @php
+                        $isChecked = ! empty($pinnedVantages) ? in_array($v['id'], $pinnedVantages, true) : true;
+                    @endphp
+                    <label class="checkbox-inline" style="margin: 0;">
+                        <input type="checkbox" class="mtr-vpicker-cb" value="{{ $v['id'] }}" {{ $isChecked ? 'checked' : '' }}> {{ $v['name'] }}
+                    </label>
+                @endforeach
+            </div>
+        </div>
+    @endif
+
     <div id="mtr-error-box" class="alert alert-danger" style="display: none;"></div>
+
+    {{-- Multi-Vantage Summary Strip (shows all locations that have probed this device) --}}
+    <div class="mtr-vantage-strip" id="mtr-vantage-strip" style="display: none;"></div>
 
     {{-- KPI Summary --}}
     <div class="mtr-kpis" id="mtr-kpis" style="display: none;">
@@ -257,11 +301,13 @@
     if (!app) return;
 
     const runUrl = app.dataset.runUrl;
+    const vantagesUrl = app.dataset.vantagesUrl;
     const snapshotsUrl = app.dataset.snapshotsUrl;
     const compareUrl = app.dataset.compareUrl;
     const csrf = app.dataset.csrf;
     const initialSnap = @json($latestSnapshot);
     let currentSnapshots = @json($snapshots);
+    let currentVantageSummaries = @json($vantageSummaries ?? []);
     let currentTrace = null;
     let currentSnapshotId = null;
     let selectedHopIdx = 0;
@@ -357,10 +403,49 @@
         });
     }
 
+    function renderVantageStrip() {
+        const strip = document.getElementById('mtr-vantage-strip');
+        if (!strip) return;
+        if (!currentVantageSummaries || currentVantageSummaries.length < 2) {
+            strip.style.display = 'none';
+            return;
+        }
+        strip.style.display = 'grid';
+        const activeVid = currentTrace ? (currentTrace.vantage_id || 'local') : '';
+        strip.innerHTML = currentVantageSummaries.map(s => {
+            const st = String(s.status || 'healthy').toLowerCase();
+            const cls = 'mtr-vcard ' + (st === 'healthy' ? 'mtr-vcard-ok' : (st === 'warning' ? 'mtr-vcard-warn' : 'mtr-vcard-bad')) + (s.vantage_id === activeVid ? ' active' : '');
+            const badgeCls = st === 'healthy' ? 'mtr-badge-ok' : (st === 'warning' ? 'mtr-badge-warn' : 'mtr-badge-err');
+            return '<button type="button" class="' + cls + '" data-snap-id="' + esc(s.id) + '">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">' +
+                '<strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(s.vantage_name || s.vantage_id) + '</strong>' +
+                '<span class="mtr-badge ' + badgeCls + '" style="font-size:10px;">' + esc(st.toUpperCase()) + '</span></div>' +
+                '<div class="mtr-mono" style="display:flex;justify-content:space-between;">' +
+                '<span style="' + (Number(s.end_to_end_loss || 0) > 0 ? 'color:#d9534f;font-weight:700;' : 'color:#5cb85c;') + '">' + Number(s.end_to_end_loss || 0).toFixed(1) + '% loss</span>' +
+                '<strong>' + Number(s.avg_rtt || 0).toFixed(1) + ' ms</strong></div>' +
+                '<div style="font-size:10px;opacity:0.65;margin-top:2px;">' + esc(String(s.created_at || '').slice(0, 16).replace('T', ' ')) + ' UTC</div>' +
+                '</button>';
+        }).join('');
+
+        strip.querySelectorAll('.mtr-vcard[data-snap-id]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const res = await fetch(snapshotsUrl + '/' + btn.dataset.snapId, { headers: { 'Accept': 'application/json' } });
+                const data = await res.json();
+                if (data.ok && data.snapshot) {
+                    renderTrace(data.snapshot.payload, data.snapshot.id);
+                }
+            });
+        });
+    }
+
     function renderHistoryChart() {
         const wrap = document.getElementById('mtr-history-chart');
         if (!wrap) return;
-        const pts = (currentSnapshots || []).slice(0, 30).reverse();
+        const activeVid = currentTrace ? (currentTrace.vantage_id || 'local') : null;
+        const filtered = activeVid
+            ? (currentSnapshots || []).filter(s => (s.vantage_id || 'local') === activeVid)
+            : (currentSnapshots || []);
+        const pts = filtered.slice(0, 30).reverse();
         if (!pts.length) {
             wrap.innerHTML = '<div style="padding:28px;text-align:center;opacity:0.65;font-size:12px;">No snapshots yet.</div>';
             return;
@@ -581,6 +666,7 @@
             expWrap.style.display = 'none';
         }
 
+        renderVantageStrip();
         renderPathAndInspector();
         renderHopRangeChart();
         renderTable();
@@ -660,12 +746,16 @@
         const res = await fetch(snapshotsUrl, { headers: { 'Accept': 'application/json' } });
         const data = await res.json();
         if (data.ok) {
+            if (Array.isArray(data.vantage_summaries)) {
+                currentVantageSummaries = data.vantage_summaries;
+            }
+            renderVantageStrip();
             renderSnapshotsTable(data.snapshots || []);
             renderHistoryChart();
         }
     }
 
-    async function executeRun(asBaseline) {
+    async function executeRun(asBaseline, explicitVantages) {
         const runBtn = document.getElementById('mtr-run-btn');
         const baseBtn = document.getElementById('mtr-baseline-btn');
         const errBox = document.getElementById('mtr-error-box');
@@ -675,22 +765,42 @@
         runBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Running MTR...';
 
         try {
+            const payload = {
+                vantage: document.getElementById('mtr-vantage').value,
+                target: document.getElementById('mtr-target').value,
+                protocol: document.getElementById('mtr-protocol').value,
+                port: Number(document.getElementById('mtr-port').value || 443),
+                count: Number(document.getElementById('mtr-count').value || 10),
+                as_baseline: !!asBaseline,
+                save: true
+            };
+            if (Array.isArray(explicitVantages) && explicitVantages.length > 0) {
+                payload.vantages = explicitVantages;
+            }
             const res = await fetch(runUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
-                body: JSON.stringify({
-                    vantage: document.getElementById('mtr-vantage').value,
-                    target: document.getElementById('mtr-target').value,
-                    protocol: document.getElementById('mtr-protocol').value,
-                    port: Number(document.getElementById('mtr-port').value || 443),
-                    count: Number(document.getElementById('mtr-count').value || 10),
-                    as_baseline: !!asBaseline,
-                    save: true
-                })
+                body: JSON.stringify(payload)
             });
             const data = await res.json();
             if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
-            renderTrace(data, data.snapshot_id);
+
+            if (data.multi && Array.isArray(data.results)) {
+                if (Array.isArray(data.vantage_summaries)) {
+                    currentVantageSummaries = data.vantage_summaries;
+                }
+                const errs = data.results.filter(r => !r.ok).map(r => (r.vantage_name || r.vantage_id) + ': ' + (r.error || 'failed'));
+                if (errs.length) {
+                    errBox.textContent = 'Some locations failed: ' + errs.join(' | ');
+                    errBox.style.display = 'block';
+                }
+                const firstOk = data.results.find(r => r.ok);
+                if (firstOk) {
+                    renderTrace(firstOk, firstOk.snapshot_id);
+                }
+            } else {
+                renderTrace(data, data.snapshot_id);
+            }
             await refreshSnapshots();
         } catch (err) {
             errBox.textContent = err.message || 'MTR execution failed.';
@@ -702,8 +812,37 @@
         }
     }
 
-    document.getElementById('mtr-run-btn').addEventListener('click', () => executeRun(false));
-    document.getElementById('mtr-baseline-btn').addEventListener('click', () => executeRun(true));
+    document.getElementById('mtr-run-btn').addEventListener('click', () => executeRun(false, null));
+    document.getElementById('mtr-baseline-btn').addEventListener('click', () => executeRun(true, null));
+
+    const vpToggle = document.getElementById('mtr-vpicker-toggle');
+    const vpBar = document.getElementById('mtr-vpicker-bar');
+    if (vpToggle && vpBar) {
+        vpToggle.addEventListener('click', () => {
+            vpBar.style.display = vpBar.style.display === 'none' ? 'block' : 'none';
+        });
+    }
+    const runSelBtn = document.getElementById('mtr-run-selected-btn');
+    if (runSelBtn) {
+        runSelBtn.addEventListener('click', () => {
+            const chosen = Array.from(document.querySelectorAll('.mtr-vpicker-cb:checked')).map(cb => cb.value);
+            if (chosen.length) executeRun(false, chosen);
+        });
+    }
+    const pinBtn = document.getElementById('mtr-pin-vantages-btn');
+    if (pinBtn) {
+        pinBtn.addEventListener('click', async () => {
+            const chosen = Array.from(document.querySelectorAll('.mtr-vpicker-cb:checked')).map(cb => cb.value);
+            const st = document.getElementById('mtr-pin-status');
+            st.textContent = 'Saving...';
+            const res = await fetch(vantagesUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify({ vantages: chosen })
+            });
+            st.textContent = res.ok ? ('Pinned ' + chosen.length + ' location(s) for this device.') : 'Failed to save.';
+        });
+    }
 
     const copyBtn = document.getElementById('mtr-copy-note');
     if (copyBtn) {

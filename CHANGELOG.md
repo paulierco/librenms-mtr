@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0 — Multi-Location (Multi-Vantage) MTR Matrix
+- Added **parallel multi-location execution** (`MtrRunner::runMulti()` using `curl_multi`) so a device can be probed simultaneously from multiple colocations / DCs / remote pollers (`★ All Enabled Locations` or a custom selection).
+- Added **per-device pinned locations** (`Locations` picker + `Pin for This Device` on the device MTR tab, stored in `plugins.settings`).
+- Added a **Multi-Vantage Summary Strip** on the device MTR tab showing side-by-side status, loss, and RTT for every location that has probed the device; clicking a location switches the path strip, whisker chart, **per-location historical trend chart**, and hop table.
+- Upgraded **Fleet Overview** to rank per **`(Device × Location)`** with a **Location filter dropdown** so regional vs. global issues stand out immediately.
+- Added **Run From Locations** (`Auto` / `All Enabled Locations` / `Selected Locations`) to Scheduled Captures in Settings, plus `--all-vantages` and repeatable `--vantage=*` flags in `php artisan mtr:capture`.
+
 ## 0.9.0 — Per-Hop Latency Range & Historical Trend Charts
 - Added a pure-SVG **Per-Hop Latency Range (`Best — ● Avg — Worst`)** whisker chart on the device MTR tab with hover tooltips and click-to-inspect hop selection.
 - Added a Smokeping-style **Historical RTT & Packet Loss Trend** chart plotting Avg RTT, Worst RTT shaded band, and Loss % bars across saved snapshots — clicking any point loads that snapshot.

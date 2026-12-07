@@ -29,6 +29,10 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
         ->whereNumber('device')
         ->name('device.run');
 
+    Route::post('/device/{device}/vantages', [MtrDeviceController::class, 'saveVantages'])
+        ->whereNumber('device')
+        ->name('device.vantages');
+
     Route::get('/device/{device}/snapshots', [MtrDeviceController::class, 'snapshots'])
         ->whereNumber('device')
         ->name('device.snapshots');

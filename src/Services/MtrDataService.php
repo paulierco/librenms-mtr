@@ -37,7 +37,9 @@ final class MtrDataService
         $quickTargets = $this->quickTargetsForDevice($device, $defaultTarget);
         $vantages = $this->availableVantages($settings);
         $defaultVantage = $this->resolveDefaultVantageForDevice($device, $settings);
-        $snapshots = $this->snapshots->listForDevice((int) $device->device_id, 30);
+        $pinnedVantages = SettingsStore::getDeviceVantages((int) $device->device_id);
+        $snapshots = $this->snapshots->listForDevice((int) $device->device_id, 50);
+        $vantageSummaries = $this->snapshots->listLatestByVantageForDevice((int) $device->device_id);
 
         $latestSnapshot = null;
         if ($snapshots !== []) {
@@ -54,6 +56,8 @@ final class MtrDataService
             'device' => $device,
             'defaultTarget' => $defaultTarget,
             'defaultVantage' => $defaultVantage,
+            'pinnedVantages' => $pinnedVantages,
+            'vantageSummaries' => $vantageSummaries,
             'devicePollerGroup' => isset($device->poller_group) ? (int) $device->poller_group : 0,
             'quickTargets' => $quickTargets,
             'vantages' => $vantages,
@@ -126,6 +130,95 @@ final class MtrDataService
         $trace['text_summary'] = MtrRunner::formatWorkNote($trace, $alertRule ?? '');
 
         return $trace;
+    }
+
+    /**
+     * Execute enriched MTR traces from multiple vantages in parallel for a single device.
+     *
+     * @param array<int, string> $vantageIds
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function runMultiForDevice(
+        Device $device,
+        ?string $target,
+        array $vantageIds,
+        array $options,
+        string $triggeredBy,
+        string $triggerType = 'manual',
+        ?string $alertRule = null,
+        bool $saveSnapshot = true
+    ): array {
+        $resolvedTarget = trim((string) ($target ?? ''));
+        if ($resolvedTarget === '') {
+            $resolvedTarget = $this->resolveDeviceTarget($device);
+        }
+
+        $rawResults = $this->runner->runMulti($resolvedTarget, $vantageIds, $options);
+        $finalResults = [];
+        $okCount = 0;
+
+        foreach ($rawResults as $trace) {
+            if (empty($trace['ok'])) {
+                $finalResults[] = $trace;
+                continue;
+            }
+            $enriched = $this->enricher->enrich((array) ($trace['hops'] ?? []));
+            $trace['hops'] = $enriched['hops'];
+            $trace['internal_count'] = $enriched['internal_count'];
+            $trace['isp_count'] = $enriched['isp_count'];
+
+            $snapshotId = null;
+            if ($saveSnapshot) {
+                $snapshotId = $this->snapshots->save(
+                    (int) $device->device_id,
+                    (string) $device->hostname,
+                    $trace,
+                    $triggerType,
+                    $triggeredBy,
+                    $alertRule,
+                    isset($options['note']) ? (string) $options['note'] : null
+                );
+            }
+            $trace['snapshot_id'] = $snapshotId;
+            $trace['text_summary'] = MtrRunner::formatWorkNote($trace, $alertRule ?? '');
+            $finalResults[] = $trace;
+            $okCount++;
+        }
+
+        $this->logEvent(
+            $device,
+            sprintf(
+                '[MTR:%s] Multi-vantage %s trace to %s from %d location(s) (%d succeeded)',
+                $triggeredBy,
+                strtoupper($triggerType),
+                $resolvedTarget,
+                count($rawResults),
+                $okCount
+            )
+        );
+
+        return [
+            'ok' => $okCount > 0,
+            'multi' => true,
+            'target' => $resolvedTarget,
+            'results' => $finalResults,
+            'vantage_summaries' => $this->snapshots->listLatestByVantageForDevice((int) $device->device_id),
+        ];
+    }
+
+    /**
+     * Return all enabled vantage IDs (local + enabled remote pollers).
+     *
+     * @param array<string, mixed>|null $settings
+     * @return array<int, string>
+     */
+    public function allEnabledVantageIds(?array $settings = null): array
+    {
+        return array_map(
+            static fn (array $v): string => (string) $v['id'],
+            $this->availableVantages($settings)
+        );
     }
 
     /**

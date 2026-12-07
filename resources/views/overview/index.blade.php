@@ -62,8 +62,8 @@
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <strong><i class="fa fa-signal"></i> Path Health Ranking ({{ count($snapshots) }})</strong>
                 <div class="btn-group btn-group-xs">
-                    <a href="{{ route('mtr_plugin.overview', ['view' => 'devices', 'sort' => $sort, 'status' => $statusFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'devices' ? 'active' : '' }}">Latest per Device</a>
-                    <a href="{{ route('mtr_plugin.overview', ['view' => 'history', 'sort' => $sort, 'status' => $statusFilter, 'trigger' => $triggerFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'history' ? 'active' : '' }}">All Captures</a>
+                    <a href="{{ route('mtr_plugin.overview', ['view' => 'devices', 'sort' => $sort, 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'devices' ? 'active' : '' }}">Latest per Device × Location</a>
+                    <a href="{{ route('mtr_plugin.overview', ['view' => 'history', 'sort' => $sort, 'status' => $statusFilter, 'vantage' => $vantageFilter, 'trigger' => $triggerFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'history' ? 'active' : '' }}">All Captures</a>
                 </div>
             </div>
 
@@ -73,6 +73,12 @@
                     <input type="hidden" name="trigger" value="{{ $triggerFilter }}">
                 @endif
                 <input type="text" name="q" class="form-control input-sm" placeholder="Filter device / IP..." value="{{ $search }}" style="width: 165px;">
+                <select name="vantage" class="form-control input-sm" onchange="this.form.submit()">
+                    <option value="">All Locations</option>
+                    @foreach ($vantages as $v)
+                        <option value="{{ $v['id'] }}" {{ ($vantageFilter ?? '') === $v['id'] ? 'selected' : '' }}>{{ $v['name'] }}</option>
+                    @endforeach
+                </select>
                 <select name="status" class="form-control input-sm" onchange="this.form.submit()">
                     <option value="">All Statuses</option>
                     <option value="unreachable" {{ $statusFilter === 'unreachable' ? 'selected' : '' }}>Unreachable</option>

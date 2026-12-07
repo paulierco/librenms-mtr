@@ -199,4 +199,18 @@ ok(count($latestOnly) === 1 && (int) $latestOnly[0]['id'] === $idB, 'deduplicate
 $script = SettingsStore::probeInstallScript();
 ok(str_contains($script, 'MTR_PROBE_EOF') && str_contains($script, 'verify_signature') && str_contains($script, 'CAP_NET_RAW') && ! str_contains($script, 'raw.githubusercontent.com'), 'builds self-contained offline probe install script without GitHub curl');
 
+// 13. Multi-vantage deduplication (device x vantage) & schedule vantage mode
+$traceHkg = $traceB;
+$traceHkg['vantage_id'] = 'hkg-01';
+$traceHkg['vantage_name'] = 'Hong Kong';
+$store->save(104, 'branch-lon-01', $traceHkg, 'manual', 'admin');
+$perDevVantage = $store->listLatestPerDevice();
+ok(count($perDevVantage) === 2, 'keeps distinct latest row per (device, vantage) pair');
+$onlyHkg = $store->listLatestPerDevice(50, null, 'hkg-01');
+ok(count($onlyHkg) === 1 && $onlyHkg[0]['vantage_id'] === 'hkg-01', 'filters fleet leaderboard by vantage');
+$devStrip = $store->listLatestByVantageForDevice(104);
+ok(count($devStrip) === 2, 'returns latest summary per vantage for device strip');
+ok(SettingsStore::normalizeScheduleVantageMode('ALL') === 'all', 'normalizes schedule_vantage_mode');
+ok(SettingsStore::normalizeScheduleVantageMode('bogus') === 'auto', 'falls back invalid schedule_vantage_mode to auto');
+
 echo "\nAll {$passed} unit assertions passed.\n";

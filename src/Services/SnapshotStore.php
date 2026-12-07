@@ -243,20 +243,25 @@ final class SnapshotStore
     }
 
     /**
-     * Return the latest snapshot per device (or target for ad-hoc runs) for the Fleet Leaderboard.
+     * Return the latest snapshot per (device, vantage) pair for the Multi-Vantage Fleet Leaderboard.
      *
      * @return array<int, array<string, mixed>>
      */
-    public function listLatestPerDevice(int $limit = 200, ?string $status = null): array
+    public function listLatestPerDevice(int $limit = 200, ?string $status = null, ?string $vantageId = null): array
     {
         $all = $this->listRecent(500, null, null);
         $latestByKey = [];
 
         foreach ($all as $row) {
+            $vId = (string) ($row['vantage_id'] ?? 'local');
+            if ($vantageId !== null && $vantageId !== '' && $vId !== $vantageId) {
+                continue;
+            }
             $devId = $row['device_id'] ?? null;
-            $key = ($devId !== null && $devId !== '')
+            $devKey = ($devId !== null && $devId !== '')
                 ? 'dev:'.((int) $devId)
                 : 'tgt:'.((string) ($row['target'] ?? ''));
+            $key = $devKey.'|v:'.$vId;
 
             // listRecent() is ordered newest-first, so first occurrence wins.
             if (! isset($latestByKey[$key])) {
@@ -270,6 +275,25 @@ final class SnapshotStore
         }
 
         return array_slice($rows, 0, max(1, min(500, $limit)));
+    }
+
+    /**
+     * Return the latest snapshot per vantage for a single device (for the Multi-Vantage Summary Strip).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listLatestByVantageForDevice(int $deviceId): array
+    {
+        $rows = $this->listForDevice($deviceId, 200);
+        $byVantage = [];
+        foreach ($rows as $r) {
+            $vid = (string) ($r['vantage_id'] ?? 'local');
+            if (! isset($byVantage[$vid])) {
+                $byVantage[$vid] = $r;
+            }
+        }
+
+        return self::sortRows(array_values($byVantage), 'worst_first');
     }
 
     /**

@@ -33,15 +33,19 @@ final class MtrOverviewController extends Controller
 
         $triggerFilter = trim((string) $request->query('trigger', '')) ?: null;
         $statusFilter = trim((string) $request->query('status', '')) ?: null;
+        $vantageFilter = trim((string) $request->query('vantage', '')) ?: null;
         $search = trim((string) $request->query('q', ''));
         $settings = SettingsStore::all();
         $store = $service->snapshotStore();
 
         if ($viewMode === 'devices' && $triggerFilter === null) {
-            $rows = $store->listLatestPerDevice(200, $statusFilter);
+            $rows = $store->listLatestPerDevice(200, $statusFilter, $vantageFilter);
         } else {
             $viewMode = 'history';
             $rows = $store->listRecent(200, $triggerFilter, $statusFilter);
+            if ($vantageFilter !== null) {
+                $rows = array_values(array_filter($rows, static fn (array $r): bool => (string) ($r['vantage_id'] ?? '') === $vantageFilter));
+            }
         }
 
         if ($search !== '') {
@@ -69,6 +73,7 @@ final class MtrOverviewController extends Controller
             'sort' => $sort,
             'triggerFilter' => $triggerFilter,
             'statusFilter' => $statusFilter,
+            'vantageFilter' => $vantageFilter,
             'search' => $search,
             'defaultProtocol' => (string) $settings['default_protocol'],
             'defaultCount' => (int) $settings['default_count'],

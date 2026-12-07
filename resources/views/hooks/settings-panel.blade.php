@@ -194,6 +194,33 @@
                         <div id="mtr-device-chips" class="mtr-chip-box"></div>
                     </div>
                 </div>
+                <div class="row" style="margin-top: 10px;">
+                    <div class="col-sm-4 form-group" style="margin-bottom: 0;">
+                        <label>Run From Locations</label>
+                        <select name="schedule_vantage_mode" id="mtr-sched-vmode" class="form-control input-sm">
+                            <option value="auto" {{ ($settings['schedule_vantage_mode'] ?? 'auto') === 'auto' ? 'selected' : '' }}>Auto (Device Pinned → Poller Group → Local)</option>
+                            <option value="all" {{ ($settings['schedule_vantage_mode'] ?? 'auto') === 'all' ? 'selected' : '' }}>All Enabled Locations (Parallel)</option>
+                            <option value="selected" {{ ($settings['schedule_vantage_mode'] ?? 'auto') === 'selected' ? 'selected' : '' }}>Selected Locations Only</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-8 form-group" id="mtr-sched-vantages-wrap" style="margin-bottom: 0; {{ ($settings['schedule_vantage_mode'] ?? 'auto') === 'selected' ? '' : 'display:none;' }}">
+                        <label>Selected Scheduled Locations</label>
+                        <div style="display: flex; gap: 6px;">
+                            <select id="mtr-sched-vantage-picker" class="form-control input-sm" style="flex: 1;">
+                                <option value="">— Select a location to add —</option>
+                                <option value="local">Local Poller</option>
+                                @foreach ($vantagesList as $v)
+                                    @if (! empty($v['id']))
+                                        <option value="{{ $v['id'] }}">{{ $v['name'] }} ({{ $v['id'] }})</option>
+                                    @endif
+                                @endforeach
+                            </select>
+                            <button type="button" id="mtr-sched-vantage-add-btn" class="btn btn-default btn-sm"><i class="fa fa-plus"></i> Add</button>
+                        </div>
+                        <input type="hidden" id="mtr-schedule-vantages" name="schedule_vantages" value="{{ $settings['schedule_vantages'] ?? '' }}">
+                        <div id="mtr-sched-vantage-chips" class="mtr-chip-box"></div>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -460,6 +487,15 @@
 
     initChipPicker('mtr-group-picker', 'mtr-group-add-btn', 'mtr-schedule-groups', 'mtr-group-chips', null);
     initChipPicker('mtr-device-picker', 'mtr-device-add-btn', 'mtr-schedule-devices', 'mtr-device-chips', 'mtr-device-filter');
+    initChipPicker('mtr-sched-vantage-picker', 'mtr-sched-vantage-add-btn', 'mtr-schedule-vantages', 'mtr-sched-vantage-chips', null);
+
+    const vModeEl = document.getElementById('mtr-sched-vmode');
+    const vWrapEl = document.getElementById('mtr-sched-vantages-wrap');
+    if (vModeEl && vWrapEl) {
+        vModeEl.addEventListener('change', () => {
+            vWrapEl.style.display = vModeEl.value === 'selected' ? '' : 'none';
+        });
+    }
 
     const helpBtn = document.getElementById('mtr-toggle-probe-help');
     const helpBox = document.getElementById('mtr-probe-help-box');

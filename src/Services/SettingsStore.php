@@ -21,6 +21,7 @@ final class SettingsStore
     public const CONFIG_KEY = 'mtr_plugin';
     public const PROTOCOLS = ['icmp', 'tcp', 'udp'];
     public const FREQUENCIES = ['hourly', 'every_six_hours', 'daily', 'weekly'];
+    public const SCHEDULE_VANTAGE_MODES = ['auto', 'all', 'selected'];
 
     /** @var array<string, mixed>|null */
     private static ?array $memo = null;
@@ -61,6 +62,9 @@ final class SettingsStore
             'schedule_devices' => trim((string) self::cfg($k.'.schedule_devices', '')),
             'schedule_as_baseline' => (bool) self::cfg($k.'.schedule_as_baseline', true),
             'schedule_max_devices' => self::clampInt((int) self::cfg($k.'.schedule_max_devices', 25), 1, 200),
+            'schedule_vantage_mode' => self::normalizeScheduleVantageMode((string) self::cfg($k.'.schedule_vantage_mode', 'auto')),
+            'schedule_vantages' => trim((string) self::cfg($k.'.schedule_vantages', '')),
+            'device_vantages' => [],
             'vantages' => self::sanitizeVantages((array) self::cfg($k.'.vantages', [])),
         ];
 
@@ -119,6 +123,15 @@ final class SettingsStore
         }
         if (isset($stored['schedule_max_devices']) && is_numeric($stored['schedule_max_devices'])) {
             $defaults['schedule_max_devices'] = self::clampInt((int) $stored['schedule_max_devices'], 1, 200);
+        }
+        if (isset($stored['schedule_vantage_mode']) && is_string($stored['schedule_vantage_mode'])) {
+            $defaults['schedule_vantage_mode'] = self::normalizeScheduleVantageMode($stored['schedule_vantage_mode']);
+        }
+        if (isset($stored['schedule_vantages']) && is_string($stored['schedule_vantages'])) {
+            $defaults['schedule_vantages'] = trim($stored['schedule_vantages']);
+        }
+        if (isset($stored['device_vantages']) && is_array($stored['device_vantages'])) {
+            $defaults['device_vantages'] = $stored['device_vantages'];
         }
         if (! empty($stored['webhook_secret_encrypted']) && is_string($stored['webhook_secret_encrypted'])) {
             $dec = self::decryptSecret($stored['webhook_secret_encrypted']);
@@ -181,6 +194,8 @@ final class SettingsStore
             $next['schedule_devices'] = substr(trim((string) ($input['schedule_devices'] ?? '')), 0, 500);
             $next['schedule_as_baseline'] = ! empty($input['schedule_as_baseline']);
             $next['schedule_max_devices'] = self::clampInt((int) ($input['schedule_max_devices'] ?? 25), 1, 200);
+            $next['schedule_vantage_mode'] = self::normalizeScheduleVantageMode((string) ($input['schedule_vantage_mode'] ?? 'auto'));
+            $next['schedule_vantages'] = substr(trim((string) ($input['schedule_vantages'] ?? '')), 0, 500);
 
             if (! empty($input['clear_webhook_secret'])) {
                 unset($next['webhook_secret_encrypted']);
@@ -226,6 +241,72 @@ final class SettingsStore
         $clean = strtolower(trim($freq));
 
         return in_array($clean, self::FREQUENCIES, true) ? $clean : 'daily';
+    }
+
+    public static function normalizeScheduleVantageMode(string $mode): string
+    {
+        $clean = strtolower(trim($mode));
+
+        return in_array($clean, self::SCHEDULE_VANTAGE_MODES, true) ? $clean : 'auto';
+    }
+
+    /**
+     * Get pinned vantage IDs for a specific LibreNMS device (empty array = use auto/default).
+     *
+     * @return array<int, string>
+     */
+    public static function getDeviceVantages(int $deviceId): array
+    {
+        $map = (array) self::get('device_vantages', []);
+        $list = $map[(string) $deviceId] ?? $map[$deviceId] ?? [];
+        if (! is_array($list)) {
+            return [];
+        }
+
+        return array_values(array_unique(array_filter(array_map(
+            static fn (mixed $v): string => trim((string) $v),
+            $list
+        ))));
+    }
+
+    /**
+     * Persist pinned vantage IDs for a specific device in `plugins.settings`.
+     *
+     * @param array<int, string> $vantageIds
+     */
+    public static function saveDeviceVantages(int $deviceId, array $vantageIds): bool
+    {
+        if (! class_exists(Plugin::class)) {
+            return false;
+        }
+        try {
+            $plugin = Plugin::query()->where('plugin_name', self::PLUGIN_NAME)->first();
+            if ($plugin === null) {
+                return false;
+            }
+            $settings = is_array($plugin->settings) ? $plugin->settings : [];
+            $map = is_array($settings['device_vantages'] ?? null) ? $settings['device_vantages'] : [];
+
+            $clean = array_values(array_unique(array_filter(array_map(
+                static fn (mixed $v): string => preg_replace('/[^a-z0-9_-]/i', '', trim((string) $v)) ?: '',
+                $vantageIds
+            ))));
+
+            if ($clean === []) {
+                unset($map[(string) $deviceId]);
+            } else {
+                $map[(string) $deviceId] = array_slice($clean, 0, 30);
+            }
+
+            $settings['device_vantages'] = $map;
+            $plugin->settings = $settings;
+            $plugin->save();
+            self::$memo = null;
+
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     public static function sanitizeTime(string $time): string

@@ -44,27 +44,52 @@ final class MtrDeviceController extends Controller
 
         try {
             $service->assertRateLimit($user);
-            $result = $service->runForDevice(
-                $device,
-                $target,
-                [
-                    'vantage' => (string) $request->input('vantage', 'local'),
-                    'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
-                    'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
-                    'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
-                    'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
-                    'note' => trim((string) $request->input('note', '')) ?: null,
-                ],
-                $user,
-                $request->boolean('as_baseline') ? 'baseline' : 'manual',
-                null,
-                $request->has('save') ? $request->boolean('save') : true
-            );
+            $options = [
+                'vantage' => (string) $request->input('vantage', 'local'),
+                'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
+                'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
+                'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
+                'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
+                'note' => trim((string) $request->input('note', '')) ?: null,
+            ];
+            $triggerType = $request->boolean('as_baseline') ? 'baseline' : 'manual';
+            $save = $request->has('save') ? $request->boolean('save') : true;
+
+            $requestedVantages = $request->input('vantages');
+            if ($options['vantage'] === '__all__') {
+                $requestedVantages = $service->allEnabledVantageIds();
+            }
+
+            if (is_array($requestedVantages) && count($requestedVantages) > 1) {
+                $result = $service->runMultiForDevice($device, $target, $requestedVantages, $options, $user, $triggerType, null, $save);
+
+                return response()->json($result, $result['ok'] ? 200 : 422);
+            }
+
+            if (is_array($requestedVantages) && count($requestedVantages) === 1) {
+                $options['vantage'] = (string) reset($requestedVantages);
+            }
+
+            $result = $service->runForDevice($device, $target, $options, $user, $triggerType, null, $save);
 
             return response()->json($result);
         } catch (RuntimeException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         }
+    }
+
+    public function saveVantages(Device $device, Request $request): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('update', $device);
+
+        $vantages = (array) $request->input('vantages', []);
+        $ok = SettingsStore::saveDeviceVantages((int) $device->device_id, $vantages);
+
+        return response()->json([
+            'ok' => $ok,
+            'pinned_vantages' => SettingsStore::getDeviceVantages((int) $device->device_id),
+        ], $ok ? 200 : 500);
     }
 
     public function snapshots(Device $device, MtrDataService $service): JsonResponse
@@ -75,6 +100,7 @@ final class MtrDeviceController extends Controller
         return response()->json([
             'ok' => true,
             'snapshots' => $service->snapshotStore()->listForDevice((int) $device->device_id, 50),
+            'vantage_summaries' => $service->snapshotStore()->listLatestByVantageForDevice((int) $device->device_id),
         ]);
     }
 

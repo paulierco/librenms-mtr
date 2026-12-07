@@ -113,6 +113,173 @@ final class MtrRunner
     }
 
     /**
+     * Execute MTR traces from multiple vantages in parallel (using curl_multi for remote probes).
+     *
+     * @param array<int, string> $vantageIds
+     * @param array<string, mixed> $options
+     * @return array<int, array<string, mixed>>
+     */
+    public function runMulti(string $target, array $vantageIds, array $options = []): array
+    {
+        $validatedTarget = self::validateTarget($target);
+        $settings = SettingsStore::all();
+        $protocol = SettingsStore::normalizeProtocol((string) ($options['protocol'] ?? $settings['default_protocol']));
+        $count = SettingsStore::clampInt((int) ($options['count'] ?? $settings['default_count']), 3, 50);
+        $maxHops = SettingsStore::clampInt((int) ($options['max_hops'] ?? $settings['max_hops']), 5, 64);
+        $tcpPort = SettingsStore::clampInt((int) ($options['port'] ?? $settings['default_tcp_port']), 1, 65535);
+        $resolveDns = array_key_exists('resolve_dns', $options) ? (bool) $options['resolve_dns'] : (bool) $settings['resolve_dns'];
+        $timeout = SettingsStore::clampInt((int) ($options['timeout'] ?? $settings['timeout']), 5, 120);
+
+        $uniqueIds = array_values(array_unique(array_filter(array_map('trim', $vantageIds))));
+        if ($uniqueIds === []) {
+            $uniqueIds = ['local'];
+        }
+
+        $results = [];
+        $remoteHandles = [];
+        $mh = curl_multi_init();
+        $startedAt = microtime(true);
+
+        $payloadArr = [
+            'target' => $validatedTarget,
+            'protocol' => $protocol,
+            'count' => $count,
+            'max_hops' => $maxHops,
+            'port' => $tcpPort,
+            'resolve_dns' => $resolveDns,
+            'timeout' => $timeout,
+        ];
+        $body = json_encode($payloadArr, JSON_UNESCAPED_SLASHES) ?: '{}';
+
+        foreach ($uniqueIds as $vid) {
+            if ($vid === 'local') {
+                continue;
+            }
+            $vantage = $this->findVantage($vid, (array) $settings['vantages']);
+            if ($vantage === null) {
+                $results[$vid] = ['ok' => false, 'vantage_id' => $vid, 'vantage_name' => $vid, 'error' => "Unknown or disabled vantage: {$vid}"];
+                continue;
+            }
+
+            $ts = (string) time();
+            $headers = [
+                'Content-Type: application/json',
+                'Accept: application/json',
+                'X-Mtr-Timestamp: '.$ts,
+            ];
+            if ($vantage['secret'] !== '') {
+                $headers[] = 'X-Mtr-Signature: '.self::signPayload($body, $ts, $vantage['secret']);
+            }
+            $ch = curl_init(rtrim($vantage['url'], '/').'/run');
+            if ($ch === false) {
+                $results[$vid] = ['ok' => false, 'vantage_id' => $vid, 'vantage_name' => $vantage['name'], 'error' => 'Failed to initialize cURL.'];
+                continue;
+            }
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $body,
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => $timeout + 10,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_SSL_VERIFYPEER => (bool) $vantage['verify_ssl'],
+                CURLOPT_SSL_VERIFYHOST => $vantage['verify_ssl'] ? 2 : 0,
+            ]);
+            curl_multi_add_handle($mh, $ch);
+            $remoteHandles[$vid] = ['ch' => $ch, 'vantage' => $vantage];
+        }
+
+        // Kick off remote HTTP requests before running local MTR so they execute concurrently.
+        $running = null;
+        if ($remoteHandles !== []) {
+            curl_multi_exec($mh, $running);
+        }
+
+        if (in_array('local', $uniqueIds, true)) {
+            try {
+                $results['local'] = $this->run($validatedTarget, array_merge($options, ['vantage' => 'local']));
+            } catch (RuntimeException $e) {
+                $results['local'] = [
+                    'ok' => false,
+                    'vantage_id' => 'local',
+                    'vantage_name' => 'Local Poller ('.(gethostname() ?: 'localhost').')',
+                    'error' => $e->getMessage(),
+                ];
+            }
+        }
+
+        if ($remoteHandles !== []) {
+            do {
+                $mrc = curl_multi_exec($mh, $running);
+                if ($running > 0) {
+                    curl_multi_select($mh, 0.1);
+                }
+            } while ($running > 0 && $mrc === CURLM_OK);
+
+            $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
+            foreach ($remoteHandles as $vid => $entry) {
+                $ch = $entry['ch'];
+                $vantage = $entry['vantage'];
+                $resp = curl_multi_getcontent($ch);
+                $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $err = curl_error($ch);
+                curl_multi_remove_handle($mh, $ch);
+                curl_close($ch);
+
+                if ($err !== '' || $code < 200 || $code >= 300) {
+                    $results[$vid] = [
+                        'ok' => false,
+                        'vantage_id' => $vid,
+                        'vantage_name' => $vantage['name'],
+                        'error' => $err !== '' ? "Unreachable: {$err}" : "HTTP {$code}: ".substr((string) $resp, 0, 160),
+                    ];
+                    continue;
+                }
+
+                try {
+                    $parsed = self::parseMtrJson((string) $resp);
+                    $analysis = self::analyzeHops($parsed['hops']);
+                    $results[$vid] = [
+                        'ok' => true,
+                        'target' => $validatedTarget,
+                        'vantage_id' => $vid,
+                        'vantage_name' => $vantage['name'],
+                        'protocol' => $protocol,
+                        'port' => $protocol === 'tcp' ? $tcpPort : null,
+                        'count' => $count,
+                        'max_hops' => $maxHops,
+                        'resolve_dns' => $resolveDns,
+                        'duration_ms' => $durationMs,
+                        'source_host' => $parsed['src'],
+                        'hops' => $analysis['hops'],
+                        'summary' => $analysis['summary'],
+                        'captured_at' => gmdate('c'),
+                    ];
+                } catch (RuntimeException $e) {
+                    $results[$vid] = [
+                        'ok' => false,
+                        'vantage_id' => $vid,
+                        'vantage_name' => $vantage['name'],
+                        'error' => $e->getMessage(),
+                    ];
+                }
+            }
+        }
+
+        curl_multi_close($mh);
+
+        // Preserve requested order
+        $ordered = [];
+        foreach ($uniqueIds as $vid) {
+            if (isset($results[$vid])) {
+                $ordered[] = $results[$vid];
+            }
+        }
+
+        return $ordered;
+    }
+
+    /**
      * Test whether the local mtr binary is executable and returns version info.
      *
      * @return array{ok: bool, binary: string, version: string, error?: string}
