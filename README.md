@@ -42,7 +42,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 0.2.2
+./lnms plugin:add community/librenms-mtr 0.2.3
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```

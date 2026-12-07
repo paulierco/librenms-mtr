@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.3 — Remove Remote Poller Button in Settings
+- Added a per-row delete button (`fa-trash`) for Remote Poller Vantages in Settings with automatic input index re-alignment and an empty-state message when no remote pollers are configured.
+
 ## 0.2.2 — Fix LibreNMS 26.x Admin Authorization Check
 - Replaced undefined `User::isAdmin()` calls with `SettingsStore::isAdminUser()` using LibreNMS Gates (`plugin.admin`), `hasRole('admin')`, and `can('global-admin')`.
 

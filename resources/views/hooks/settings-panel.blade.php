@@ -1,9 +1,6 @@
 @php
     $isEmbedded = ! empty($embedded);
     $vantagesList = $settings['vantages'] ?? [];
-    if ($vantagesList === []) {
-        $vantagesList[] = ['id' => '', 'name' => '', 'url' => '', 'secret' => '', 'verify_ssl' => true, 'enabled' => true];
-    }
 @endphp
 
 <div class="mtr-settings-wrap" id="mtr-settings-root"
@@ -158,17 +155,23 @@
                 <div id="mtr-vantages-container">
                     @foreach ($vantagesList as $i => $v)
                         <div class="row mtr-vantage-row" style="margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(128,128,128,0.15);">
-                            <div class="col-sm-2"><input type="text" name="vantage_id[{{ $i }}]" class="form-control input-sm" placeholder="id (e.g. lon-01)" value="{{ $v['id'] ?? '' }}"></div>
-                            <div class="col-sm-3"><input type="text" name="vantage_name[{{ $i }}]" class="form-control input-sm" placeholder="Display Name" value="{{ $v['name'] ?? '' }}"></div>
-                            <div class="col-sm-3"><input type="text" name="vantage_url[{{ $i }}]" class="form-control input-sm" placeholder="http://10.42.0.5:8765" value="{{ $v['url'] ?? '' }}"></div>
-                            <div class="col-sm-2"><input type="password" name="vantage_secret[{{ $i }}]" class="form-control input-sm" placeholder="Shared secret"></div>
+                            <div class="col-sm-2"><input type="text" data-field="vantage_id" name="vantage_id[{{ $i }}]" class="form-control input-sm" placeholder="id (e.g. lon-01)" value="{{ $v['id'] ?? '' }}"></div>
+                            <div class="col-sm-2"><input type="text" data-field="vantage_name" name="vantage_name[{{ $i }}]" class="form-control input-sm" placeholder="Display Name" value="{{ $v['name'] ?? '' }}"></div>
+                            <div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[{{ $i }}]" class="form-control input-sm" placeholder="http://10.42.0.5:8765" value="{{ $v['url'] ?? '' }}"></div>
+                            <div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[{{ $i }}]" class="form-control input-sm" placeholder="Shared secret"></div>
                             <div class="col-sm-2" style="padding-top: 5px;">
-                                <label class="checkbox-inline"><input type="checkbox" name="vantage_enabled[{{ $i }}]" value="1" {{ ! empty($v['enabled']) ? 'checked' : '' }}> On</label>
-                                <label class="checkbox-inline"><input type="checkbox" name="vantage_verify_ssl[{{ $i }}]" value="1" {{ ! empty($v['verify_ssl']) ? 'checked' : '' }}> SSL</label>
+                                <label class="checkbox-inline"><input type="checkbox" data-field="vantage_enabled" name="vantage_enabled[{{ $i }}]" value="1" {{ ! empty($v['enabled']) ? 'checked' : '' }}> On</label>
+                                <label class="checkbox-inline"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[{{ $i }}]" value="1" {{ ! empty($v['verify_ssl']) ? 'checked' : '' }}> SSL</label>
+                            </div>
+                            <div class="col-sm-1 text-right" style="padding-top: 3px;">
+                                <button type="button" class="btn btn-xs btn-danger mtr-remove-vantage" title="Remove remote poller"><i class="fa fa-trash"></i></button>
                             </div>
                         </div>
                     @endforeach
                 </div>
+                <p id="mtr-vantages-empty" class="text-muted" style="margin: 4px 0 0 0; font-size: 12px; {{ count($vantagesList) > 0 ? 'display:none;' : '' }}">
+                    No remote pollers configured. Only the local LibreNMS poller will be used. Click <strong>+ Add Remote Poller</strong> to add one.
+                </p>
             </div>
         </div>
 
@@ -220,6 +223,33 @@
 
     const addBtn = document.getElementById('mtr-add-vantage-btn');
     const container = document.getElementById('mtr-vantages-container');
+    const emptyMsg = document.getElementById('mtr-vantages-empty');
+
+    function reindexVantages() {
+        if (!container) return;
+        const rows = container.querySelectorAll('.mtr-vantage-row');
+        rows.forEach((row, idx) => {
+            row.querySelectorAll('[data-field]').forEach(el => {
+                el.name = el.dataset.field + '[' + idx + ']';
+            });
+        });
+        if (emptyMsg) {
+            emptyMsg.style.display = rows.length === 0 ? '' : 'none';
+        }
+    }
+
+    if (container) {
+        container.addEventListener('click', (e) => {
+            const btn = e.target.closest('.mtr-remove-vantage');
+            if (!btn) return;
+            const row = btn.closest('.mtr-vantage-row');
+            if (row) {
+                row.remove();
+                reindexVantages();
+            }
+        });
+    }
+
     if (addBtn && container) {
         addBtn.addEventListener('click', () => {
             const idx = container.querySelectorAll('.mtr-vantage-row').length;
@@ -227,14 +257,17 @@
             row.className = 'row mtr-vantage-row';
             row.style.cssText = 'margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid rgba(128,128,128,0.15);';
             row.innerHTML =
-                '<div class="col-sm-2"><input type="text" name="vantage_id[' + idx + ']" class="form-control input-sm" placeholder="id (e.g. lon-01)"></div>' +
-                '<div class="col-sm-3"><input type="text" name="vantage_name[' + idx + ']" class="form-control input-sm" placeholder="Display Name"></div>' +
-                '<div class="col-sm-3"><input type="text" name="vantage_url[' + idx + ']" class="form-control input-sm" placeholder="http://10.42.0.5:8765"></div>' +
-                '<div class="col-sm-2"><input type="password" name="vantage_secret[' + idx + ']" class="form-control input-sm" placeholder="Shared secret"></div>' +
+                '<div class="col-sm-2"><input type="text" data-field="vantage_id" name="vantage_id[' + idx + ']" class="form-control input-sm" placeholder="id (e.g. lon-01)"></div>' +
+                '<div class="col-sm-2"><input type="text" data-field="vantage_name" name="vantage_name[' + idx + ']" class="form-control input-sm" placeholder="Display Name"></div>' +
+                '<div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[' + idx + ']" class="form-control input-sm" placeholder="http://10.42.0.5:8765"></div>' +
+                '<div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[' + idx + ']" class="form-control input-sm" placeholder="Shared secret"></div>' +
                 '<div class="col-sm-2" style="padding-top:5px;">' +
-                '<label class="checkbox-inline"><input type="checkbox" name="vantage_enabled[' + idx + ']" value="1" checked> On</label> ' +
-                '<label class="checkbox-inline"><input type="checkbox" name="vantage_verify_ssl[' + idx + ']" value="1" checked> SSL</label></div>';
+                '<label class="checkbox-inline"><input type="checkbox" data-field="vantage_enabled" name="vantage_enabled[' + idx + ']" value="1" checked> On</label> ' +
+                '<label class="checkbox-inline"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[' + idx + ']" value="1" checked> SSL</label></div>' +
+                '<div class="col-sm-1 text-right" style="padding-top:3px;">' +
+                '<button type="button" class="btn btn-xs btn-danger mtr-remove-vantage" title="Remove remote poller"><i class="fa fa-trash"></i></button></div>';
             container.appendChild(row);
+            reindexVantages();
         });
     }
 })();
