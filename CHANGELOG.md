@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 — Fix Remote SSH Install Stdin Collision & Label
+- Fixed `RemoteProbeInstaller` writing empty/masked systemd unit files when running via `sudo -S`: files are now staged in a temporary directory and installed via `sudo install` so `sudo -S` never collides with file stdin.
+- Renamed **Auto-register poller** checkbox to **Auto-register mtr-poller**.
+
 ## 1.1.0 — One-Click Remote Poller Install via SSH
 - Added **Remote SSH Install** (`fa-rocket`) directly inside **Remote Poller Vantages** in Settings (`RemoteProbeInstaller` + `POST /plugin/mtr/settings/install-vantage`).
 - Connects over OpenSSH (zero extra PHP extensions or `sshpass`), deploys `mtr-probe.py` + `librenms-mtr-probe.service` via base64, generates a fresh 64-char HMAC secret, starts & verifies `/health`, and optionally auto-registers the new poller in LibreNMS Settings (SSH password is never stored).

@@ -60,17 +60,21 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 11
 fi
 
+STAGE_DIR=\$(mktemp -d /tmp/librenms-mtr-install.XXXXXX)
+trap 'rm -rf "\$STAGE_DIR"' EXIT
+
+echo '{$probeB64}' | base64 -d > "\$STAGE_DIR/mtr-probe.py"
+echo '{$svcB64}' | base64 -d > "\$STAGE_DIR/librenms-mtr-probe.service"
+printf 'MTR_PROBE_PORT=%s\nMTR_PROBE_SECRET=%s\n' '{$port}' '{$secret}' > "\$STAGE_DIR/librenms-mtr-probe.env"
+
 run_root mkdir -p /opt/librenms-mtr-probe
-echo '{$probeB64}' | base64 -d | run_root tee /opt/librenms-mtr-probe/mtr-probe.py > /dev/null
-run_root chmod 755 /opt/librenms-mtr-probe/mtr-probe.py
-
-echo '{$svcB64}' | base64 -d | run_root tee /etc/systemd/system/librenms-mtr-probe.service > /dev/null
-run_root chmod 644 /etc/systemd/system/librenms-mtr-probe.service
-
-printf 'MTR_PROBE_PORT=%s\nMTR_PROBE_SECRET=%s\n' '{$port}' '{$secret}' | run_root tee /etc/default/librenms-mtr-probe > /dev/null
-run_root chmod 600 /etc/default/librenms-mtr-probe
+run_root install -m 755 "\$STAGE_DIR/mtr-probe.py" /opt/librenms-mtr-probe/mtr-probe.py
+run_root rm -f /etc/systemd/system/librenms-mtr-probe.service
+run_root install -m 644 "\$STAGE_DIR/librenms-mtr-probe.service" /etc/systemd/system/librenms-mtr-probe.service
+run_root install -m 600 "\$STAGE_DIR/librenms-mtr-probe.env" /etc/default/librenms-mtr-probe
 
 run_root systemctl daemon-reload
+run_root systemctl unmask librenms-mtr-probe >/dev/null 2>&1 || true
 run_root systemctl enable --now librenms-mtr-probe
 run_root systemctl restart librenms-mtr-probe
 sleep 1

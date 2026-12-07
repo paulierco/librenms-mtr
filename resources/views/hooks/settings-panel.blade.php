@@ -301,7 +301,7 @@
                             <input type="number" id="ssh-poller-group" class="form-control input-sm" min="0" placeholder="e.g. 2">
                         </div>
                         <div class="col-sm-5 form-group" style="padding-top: 22px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                            <label class="checkbox-inline" style="margin: 0;"><input type="checkbox" id="ssh-auto-reg" checked> Auto-register poller</label>
+                            <label class="checkbox-inline" style="margin: 0;"><input type="checkbox" id="ssh-auto-reg" checked> Auto-register mtr-poller</label>
                             <button type="button" id="mtr-ssh-install-btn" class="btn btn-primary btn-sm"><i class="fa fa-rocket"></i> Install &amp; Start Probe</button>
                         </div>
                     </div>
