@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.2 — README Screenshots
+- Added screenshots of the Device `MTR` Tab, Fleet Path Matrix, and Settings UI to `docs/screenshots/` and embedded them in `README.md`.
+
 ## 1.3.1 — Live Percentage Progress on MTR Run Buttons
 - Added live percentage progress (`0%` → `100%`) to **Run All**, **Run**, and **Run All Listed** buttons on the Fleet Overview page (combining parallel per-poller completion with smooth packet-cycle progress) as well as the **Run MTR** button on the device tab.
 

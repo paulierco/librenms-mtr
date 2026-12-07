@@ -24,6 +24,19 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 
 ---
 
+## Screenshots
+
+### Native Device `MTR` Tab (Multi-Vantage Strip, Whisker & Trend Charts, Enriched Hops)
+![Device MTR Tab](docs/screenshots/device-tab.jpg)
+
+### Fleet Path Overview (Single-Line Device × Poller Matrix)
+![Fleet Path Matrix](docs/screenshots/fleet-matrix.png)
+
+### In-UI Settings, Scheduled Captures & One-Click Remote SSH Poller Install
+![LibreNMS-MTR Settings](docs/screenshots/settings.jpg)
+
+---
+
 ## Requirements
 
 - LibreNMS 25.x / 26.x (`PHP >= 8.2`, `curl`; uses SQLite if `pdo_sqlite` is installed, or automatically falls back to a JSON file store with zero extra PHP extensions)
@@ -42,7 +55,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 1.3.1
+./lnms plugin:add community/librenms-mtr 1.3.2
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```
