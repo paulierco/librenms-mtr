@@ -1,0 +1,347 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Mtr\Services;
+
+use App\Models\Plugin;
+use Illuminate\Support\Facades\Crypt;
+use Throwable;
+
+/**
+ * Persists MTR plugin settings in LibreNMS's `plugins.settings` JSON column
+ * (no custom MySQL migrations needed), encrypts probe/webhook secrets at rest,
+ * and falls back to `.env` / `config('mtr_plugin.*')`.
+ */
+final class SettingsStore
+{
+    public const PLUGIN_NAME = 'mtr';
+    public const CONFIG_KEY = 'mtr_plugin';
+    public const PROTOCOLS = ['icmp', 'tcp', 'udp'];
+
+    /** @var array<string, mixed>|null */
+    private static ?array $memo = null;
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function all(bool $fresh = false): array
+    {
+        if (! $fresh && self::$memo !== null) {
+            return self::$memo;
+        }
+
+        $k = self::CONFIG_KEY;
+        $defaults = [
+            'mtr_binary' => self::sanitizeBinary((string) self::cfg($k.'.mtr_binary', '/usr/bin/mtr')),
+            'default_count' => self::clampInt((int) self::cfg($k.'.default_count', 10), 3, 50),
+            'default_protocol' => self::normalizeProtocol((string) self::cfg($k.'.default_protocol', 'icmp')),
+            'default_tcp_port' => self::clampInt((int) self::cfg($k.'.default_tcp_port', 443), 1, 65535),
+            'max_hops' => self::clampInt((int) self::cfg($k.'.max_hops', 30), 5, 64),
+            'timeout' => self::clampInt((int) self::cfg($k.'.timeout', 30), 5, 120),
+            'rate_limit_per_minute' => self::clampInt((int) self::cfg($k.'.rate_limit_per_minute', 15), 1, 120),
+            'allow_custom_targets' => (bool) self::cfg($k.'.allow_custom_targets', true),
+            'resolve_dns' => (bool) self::cfg($k.'.resolve_dns', true),
+            'enrich_librenms' => (bool) self::cfg($k.'.enrich_librenms', true),
+            'enrich_asn' => (bool) self::cfg($k.'.enrich_asn', true),
+            'snapshot_db' => trim((string) self::cfg($k.'.snapshot_db', '')),
+            'snapshot_retention_days' => self::clampInt((int) self::cfg($k.'.snapshot_retention_days', 30), 1, 365),
+            'snapshot_max_per_device' => self::clampInt((int) self::cfg($k.'.snapshot_max_per_device', 100), 10, 1000),
+            'webhook_secret' => trim((string) self::cfg($k.'.webhook_secret', '')),
+            'has_db_webhook_secret' => false,
+            'vantages' => self::sanitizeVantages((array) self::cfg($k.'.vantages', [])),
+        ];
+
+        $stored = self::readRawDbSettings();
+        if ($stored === []) {
+            return self::$memo = $defaults;
+        }
+
+        if (isset($stored['mtr_binary']) && is_string($stored['mtr_binary'])) {
+            $defaults['mtr_binary'] = self::sanitizeBinary($stored['mtr_binary']);
+        }
+        if (isset($stored['default_count']) && is_numeric($stored['default_count'])) {
+            $defaults['default_count'] = self::clampInt((int) $stored['default_count'], 3, 50);
+        }
+        if (isset($stored['default_protocol']) && is_string($stored['default_protocol'])) {
+            $defaults['default_protocol'] = self::normalizeProtocol($stored['default_protocol']);
+        }
+        if (isset($stored['default_tcp_port']) && is_numeric($stored['default_tcp_port'])) {
+            $defaults['default_tcp_port'] = self::clampInt((int) $stored['default_tcp_port'], 1, 65535);
+        }
+        if (isset($stored['max_hops']) && is_numeric($stored['max_hops'])) {
+            $defaults['max_hops'] = self::clampInt((int) $stored['max_hops'], 5, 64);
+        }
+        if (isset($stored['timeout']) && is_numeric($stored['timeout'])) {
+            $defaults['timeout'] = self::clampInt((int) $stored['timeout'], 5, 120);
+        }
+        if (isset($stored['rate_limit_per_minute']) && is_numeric($stored['rate_limit_per_minute'])) {
+            $defaults['rate_limit_per_minute'] = self::clampInt((int) $stored['rate_limit_per_minute'], 1, 120);
+        }
+        if (isset($stored['snapshot_retention_days']) && is_numeric($stored['snapshot_retention_days'])) {
+            $defaults['snapshot_retention_days'] = self::clampInt((int) $stored['snapshot_retention_days'], 1, 365);
+        }
+        if (isset($stored['snapshot_max_per_device']) && is_numeric($stored['snapshot_max_per_device'])) {
+            $defaults['snapshot_max_per_device'] = self::clampInt((int) $stored['snapshot_max_per_device'], 10, 1000);
+        }
+        foreach (['allow_custom_targets', 'resolve_dns', 'enrich_librenms', 'enrich_asn'] as $boolKey) {
+            if (array_key_exists($boolKey, $stored)) {
+                $defaults[$boolKey] = (bool) $stored[$boolKey];
+            }
+        }
+        if (! empty($stored['webhook_secret_encrypted']) && is_string($stored['webhook_secret_encrypted'])) {
+            $dec = self::decryptSecret($stored['webhook_secret_encrypted']);
+            if ($dec !== '') {
+                $defaults['webhook_secret'] = $dec;
+                $defaults['has_db_webhook_secret'] = true;
+            }
+        }
+        if (isset($stored['vantages']) && is_array($stored['vantages'])) {
+            $defaults['vantages'] = self::hydrateVantages($stored['vantages']);
+        }
+
+        return self::$memo = $defaults;
+    }
+
+    public static function get(string $key, mixed $default = null): mixed
+    {
+        $all = self::all();
+
+        return $all[$key] ?? $default;
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     */
+    public static function save(array $input): bool
+    {
+        if (! class_exists(Plugin::class)) {
+            return false;
+        }
+
+        try {
+            $plugin = Plugin::query()->where('plugin_name', self::PLUGIN_NAME)->first();
+            if ($plugin === null) {
+                return false;
+            }
+
+            $existing = is_array($plugin->settings) ? $plugin->settings : [];
+            $next = $existing;
+
+            $next['mtr_binary'] = self::sanitizeBinary((string) ($input['mtr_binary'] ?? '/usr/bin/mtr'));
+            $next['default_count'] = self::clampInt((int) ($input['default_count'] ?? 10), 3, 50);
+            $next['default_protocol'] = self::normalizeProtocol((string) ($input['default_protocol'] ?? 'icmp'));
+            $next['default_tcp_port'] = self::clampInt((int) ($input['default_tcp_port'] ?? 443), 1, 65535);
+            $next['max_hops'] = self::clampInt((int) ($input['max_hops'] ?? 30), 5, 64);
+            $next['timeout'] = self::clampInt((int) ($input['timeout'] ?? 30), 5, 120);
+            $next['rate_limit_per_minute'] = self::clampInt((int) ($input['rate_limit_per_minute'] ?? 15), 1, 120);
+            $next['snapshot_retention_days'] = self::clampInt((int) ($input['snapshot_retention_days'] ?? 30), 1, 365);
+            $next['snapshot_max_per_device'] = self::clampInt((int) ($input['snapshot_max_per_device'] ?? 100), 10, 1000);
+            $next['allow_custom_targets'] = ! empty($input['allow_custom_targets']);
+            $next['resolve_dns'] = ! empty($input['resolve_dns']);
+            $next['enrich_librenms'] = ! empty($input['enrich_librenms']);
+            $next['enrich_asn'] = ! empty($input['enrich_asn']);
+
+            if (! empty($input['clear_webhook_secret'])) {
+                unset($next['webhook_secret_encrypted']);
+            } elseif (isset($input['webhook_secret']) && trim((string) $input['webhook_secret']) !== '') {
+                $next['webhook_secret_encrypted'] = self::encryptSecret(trim((string) $input['webhook_secret']));
+            }
+
+            if (array_key_exists('vantages', $input) && is_array($input['vantages'])) {
+                $existingVantages = is_array($existing['vantages'] ?? null) ? $existing['vantages'] : [];
+                $existingById = [];
+                foreach ($existingVantages as $ev) {
+                    if (is_array($ev) && ! empty($ev['id'])) {
+                        $existingById[(string) $ev['id']] = $ev;
+                    }
+                }
+                $next['vantages'] = self::prepareVantagesForStorage($input['vantages'], $existingById);
+            }
+
+            $plugin->settings = $next;
+            $plugin->save();
+            self::$memo = null;
+
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    public static function clearMemo(): void
+    {
+        self::$memo = null;
+    }
+
+    public static function normalizeProtocol(string $proto): string
+    {
+        $clean = strtolower(trim($proto));
+
+        return in_array($clean, self::PROTOCOLS, true) ? $clean : 'icmp';
+    }
+
+    public static function sanitizeBinary(string $path): string
+    {
+        $clean = trim($path);
+        if ($clean === '' || ! preg_match('#^/[A-Za-z0-9_./-]{1,200}$#', $clean) || str_contains($clean, '..')) {
+            return '/usr/bin/mtr';
+        }
+
+        return $clean;
+    }
+
+    /**
+     * @param array<int|string, mixed> $raw
+     * @return array<int, array{id: string, name: string, url: string, secret: string, verify_ssl: bool, enabled: bool}>
+     */
+    public static function sanitizeVantages(array $raw): array
+    {
+        $clean = [];
+        $seen = [];
+        foreach ($raw as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $name = trim((string) ($item['name'] ?? ''));
+            $url = rtrim(trim((string) ($item['url'] ?? '')), '/');
+            if ($name === '' || $url === '' || ! preg_match('#^https?://#i', $url)) {
+                continue;
+            }
+            $id = strtolower(preg_replace('/[^a-z0-9_-]/i', '-', trim((string) ($item['id'] ?? $name))) ?: '');
+            $id = trim($id, '-');
+            if ($id === '' || $id === 'local' || isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $clean[] = [
+                'id' => substr($id, 0, 48),
+                'name' => substr($name, 0, 80),
+                'url' => substr($url, 0, 255),
+                'secret' => trim((string) ($item['secret'] ?? '')),
+                'verify_ssl' => ! array_key_exists('verify_ssl', $item) || ! empty($item['verify_ssl']),
+                'enabled' => ! array_key_exists('enabled', $item) || ! empty($item['enabled']),
+            ];
+            if (count($clean) >= 30) {
+                break;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * @param array<int|string, mixed> $stored
+     * @return array<int, array{id: string, name: string, url: string, secret: string, verify_ssl: bool, enabled: bool}>
+     */
+    private static function hydrateVantages(array $stored): array
+    {
+        $out = [];
+        foreach ($stored as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $secret = '';
+            if (! empty($item['secret_encrypted']) && is_string($item['secret_encrypted'])) {
+                $secret = self::decryptSecret($item['secret_encrypted']);
+            } elseif (! empty($item['secret']) && is_string($item['secret'])) {
+                $secret = trim($item['secret']);
+            }
+            $item['secret'] = $secret;
+            $out[] = $item;
+        }
+
+        return self::sanitizeVantages($out);
+    }
+
+    /**
+     * @param array<int|string, mixed> $raw
+     * @param array<string, array<string, mixed>> $existingById
+     * @return array<int, array<string, mixed>>
+     */
+    private static function prepareVantagesForStorage(array $raw, array $existingById): array
+    {
+        $sanitized = self::sanitizeVantages($raw);
+        $stored = [];
+        foreach ($sanitized as $v) {
+            $enc = '';
+            if ($v['secret'] !== '') {
+                $enc = self::encryptSecret($v['secret']);
+            } elseif (! empty($existingById[$v['id']]['secret_encrypted'])) {
+                $enc = (string) $existingById[$v['id']]['secret_encrypted'];
+            }
+            $stored[] = [
+                'id' => $v['id'],
+                'name' => $v['name'],
+                'url' => $v['url'],
+                'secret_encrypted' => $enc,
+                'verify_ssl' => $v['verify_ssl'],
+                'enabled' => $v['enabled'],
+            ];
+        }
+
+        return $stored;
+    }
+
+    public static function clampInt(int $value, int $min, int $max): int
+    {
+        return max($min, min($max, $value));
+    }
+
+    private static function cfg(string $key, mixed $default): mixed
+    {
+        if (function_exists('config')) {
+            try {
+                return config($key, $default);
+            } catch (Throwable) {
+                return $default;
+            }
+        }
+
+        return $default;
+    }
+
+    /** @return array<string, mixed> */
+    private static function readRawDbSettings(): array
+    {
+        if (! class_exists(Plugin::class)) {
+            return [];
+        }
+        try {
+            $plugin = Plugin::query()->where('plugin_name', self::PLUGIN_NAME)->first(['settings']);
+            if ($plugin !== null && is_array($plugin->settings)) {
+                return $plugin->settings;
+            }
+        } catch (Throwable) {
+            // Fall back to .env/defaults outside Laravel/DB.
+        }
+
+        return [];
+    }
+
+    private static function encryptSecret(string $plain): string
+    {
+        if (class_exists(Crypt::class)) {
+            try {
+                return Crypt::encryptString($plain);
+            } catch (Throwable) {
+                return '';
+            }
+        }
+
+        return '';
+    }
+
+    private static function decryptSecret(string $cipher): string
+    {
+        if (class_exists(Crypt::class)) {
+            try {
+                return Crypt::decryptString($cipher);
+            } catch (Throwable) {
+                return '';
+            }
+        }
+
+        return '';
+    }
+}

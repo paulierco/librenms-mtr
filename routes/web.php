@@ -1,0 +1,74 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
+use Illuminate\Support\Facades\Route;
+use LibreNMS\Plugins\Mtr\Http\Controllers\MtrDeviceController;
+use LibreNMS\Plugins\Mtr\Http\Controllers\MtrOverviewController;
+use LibreNMS\Plugins\Mtr\Http\Controllers\MtrSettingsController;
+use LibreNMS\Plugins\Mtr\Http\Controllers\MtrWebhookController;
+
+Route::middleware(['web', 'auth'])->group(function (): void {
+    // Native Device Tab route
+    Route::get('/device/{device}/mtr', [MtrDeviceController::class, 'show'])
+        ->whereNumber('device')
+        ->name('device.mtr');
+});
+
+Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->group(function (): void {
+    // Fleet overview & ad-hoc trace runner
+    Route::get('/', [MtrOverviewController::class, 'index'])
+        ->name('overview');
+
+    Route::post('/run', [MtrOverviewController::class, 'runAdHoc'])
+        ->name('run');
+
+    // Device MTR execution, snapshots, diff & export
+    Route::post('/device/{device}/run', [MtrDeviceController::class, 'run'])
+        ->whereNumber('device')
+        ->name('device.run');
+
+    Route::get('/device/{device}/snapshots', [MtrDeviceController::class, 'snapshots'])
+        ->whereNumber('device')
+        ->name('device.snapshots');
+
+    Route::get('/device/{device}/snapshots/{snapshotId}', [MtrDeviceController::class, 'showSnapshot'])
+        ->whereNumber('device')
+        ->whereNumber('snapshotId')
+        ->name('device.snapshot.show');
+
+    Route::get('/device/{device}/compare', [MtrDeviceController::class, 'compare'])
+        ->whereNumber('device')
+        ->name('device.compare');
+
+    Route::post('/device/{device}/snapshots/{snapshotId}/baseline', [MtrDeviceController::class, 'toggleBaseline'])
+        ->whereNumber('device')
+        ->whereNumber('snapshotId')
+        ->name('device.snapshot.baseline');
+
+    Route::delete('/device/{device}/snapshots/{snapshotId}', [MtrDeviceController::class, 'deleteSnapshot'])
+        ->whereNumber('device')
+        ->whereNumber('snapshotId')
+        ->name('device.snapshot.delete');
+
+    Route::get('/device/{device}/snapshots/{snapshotId}/export', [MtrDeviceController::class, 'exportSnapshot'])
+        ->whereNumber('device')
+        ->whereNumber('snapshotId')
+        ->name('device.snapshot.export');
+
+    // Admin Settings UI
+    Route::get('/settings', [MtrSettingsController::class, 'show'])
+        ->name('settings');
+
+    Route::post('/settings', [MtrSettingsController::class, 'save'])
+        ->name('settings.save');
+
+    Route::post('/settings/test', [MtrSettingsController::class, 'test'])
+        ->name('settings.test');
+});
+
+// Stateless Alert Transport / n8n webhook (authenticated by X-Mtr-Webhook-Secret or Bearer token)
+Route::post('/plugin/mtr/webhook/alert', [MtrWebhookController::class, 'captureAlert'])
+    ->withoutMiddleware([VerifyCsrfToken::class])
+    ->name('mtr_plugin.webhook.alert');

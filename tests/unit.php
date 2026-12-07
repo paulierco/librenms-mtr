@@ -1,0 +1,149 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__.'/../src/Services/SettingsStore.php';
+require_once __DIR__.'/../src/Services/MtrRunner.php';
+require_once __DIR__.'/../src/Services/HopEnricher.php';
+require_once __DIR__.'/../src/Services/SnapshotStore.php';
+
+use LibreNMS\Plugins\Mtr\Services\HopEnricher;
+use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+use LibreNMS\Plugins\Mtr\Services\SettingsStore;
+use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
+
+$passed = 0;
+
+function ok(bool $cond, string $msg): void
+{
+    global $passed;
+    if (! $cond) {
+        fwrite(STDERR, "FAIL: {$msg}\n");
+        exit(1);
+    }
+    $passed++;
+    echo "PASS: {$msg}\n";
+}
+
+// 1. Target validation & shell injection defense
+ok(MtrRunner::validateTarget('10.10.0.1') === '10.10.0.1', 'accepts IPv4 target');
+ok(MtrRunner::validateTarget('2001:db8::1') === '2001:db8::1', 'accepts IPv6 target');
+ok(MtrRunner::validateTarget('core-rtr-01.corp.net') === 'core-rtr-01.corp.net', 'accepts hostname target');
+
+foreach (['-n', '1.1.1.1; id', '1.1.1.1 && whoami', 'host$(id)', 'a b', ''] as $bad) {
+    $threw = false;
+    try {
+        MtrRunner::validateTarget($bad);
+    } catch (RuntimeException) {
+        $threw = true;
+    }
+    ok($threw, "rejects unsafe target: {$bad}");
+}
+
+// 2. Argv construction
+$argv = MtrRunner::buildArgv('/usr/bin/mtr', '10.0.0.1', 'tcp', 20, 30, 443, false);
+ok($argv === ['/usr/bin/mtr', '--json', '-c', '20', '-m', '30', '-n', '-T', '-P', '443', '--', '10.0.0.1'], 'builds TCP argv cleanly');
+
+// 3. Parse MTR JSON + distinguish benign ICMP rate-limiting from real propagating loss
+$sampleJson = json_encode([
+    'report' => [
+        'mtr' => ['src' => 'poller-01', 'dst' => '10.42.100.1'],
+        'hubs' => [
+            ['count' => 1, 'host' => 'gw.corp.net (10.10.0.1)', 'Loss%' => 0.0, 'Snt' => 20, 'Last' => 0.5, 'Avg' => 0.5, 'Best' => 0.3, 'Wrst' => 0.9, 'StDev' => 0.1],
+            ['count' => 2, 'host' => 'core.isp.net (4.69.10.1)', 'Loss%' => 40.0, 'Snt' => 20, 'Last' => 5.0, 'Avg' => 5.2, 'Best' => 4.8, 'Wrst' => 6.1, 'StDev' => 0.3],
+            ['count' => 3, 'host' => 'branch.corp.net (10.42.100.1)', 'Loss%' => 0.0, 'Snt' => 20, 'Last' => 12.1, 'Avg' => 12.3, 'Best' => 11.8, 'Wrst' => 13.0, 'StDev' => 0.4],
+        ],
+    ],
+]);
+$parsed = MtrRunner::parseMtrJson((string) $sampleJson);
+$analyzed = MtrRunner::analyzeHops($parsed['hops']);
+ok($analyzed['summary']['status'] === 'healthy', 'ignores benign intermediate ICMP rate-limiting when target has 0% loss');
+ok($analyzed['hops'][1]['loss_classification'] === 'rate_limited', 'classifies hop 2 as rate_limited');
+ok($analyzed['hops'][0]['ip'] === '10.10.0.1' && $analyzed['hops'][0]['host'] === 'gw.corp.net', 'splits host and IP from mtr -b format');
+
+// 4. Propagating loss detection
+$lossJson = json_encode([
+    'report' => [
+        'mtr' => ['src' => 'poller-01', 'dst' => '10.42.100.1'],
+        'hubs' => [
+            ['count' => 1, 'host' => '10.10.0.1', 'Loss%' => 0.0, 'Snt' => 20, 'Last' => 0.5, 'Avg' => 0.5, 'Best' => 0.3, 'Wrst' => 0.8, 'StDev' => 0.1],
+            ['count' => 2, 'host' => '4.69.166.14', 'Loss%' => 15.0, 'Snt' => 20, 'Last' => 45.0, 'Avg' => 44.0, 'Best' => 16.0, 'Wrst' => 60.0, 'StDev' => 12.0],
+            ['count' => 3, 'host' => '10.42.100.1', 'Loss%' => 15.0, 'Snt' => 20, 'Last' => 46.5, 'Avg' => 45.5, 'Best' => 17.5, 'Wrst' => 62.0, 'StDev' => 12.2],
+        ],
+    ],
+]);
+$lossAnalyzed = MtrRunner::analyzeHops(MtrRunner::parseMtrJson((string) $lossJson)['hops']);
+ok($lossAnalyzed['summary']['status'] === 'degraded', 'marks propagating loss as degraded');
+ok($lossAnalyzed['summary']['anomaly_hop'] === 2, 'identifies hop 2 as loss origin');
+ok($lossAnalyzed['hops'][1]['loss_classification'] === 'loss_origin', 'tags hop 2 as loss_origin');
+ok($lossAnalyzed['hops'][2]['loss_classification'] === 'loss_propagated', 'tags hop 3 as loss_propagated');
+
+// 5. HopEnricher private vs public classification
+ok(HopEnricher::isPrivateIp('10.10.0.1') === true, '10.10.0.1 is private');
+ok(HopEnricher::isPrivateIp('100.64.1.1') === true, '100.64.1.1 (CGNAT) is private');
+ok(HopEnricher::isPrivateIp('4.69.166.14') === false, '4.69.166.14 is public ISP');
+
+$enricher = new HopEnricher();
+$enriched = $enricher->enrich($lossAnalyzed['hops'], false, false);
+ok($enriched['internal_count'] === 2 && $enriched['isp_count'] === 1, 'counts internal/private vs ISP hops accurately');
+
+// 6. SnapshotStore SQLite CRUD, baseline pinning, and hop-by-hop diff
+$store = new SnapshotStore(':memory:');
+$traceA = [
+    'target' => '10.42.100.1',
+    'vantage_id' => 'local',
+    'vantage_name' => 'Local Poller',
+    'protocol' => 'icmp',
+    'count' => 20,
+    'hops' => $analyzed['hops'],
+    'summary' => $analyzed['summary'],
+    'internal_count' => 2,
+    'isp_count' => 1,
+    'captured_at' => '2026-12-07T09:10:00+00:00',
+];
+$traceB = [
+    'target' => '10.42.100.1',
+    'vantage_id' => 'local',
+    'vantage_name' => 'Local Poller',
+    'protocol' => 'icmp',
+    'count' => 20,
+    'hops' => $enriched['hops'],
+    'summary' => $lossAnalyzed['summary'],
+    'internal_count' => 2,
+    'isp_count' => 1,
+    'captured_at' => '2026-12-07T14:22:00+00:00',
+];
+
+$idA = $store->save(104, 'branch-lon-01', $traceA, 'baseline', 'admin');
+$idB = $store->save(104, 'branch-lon-01', $traceB, 'alert', 'webhook', 'High Latency');
+ok($idA > 0 && $idB > $idA, 'saves snapshots to SQLite');
+
+$list = $store->listForDevice(104);
+ok(count($list) === 2 && (int) $list[0]['id'] === $idB, 'lists snapshots newest first');
+
+$snapA = $store->find($idA);
+$snapB = $store->find($idB);
+ok($snapA !== null && $snapB !== null, 'hydrates full snapshot payloads');
+
+$diff = SnapshotStore::diff($snapA, $snapB);
+ok($diff['path_changed'] === true, 'detects path change between snapshots');
+ok($diff['end_to_end_loss_delta_pct'] === 15.0, 'computes end-to-end loss delta');
+ok($diff['end_to_end_rtt_delta_ms'] > 30.0, 'computes end-to-end RTT delta');
+
+$stats = $store->stats();
+ok($stats['total'] === 2 && $stats['alert_captures'] === 1 && $stats['baselines'] === 1, 'computes fleet stats');
+
+// 7. Work-note formatting & HMAC signing
+$note = MtrRunner::formatWorkNote($traceB, 'High Latency');
+ok(str_contains($note, 'High Latency') && str_contains($note, '15.0%'), 'formats ServiceNow work note summary');
+
+$sig = MtrRunner::signPayload('{"target":"1.1.1.1"}', '1700000000', 'secret');
+ok(strlen($sig) === 64 && ctype_xdigit($sig), 'produces SHA-256 hex HMAC signature');
+
+// 8. SettingsStore sanitization
+ok(SettingsStore::sanitizeBinary('/usr/bin/mtr') === '/usr/bin/mtr', 'accepts valid binary path');
+ok(SettingsStore::sanitizeBinary('../bad/mtr') === '/usr/bin/mtr', 'rejects path traversal in binary path');
+ok(SettingsStore::normalizeProtocol('TCP') === 'tcp', 'normalizes protocol');
+ok(SettingsStore::normalizeProtocol('bogus') === 'icmp', 'falls back invalid protocol to icmp');
+
+echo "\nAll {$passed} unit assertions passed.\n";

@@ -1,0 +1,577 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Mtr\Services;
+
+use RuntimeException;
+
+/**
+ * Executes MTR traces locally via `proc_open` (strict argv array, no shell interpolation)
+ * or delegates to a remote HMAC-signed `mtr-probe.py` vantage agent.
+ * Parses `mtr --json` output and classifies real propagating loss vs benign ICMP rate-limiting.
+ */
+final class MtrRunner
+{
+    /**
+     * Validate a target IPv4, IPv6, or RFC-1123 hostname.
+     */
+    public static function validateTarget(string $target): string
+    {
+        $clean = trim($target);
+        if ($clean === '' || strlen($clean) > 253) {
+            throw new RuntimeException('Target must be a valid IP address or hostname.');
+        }
+
+        // Reject shell metacharacters / whitespace / leading dash (option injection).
+        if (str_starts_with($clean, '-') || preg_match('/[\s;&|`$<>\\\\"\']/', $clean)) {
+            throw new RuntimeException('Invalid characters in target.');
+        }
+
+        if (filter_var($clean, FILTER_VALIDATE_IP) !== false) {
+            return $clean;
+        }
+
+        if (preg_match('/^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/', $clean)) {
+            return $clean;
+        }
+
+        throw new RuntimeException('Target is not a valid IP address or hostname.');
+    }
+
+    /**
+     * Execute an MTR trace locally or via a configured remote vantage.
+     *
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function run(string $target, array $options = []): array
+    {
+        $validatedTarget = self::validateTarget($target);
+        $settings = SettingsStore::all();
+
+        $protocol = SettingsStore::normalizeProtocol((string) ($options['protocol'] ?? $settings['default_protocol']));
+        $count = SettingsStore::clampInt((int) ($options['count'] ?? $settings['default_count']), 3, 50);
+        $maxHops = SettingsStore::clampInt((int) ($options['max_hops'] ?? $settings['max_hops']), 5, 64);
+        $tcpPort = SettingsStore::clampInt((int) ($options['port'] ?? $settings['default_tcp_port']), 1, 65535);
+        $resolveDns = array_key_exists('resolve_dns', $options) ? (bool) $options['resolve_dns'] : (bool) $settings['resolve_dns'];
+        $timeout = SettingsStore::clampInt((int) ($options['timeout'] ?? $settings['timeout']), 5, 120);
+        $vantageId = trim((string) ($options['vantage'] ?? 'local'));
+
+        $startedAt = microtime(true);
+
+        if ($vantageId !== '' && $vantageId !== 'local') {
+            $vantage = $this->findVantage($vantageId, (array) $settings['vantages']);
+            if ($vantage === null) {
+                throw new RuntimeException("Unknown or disabled vantage: {$vantageId}");
+            }
+            $rawJson = $this->executeRemote($vantage, [
+                'target' => $validatedTarget,
+                'protocol' => $protocol,
+                'count' => $count,
+                'max_hops' => $maxHops,
+                'port' => $tcpPort,
+                'resolve_dns' => $resolveDns,
+                'timeout' => $timeout,
+            ]);
+            $vantageName = $vantage['name'];
+        } else {
+            $vantageId = 'local';
+            $vantageName = 'Local Poller ('.(gethostname() ?: 'localhost').')';
+            $rawJson = $this->executeLocal(
+                (string) $settings['mtr_binary'],
+                $validatedTarget,
+                $protocol,
+                $count,
+                $maxHops,
+                $tcpPort,
+                $resolveDns,
+                $timeout
+            );
+        }
+
+        $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
+        $parsed = self::parseMtrJson($rawJson);
+        $analysis = self::analyzeHops($parsed['hops']);
+
+        return [
+            'ok' => true,
+            'target' => $validatedTarget,
+            'vantage_id' => $vantageId,
+            'vantage_name' => $vantageName,
+            'protocol' => $protocol,
+            'port' => $protocol === 'tcp' ? $tcpPort : null,
+            'count' => $count,
+            'max_hops' => $maxHops,
+            'resolve_dns' => $resolveDns,
+            'duration_ms' => $durationMs,
+            'source_host' => $parsed['src'],
+            'hops' => $analysis['hops'],
+            'summary' => $analysis['summary'],
+            'captured_at' => gmdate('c'),
+        ];
+    }
+
+    /**
+     * Test whether the local mtr binary is executable and returns version info.
+     *
+     * @return array{ok: bool, binary: string, version: string, error?: string}
+     */
+    public function testLocalBinary(?string $binary = null): array
+    {
+        $bin = SettingsStore::sanitizeBinary($binary ?? (string) SettingsStore::get('mtr_binary', '/usr/bin/mtr'));
+        if (! is_file($bin) || ! is_executable($bin)) {
+            return [
+                'ok' => false,
+                'binary' => $bin,
+                'version' => '',
+                'error' => "Binary not found or not executable: {$bin}",
+            ];
+        }
+
+        try {
+            $out = $this->runProcess([$bin, '--version'], 5);
+
+            return [
+                'ok' => true,
+                'binary' => $bin,
+                'version' => trim($out),
+            ];
+        } catch (RuntimeException $e) {
+            return [
+                'ok' => false,
+                'binary' => $bin,
+                'version' => '',
+                'error' => $e->getMessage(),
+            ];
+        }
+    }
+
+    /**
+     * Parse raw `mtr --json` output into normalized hop records.
+     *
+     * @return array{src: string, dst: string, hops: array<int, array<string, mixed>>}
+     */
+    public static function parseMtrJson(string $rawJson): array
+    {
+        $decoded = json_decode($rawJson, true);
+        if (! is_array($decoded) || ! isset($decoded['report']['hubs']) || ! is_array($decoded['report']['hubs'])) {
+            throw new RuntimeException('Failed to parse MTR JSON output (ensure mtr >= 0.92 with --json support).');
+        }
+
+        $mtrMeta = is_array($decoded['report']['mtr'] ?? null) ? $decoded['report']['mtr'] : [];
+        $hubs = $decoded['report']['hubs'];
+        $hops = [];
+        $prevAvg = 0.0;
+
+        foreach ($hubs as $index => $hub) {
+            if (! is_array($hub)) {
+                continue;
+            }
+            $hopNum = isset($hub['count']) ? (int) $hub['count'] : ($index + 1);
+            $rawHost = trim((string) ($hub['host'] ?? '???'));
+
+            [$host, $ip] = self::splitHostAndIp($rawHost);
+            $loss = round((float) ($hub['Loss%'] ?? 0.0), 1);
+            $snt = (int) ($hub['Snt'] ?? 0);
+            $last = round((float) ($hub['Last'] ?? 0.0), 2);
+            $avg = round((float) ($hub['Avg'] ?? 0.0), 2);
+            $best = round((float) ($hub['Best'] ?? 0.0), 2);
+            $wrst = round((float) ($hub['Wrst'] ?? 0.0), 2);
+            $stdev = round((float) ($hub['StDev'] ?? 0.0), 2);
+
+            $isTimeout = ($rawHost === '???' || ($loss >= 100.0 && $avg <= 0.0));
+            $delta = $isTimeout ? 0.0 : round(max(0.0, $avg - $prevAvg), 2);
+            if (! $isTimeout && $avg > 0.0) {
+                $prevAvg = $avg;
+            }
+
+            $hops[] = [
+                'hop' => $hopNum,
+                'host' => $host,
+                'ip' => $ip,
+                'is_timeout' => $isTimeout,
+                'loss' => $loss,
+                'snt' => $snt,
+                'last' => $last,
+                'avg' => $avg,
+                'best' => $best,
+                'wrst' => $wrst,
+                'stdev' => $stdev,
+                'delta_ms' => $delta,
+                'loss_classification' => 'none',
+                'latency_spike' => false,
+            ];
+        }
+
+        return [
+            'src' => (string) ($mtrMeta['src'] ?? ''),
+            'dst' => (string) ($mtrMeta['dst'] ?? ''),
+            'hops' => $hops,
+        ];
+    }
+
+    /**
+     * Classify packet loss (propagating real loss vs benign control-plane ICMP rate-limiting)
+     * and compute path summary metrics.
+     *
+     * @param array<int, array<string, mixed>> $hops
+     * @return array{hops: array<int, array<string, mixed>>, summary: array<string, mixed>}
+     */
+    public static function analyzeHops(array $hops): array
+    {
+        $count = count($hops);
+        if ($count === 0) {
+            return [
+                'hops' => [],
+                'summary' => [
+                    'hop_count' => 0,
+                    'end_to_end_loss' => 100.0,
+                    'avg_rtt' => 0.0,
+                    'worst_rtt' => 0.0,
+                    'jitter' => 0.0,
+                    'status' => 'unreachable',
+                    'anomaly_hop' => null,
+                    'anomaly_reason' => 'No hops returned by MTR.',
+                ],
+            ];
+        }
+
+        $targetHop = $hops[$count - 1];
+        $targetLoss = (float) ($targetHop['loss'] ?? 0.0);
+
+        // Identify the earliest hop where propagating loss begins (when target actually sees loss).
+        $firstRealLossHop = null;
+        if ($targetLoss >= 1.0) {
+            for ($i = $count - 1; $i >= 0; $i--) {
+                $hopLoss = (float) $hops[$i]['loss'];
+                if ($hopLoss >= 1.0) {
+                    $firstRealLossHop = (int) $hops[$i]['hop'];
+                } else {
+                    break;
+                }
+            }
+        }
+
+        $maxDeltaHop = null;
+        $maxDeltaMs = 0.0;
+
+        foreach ($hops as $idx => &$hop) {
+            $hopNum = (int) $hop['hop'];
+            $hopLoss = (float) $hop['loss'];
+            $delta = (float) ($hop['delta_ms'] ?? 0.0);
+
+            if ($hop['is_timeout']) {
+                $hop['loss_classification'] = ($idx === $count - 1) ? 'target_unreachable' : 'timeout';
+            } elseif ($hopLoss >= 1.0) {
+                if ($firstRealLossHop !== null && $hopNum >= $firstRealLossHop) {
+                    $hop['loss_classification'] = ($hopNum === $firstRealLossHop) ? 'loss_origin' : 'loss_propagated';
+                } else {
+                    // Intermediate hop dropped ICMP TTL-exceeded, but downstream hops & target saw 0% loss.
+                    $hop['loss_classification'] = 'rate_limited';
+                }
+            } else {
+                $hop['loss_classification'] = 'none';
+            }
+
+            if (! $hop['is_timeout'] && $delta > $maxDeltaMs) {
+                $maxDeltaMs = $delta;
+                $maxDeltaHop = $hopNum;
+            }
+            if (! $hop['is_timeout'] && $delta >= 25.0) {
+                $hop['latency_spike'] = true;
+            }
+        }
+        unset($hop);
+
+        $status = 'healthy';
+        $anomalyHop = null;
+        $anomalyReason = 'Path healthy with 0% end-to-end packet loss.';
+
+        if ($targetLoss >= 100.0) {
+            $status = 'unreachable';
+            $anomalyHop = $firstRealLossHop;
+            $anomalyReason = $firstRealLossHop !== null
+                ? "Target unreachable (100% loss starting at Hop #{$firstRealLossHop})."
+                : 'Target unreachable (100% packet loss).';
+        } elseif ($targetLoss >= 1.0) {
+            $status = 'degraded';
+            $anomalyHop = $firstRealLossHop;
+            $anomalyReason = $firstRealLossHop !== null
+                ? sprintf('%.1f%% end-to-end loss originating at Hop #%d.', $targetLoss, $firstRealLossHop)
+                : sprintf('%.1f%% end-to-end packet loss.', $targetLoss);
+        } elseif ($maxDeltaMs >= 25.0 && $maxDeltaHop !== null) {
+            $status = 'warning';
+            $anomalyHop = $maxDeltaHop;
+            $anomalyReason = sprintf('0%% loss, but +%.1f ms latency jump at Hop #%d.', $maxDeltaMs, $maxDeltaHop);
+        }
+
+        return [
+            'hops' => $hops,
+            'summary' => [
+                'hop_count' => $count,
+                'end_to_end_loss' => $targetLoss,
+                'avg_rtt' => (float) ($targetHop['avg'] ?? 0.0),
+                'worst_rtt' => (float) ($targetHop['wrst'] ?? 0.0),
+                'jitter' => (float) ($targetHop['stdev'] ?? 0.0),
+                'status' => $status,
+                'anomaly_hop' => $anomalyHop,
+                'anomaly_reason' => $anomalyReason,
+            ],
+        ];
+    }
+
+    /**
+     * Build the exact argv array for local `mtr` execution.
+     *
+     * @return array<int, string>
+     */
+    public static function buildArgv(
+        string $binary,
+        string $target,
+        string $protocol,
+        int $count,
+        int $maxHops,
+        int $tcpPort,
+        bool $resolveDns
+    ): array {
+        $argv = [
+            $binary,
+            '--json',
+            '-c', (string) $count,
+            '-m', (string) $maxHops,
+        ];
+
+        if ($resolveDns) {
+            // Show both hostname and IP (e.g. "router.corp.net (10.0.0.1)")
+            $argv[] = '-b';
+        } else {
+            $argv[] = '-n';
+        }
+
+        if ($protocol === 'tcp') {
+            $argv[] = '-T';
+            $argv[] = '-P';
+            $argv[] = (string) $tcpPort;
+        } elseif ($protocol === 'udp') {
+            $argv[] = '-u';
+        }
+
+        $argv[] = '--';
+        $argv[] = $target;
+
+        return $argv;
+    }
+
+    /**
+     * Sign a payload for remote probe authentication.
+     */
+    public static function signPayload(string $body, string $timestamp, string $secret): string
+    {
+        return hash_hmac('sha256', $timestamp.'.'.$body, $secret);
+    }
+
+    /**
+     * Format a clean plain-text MTR summary for ServiceNow / Jira / Slack work notes.
+     *
+     * @param array<string, mixed> $trace
+     */
+    public static function formatWorkNote(array $trace, string $alertRule = ''): string
+    {
+        $summary = is_array($trace['summary'] ?? null) ? $trace['summary'] : [];
+        $lines = [
+            sprintf(
+                'LibreNMS MTR Snapshot%s — Target: %s via %s (%s)',
+                $alertRule !== '' ? " [{$alertRule}]" : '',
+                (string) ($trace['target'] ?? ''),
+                (string) ($trace['vantage_name'] ?? 'local'),
+                strtoupper((string) ($trace['protocol'] ?? 'icmp'))
+            ),
+            sprintf(
+                'Status: %s | Loss: %.1f%% | Avg RTT: %.1f ms | Jitter: %.1f ms | Hops: %d (%d internal / %d ISP)',
+                strtoupper((string) ($summary['status'] ?? 'unknown')),
+                (float) ($summary['end_to_end_loss'] ?? 0.0),
+                (float) ($summary['avg_rtt'] ?? 0.0),
+                (float) ($summary['jitter'] ?? 0.0),
+                (int) ($summary['hop_count'] ?? 0),
+                (int) ($trace['internal_count'] ?? 0),
+                (int) ($trace['isp_count'] ?? 0)
+            ),
+            'Diagnosis: '.(string) ($summary['anomaly_reason'] ?? ''),
+            '',
+            'Hop  Host / IP                         Loss%    Avg   Wrst  Owner',
+        ];
+
+        foreach ((array) ($trace['hops'] ?? []) as $h) {
+            $lines[] = sprintf(
+                '%2d   %-32s %5.1f%% %6.1f %6.1f  %s',
+                (int) ($h['hop'] ?? 0),
+                substr((string) ($h['host'] ?? '???'), 0, 32),
+                (float) ($h['loss'] ?? 0.0),
+                (float) ($h['avg'] ?? 0.0),
+                (float) ($h['wrst'] ?? 0.0),
+                (string) ($h['owner_label'] ?? '')
+            );
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Split `mtr -b` host format `"edge1.corp.net (10.10.0.1)"` or plain IP `"10.10.0.1"`.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private static function splitHostAndIp(string $raw): array
+    {
+        if ($raw === '' || $raw === '???') {
+            return ['???', ''];
+        }
+        if (preg_match('/^(.+?)\s+\(([0-9a-fA-F:.]+)\)$/', $raw, $m)) {
+            return [trim($m[1]), trim($m[2])];
+        }
+        if (filter_var($raw, FILTER_VALIDATE_IP) !== false) {
+            return [$raw, $raw];
+        }
+
+        return [$raw, ''];
+    }
+
+    private function executeLocal(
+        string $binary,
+        string $target,
+        string $protocol,
+        int $count,
+        int $maxHops,
+        int $tcpPort,
+        bool $resolveDns,
+        int $timeout
+    ): string {
+        if (! is_file($binary) || ! is_executable($binary)) {
+            throw new RuntimeException("MTR binary is not executable: {$binary}");
+        }
+
+        $argv = self::buildArgv($binary, $target, $protocol, $count, $maxHops, $tcpPort, $resolveDns);
+
+        return $this->runProcess($argv, $timeout);
+    }
+
+    /**
+     * @param array<int, string> $argv
+     */
+    private function runProcess(array $argv, int $timeout): string
+    {
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+
+        $proc = @proc_open($argv, $descriptors, $pipes);
+        if (! is_resource($proc)) {
+            throw new RuntimeException('Failed to spawn MTR process.');
+        }
+
+        fclose($pipes[0]);
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+
+        $stdout = '';
+        $stderr = '';
+        $deadline = microtime(true) + $timeout;
+
+        while (true) {
+            $status = proc_get_status($proc);
+            $stdout .= (string) stream_get_contents($pipes[1]);
+            $stderr .= (string) stream_get_contents($pipes[2]);
+
+            if (! $status['running']) {
+                break;
+            }
+            if (microtime(true) > $deadline) {
+                proc_terminate($proc, 9);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                proc_close($proc);
+                throw new RuntimeException("MTR timed out after {$timeout}s.");
+            }
+            usleep(50000);
+        }
+
+        $stdout .= (string) stream_get_contents($pipes[1]);
+        $stderr .= (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($proc);
+
+        if ($exitCode !== 0 && trim($stdout) === '') {
+            throw new RuntimeException('MTR exited with code '.$exitCode.': '.trim($stderr));
+        }
+
+        return $stdout;
+    }
+
+    /**
+     * @param array{id: string, name: string, url: string, secret: string, verify_ssl: bool, enabled: bool} $vantage
+     * @param array<string, mixed> $payload
+     */
+    private function executeRemote(array $vantage, array $payload): string
+    {
+        $body = json_encode($payload, JSON_UNESCAPED_SLASHES) ?: '{}';
+        $ts = (string) time();
+        $headers = [
+            'Content-Type: application/json',
+            'Accept: application/json',
+            'X-Mtr-Timestamp: '.$ts,
+        ];
+        if ($vantage['secret'] !== '') {
+            $headers[] = 'X-Mtr-Signature: '.self::signPayload($body, $ts, $vantage['secret']);
+        }
+
+        $url = rtrim($vantage['url'], '/').'/run';
+        $ch = curl_init($url);
+        if ($ch === false) {
+            throw new RuntimeException('Failed to initialize HTTP client for remote vantage.');
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => (int) ($payload['timeout'] ?? 30) + 10,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_SSL_VERIFYPEER => (bool) $vantage['verify_ssl'],
+            CURLOPT_SSL_VERIFYHOST => $vantage['verify_ssl'] ? 2 : 0,
+        ]);
+
+        $response = curl_exec($ch);
+        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErr = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false) {
+            throw new RuntimeException("Remote vantage '{$vantage['name']}' unreachable: {$curlErr}");
+        }
+        if ($httpCode < 200 || $httpCode >= 300) {
+            throw new RuntimeException("Remote vantage '{$vantage['name']}' returned HTTP {$httpCode}: ".substr((string) $response, 0, 200));
+        }
+
+        return (string) $response;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $vantages
+     * @return array{id: string, name: string, url: string, secret: string, verify_ssl: bool, enabled: bool}|null
+     */
+    private function findVantage(string $id, array $vantages): ?array
+    {
+        foreach ($vantages as $v) {
+            if (is_array($v) && ($v['id'] ?? '') === $id && ! empty($v['enabled'])) {
+                return $v;
+            }
+        }
+
+        return null;
+    }
+}

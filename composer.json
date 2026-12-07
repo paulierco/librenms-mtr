@@ -1,0 +1,37 @@
+{
+    "name": "community/librenms-mtr",
+    "description": "Native LibreNMS plugin for on-demand and alert-triggered MTR path diagnostics with LibreNMS/Nautobot hop enrichment, distributed vantage probes, and snapshot comparison.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": [
+        "librenms",
+        "mtr",
+        "traceroute",
+        "network-diagnostics",
+        "path-analysis",
+        "plugin"
+    ],
+    "require": {
+        "php": ">=8.2"
+    },
+    "autoload": {
+        "psr-4": {
+            "LibreNMS\\Plugins\\Mtr\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "LibreNMS\\Plugins\\Mtr\\MtrServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": [
+            "php -d zend.assertions=1 -d assert.exception=1 tests/unit.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/blade-compile.php",
+            "python3 -m unittest discover -s probe -p 'test_*.py'"
+        ]
+    },
+    "minimum-stability": "stable"
+}

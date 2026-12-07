@@ -1,0 +1,24 @@
+[Unit]
+Description=LibreNMS MTR Remote Vantage Probe Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nobody
+Group=nogroup
+Environment=MTR_PROBE_BIND=0.0.0.0
+Environment=MTR_PROBE_PORT=8765
+Environment=MTR_PROBE_BINARY=/usr/bin/mtr
+EnvironmentFile=-/etc/default/librenms-mtr-probe
+ExecStart=/usr/bin/python3 /opt/librenms-mtr-probe/mtr-probe.py
+Restart=on-failure
+RestartSec=3
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    // Show the MTR tab on device pages.
+    'device_tab' => (bool) env('MTR_PLUGIN_DEVICE_TAB', true),
+
+    // Path to local mtr binary on the LibreNMS host.
+    'mtr_binary' => env('MTR_PLUGIN_BINARY', '/usr/bin/mtr'),
+
+    // Default probe parameters.
+    'default_count' => (int) env('MTR_PLUGIN_DEFAULT_COUNT', 10),
+    'default_protocol' => env('MTR_PLUGIN_DEFAULT_PROTOCOL', 'icmp'),
+    'default_tcp_port' => (int) env('MTR_PLUGIN_DEFAULT_TCP_PORT', 443),
+    'max_hops' => (int) env('MTR_PLUGIN_MAX_HOPS', 30),
+    'timeout' => (int) env('MTR_PLUGIN_TIMEOUT', 30),
+
+    // Safety & rate limiting.
+    'rate_limit_per_minute' => (int) env('MTR_PLUGIN_RATE_LIMIT', 15),
+    'allow_custom_targets' => (bool) env('MTR_PLUGIN_ALLOW_CUSTOM_TARGETS', true),
+
+    // Enrichment toggles.
+    'resolve_dns' => (bool) env('MTR_PLUGIN_RESOLVE_DNS', true),
+    'enrich_librenms' => (bool) env('MTR_PLUGIN_ENRICH_LIBRENMS', true),
+    'enrich_asn' => (bool) env('MTR_PLUGIN_ENRICH_ASN', true),
+
+    // Snapshot persistence (SQLite file path; defaults to storage/app/librenms-mtr/snapshots.sqlite).
+    'snapshot_db' => env('MTR_PLUGIN_SNAPSHOT_DB', ''),
+    'snapshot_retention_days' => (int) env('MTR_PLUGIN_RETENTION_DAYS', 30),
+    'snapshot_max_per_device' => (int) env('MTR_PLUGIN_MAX_PER_DEVICE', 100),
+
+    // Webhook secret for LibreNMS Alert Transport / n8n alert-triggered captures.
+    'webhook_secret' => env('MTR_PLUGIN_WEBHOOK_SECRET', ''),
+
+    // Optional JSON array of remote probe vantages.
+    'vantages' => [],
+];

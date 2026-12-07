@@ -1,0 +1,187 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Mtr\Http\Controllers;
+
+use App\Models\Device;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\View\View;
+use LibreNMS\Plugins\Mtr\MtrServiceProvider;
+use LibreNMS\Plugins\Mtr\Services\MtrDataService;
+use LibreNMS\Plugins\Mtr\Services\SettingsStore;
+use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
+use LibreNMS\Plugins\Mtr\Tabs\MtrTab;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+final class MtrDeviceController extends Controller
+{
+    public function show(Device $device, Request $request, MtrTab $tab): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('view', $device);
+        abort_unless($tab->visible($device), 403);
+
+        return view('device.tabs.mtr', $tab->data($device, $request));
+    }
+
+    public function run(Device $device, Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('view', $device);
+
+        $user = (string) ($request->user()?->username ?? 'user');
+        $target = trim((string) $request->input('target', ''));
+        $allowCustom = (bool) SettingsStore::get('allow_custom_targets', true);
+
+        if ($target !== '' && ! $allowCustom && ! Gate::allows('update', $device)) {
+            $target = '';
+        }
+
+        try {
+            $service->assertRateLimit($user);
+            $result = $service->runForDevice(
+                $device,
+                $target,
+                [
+                    'vantage' => (string) $request->input('vantage', 'local'),
+                    'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
+                    'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
+                    'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
+                    'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
+                    'note' => trim((string) $request->input('note', '')) ?: null,
+                ],
+                $user,
+                $request->boolean('as_baseline') ? 'baseline' : 'manual',
+                null,
+                $request->has('save') ? $request->boolean('save') : true
+            );
+
+            return response()->json($result);
+        } catch (RuntimeException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        }
+    }
+
+    public function snapshots(Device $device, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('view', $device);
+
+        return response()->json([
+            'ok' => true,
+            'snapshots' => $service->snapshotStore()->listForDevice((int) $device->device_id, 50),
+        ]);
+    }
+
+    public function showSnapshot(Device $device, int $snapshotId, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('view', $device);
+
+        $snap = $service->snapshotStore()->find($snapshotId);
+        if ($snap === null || (int) $snap['device_id'] !== (int) $device->device_id) {
+            return response()->json(['ok' => false, 'error' => 'Snapshot not found.'], 404);
+        }
+
+        return response()->json(['ok' => true, 'snapshot' => $snap]);
+    }
+
+    public function compare(Device $device, Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('view', $device);
+
+        $baseId = (int) $request->query('base', 0);
+        $compareId = (int) $request->query('compare', 0);
+        $store = $service->snapshotStore();
+
+        $base = $store->find($baseId);
+        $cmp = $store->find($compareId);
+
+        if ($base === null || $cmp === null
+            || (int) $base['device_id'] !== (int) $device->device_id
+            || (int) $cmp['device_id'] !== (int) $device->device_id) {
+            return response()->json(['ok' => false, 'error' => 'Both snapshots must belong to this device.'], 404);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'diff' => SnapshotStore::diff($base, $cmp),
+        ]);
+    }
+
+    public function toggleBaseline(Device $device, int $snapshotId, Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('update', $device);
+
+        $isBaseline = $request->boolean('is_baseline', true);
+        $ok = $service->snapshotStore()->setBaseline($snapshotId, $isBaseline, (int) $device->device_id);
+
+        return response()->json(['ok' => $ok], $ok ? 200 : 404);
+    }
+
+    public function deleteSnapshot(Device $device, int $snapshotId, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('update', $device);
+
+        $ok = $service->snapshotStore()->delete($snapshotId, (int) $device->device_id);
+
+        return response()->json(['ok' => $ok], $ok ? 200 : 404);
+    }
+
+    public function exportSnapshot(Device $device, int $snapshotId, Request $request, MtrDataService $service): StreamedResponse|JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('view', $device);
+
+        $snap = $service->snapshotStore()->find($snapshotId);
+        if ($snap === null || (int) $snap['device_id'] !== (int) $device->device_id) {
+            return response()->json(['ok' => false, 'error' => 'Snapshot not found.'], 404);
+        }
+
+        $safeHost = preg_replace('/[^A-Za-z0-9_.-]/', '_', (string) $device->hostname);
+        $format = strtolower((string) $request->query('format', 'json'));
+
+        if ($format === 'csv') {
+            $hops = is_array($snap['payload']['hops'] ?? null) ? $snap['payload']['hops'] : [];
+
+            return response()->streamDownload(static function () use ($hops): void {
+                $out = fopen('php://output', 'w');
+                if ($out === false) {
+                    return;
+                }
+                fputcsv($out, ['hop', 'host', 'ip', 'kind', 'owner_label', 'loss_pct', 'snt', 'last_ms', 'avg_ms', 'best_ms', 'worst_ms', 'stdev_ms', 'delta_ms', 'loss_classification']);
+                foreach ($hops as $h) {
+                    fputcsv($out, [
+                        $h['hop'] ?? '',
+                        $h['host'] ?? '',
+                        $h['ip'] ?? '',
+                        $h['kind'] ?? '',
+                        $h['owner_label'] ?? '',
+                        $h['loss'] ?? 0,
+                        $h['snt'] ?? 0,
+                        $h['last'] ?? 0,
+                        $h['avg'] ?? 0,
+                        $h['best'] ?? 0,
+                        $h['wrst'] ?? 0,
+                        $h['stdev'] ?? 0,
+                        $h['delta_ms'] ?? 0,
+                        $h['loss_classification'] ?? 'none',
+                    ]);
+                }
+                fclose($out);
+            }, "mtr-{$safeHost}-{$snapshotId}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }
+
+        return response()->json($snap, 200, [
+            'Content-Disposition' => "attachment; filename=\"mtr-{$safeHost}-{$snapshotId}.json\"",
+        ]);
+    }
+}

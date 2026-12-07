@@ -1,0 +1,286 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Mtr\Services;
+
+use App\Models\Device;
+use App\Models\Eventlog;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use LibreNMS\Enum\Severity;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Orchestrates MTR execution, LibreNMS hop enrichment, BGP quick-targets,
+ * per-user rate limiting, Eventlog auditing, and SnapshotStore persistence.
+ */
+final class MtrDataService
+{
+    public function __construct(
+        private readonly MtrRunner $runner = new MtrRunner(),
+        private readonly HopEnricher $enricher = new HopEnricher(),
+        private readonly SnapshotStore $snapshots = new SnapshotStore(),
+    ) {}
+
+    /**
+     * Build the initial Blade payload for the device MTR tab.
+     *
+     * @return array<string, mixed>
+     */
+    public function deviceTabPayload(Device $device, Request $request): array
+    {
+        $settings = SettingsStore::all();
+        $defaultTarget = $this->resolveDeviceTarget($device);
+        $quickTargets = $this->quickTargetsForDevice($device, $defaultTarget);
+        $vantages = $this->availableVantages($settings);
+        $snapshots = $this->snapshots->listForDevice((int) $device->device_id, 30);
+
+        $latestSnapshot = null;
+        if ($snapshots !== []) {
+            $latestSnapshot = $this->snapshots->find((int) $snapshots[0]['id']);
+        }
+
+        return [
+            'device' => $device,
+            'defaultTarget' => $defaultTarget,
+            'quickTargets' => $quickTargets,
+            'vantages' => $vantages,
+            'snapshots' => $snapshots,
+            'latestSnapshot' => $latestSnapshot,
+            'defaultProtocol' => (string) $settings['default_protocol'],
+            'defaultCount' => (int) $settings['default_count'],
+            'defaultTcpPort' => (int) $settings['default_tcp_port'],
+            'allowCustomTargets' => (bool) $settings['allow_custom_targets'],
+            'binaryCheck' => $this->runner->testLocalBinary((string) $settings['mtr_binary']),
+        ];
+    }
+
+    /**
+     * Execute an enriched MTR trace for a LibreNMS device and optionally persist it.
+     *
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function runForDevice(
+        Device $device,
+        ?string $target,
+        array $options,
+        string $triggeredBy,
+        string $triggerType = 'manual',
+        ?string $alertRule = null,
+        bool $saveSnapshot = true
+    ): array {
+        $resolvedTarget = trim((string) ($target ?? ''));
+        if ($resolvedTarget === '') {
+            $resolvedTarget = $this->resolveDeviceTarget($device);
+        }
+
+        $trace = $this->runner->run($resolvedTarget, $options);
+        $enriched = $this->enricher->enrich($trace['hops']);
+        $trace['hops'] = $enriched['hops'];
+        $trace['internal_count'] = $enriched['internal_count'];
+        $trace['isp_count'] = $enriched['isp_count'];
+
+        $snapshotId = null;
+        if ($saveSnapshot) {
+            $snapshotId = $this->snapshots->save(
+                (int) $device->device_id,
+                (string) $device->hostname,
+                $trace,
+                $triggerType,
+                $triggeredBy,
+                $alertRule,
+                isset($options['note']) ? (string) $options['note'] : null
+            );
+        }
+
+        $summary = $trace['summary'];
+        $this->logEvent(
+            $device,
+            sprintf(
+                '[MTR:%s] %s trace to %s via %s (%s): %.1f%% loss, %.1f ms avg (%d hops)',
+                $triggeredBy,
+                strtoupper($triggerType),
+                $trace['target'],
+                $trace['vantage_id'],
+                strtoupper((string) $trace['protocol']),
+                (float) ($summary['end_to_end_loss'] ?? 0.0),
+                (float) ($summary['avg_rtt'] ?? 0.0),
+                (int) ($summary['hop_count'] ?? 0)
+            )
+        );
+
+        $trace['snapshot_id'] = $snapshotId;
+
+        return $trace;
+    }
+
+    /**
+     * Execute an ad-hoc enriched MTR trace from the fleet overview page.
+     *
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function runAdHoc(string $target, array $options, string $triggeredBy, bool $saveSnapshot = true): array
+    {
+        $trace = $this->runner->run($target, $options);
+        $enriched = $this->enricher->enrich($trace['hops']);
+        $trace['hops'] = $enriched['hops'];
+        $trace['internal_count'] = $enriched['internal_count'];
+        $trace['isp_count'] = $enriched['isp_count'];
+
+        $snapshotId = null;
+        if ($saveSnapshot) {
+            $snapshotId = $this->snapshots->save(
+                null,
+                $trace['target'],
+                $trace,
+                'manual',
+                $triggeredBy
+            );
+        }
+
+        $trace['snapshot_id'] = $snapshotId;
+
+        return $trace;
+    }
+
+    /**
+     * Enforce per-user rate limit (requests per minute).
+     */
+    public function assertRateLimit(string $userKey): void
+    {
+        $limit = SettingsStore::clampInt((int) SettingsStore::get('rate_limit_per_minute', 15), 1, 120);
+        if (! class_exists(Cache::class)) {
+            return;
+        }
+        try {
+            $cacheKey = 'librenms_mtr_rl_'.sha1($userKey).'_'.date('YmdHi');
+            $hits = (int) Cache::get($cacheKey, 0);
+            if ($hits >= $limit) {
+                throw new RuntimeException("Rate limit exceeded ({$limit} MTR runs/minute). Please wait a moment.");
+            }
+            Cache::put($cacheKey, $hits + 1, 65);
+        } catch (RuntimeException $e) {
+            throw $e;
+        } catch (Throwable) {
+            // Non-fatal if cache store is unavailable.
+        }
+    }
+
+    /**
+     * Available vantage points (Local Poller + enabled remote probes).
+     *
+     * @param array<string, mixed>|null $settings
+     * @return array<int, array{id: string, name: string, is_local: bool}>
+     */
+    public function availableVantages(?array $settings = null): array
+    {
+        $cfg = $settings ?? SettingsStore::all();
+        $list = [[
+            'id' => 'local',
+            'name' => 'Local Poller ('.(gethostname() ?: 'localhost').')',
+            'is_local' => true,
+        ]];
+
+        foreach ((array) ($cfg['vantages'] ?? []) as $v) {
+            if (is_array($v) && ! empty($v['enabled'])) {
+                $list[] = [
+                    'id' => (string) $v['id'],
+                    'name' => (string) $v['name'],
+                    'is_local' => false,
+                ];
+            }
+        }
+
+        return $list;
+    }
+
+    public function snapshotStore(): SnapshotStore
+    {
+        return $this->snapshots;
+    }
+
+    public function runner(): MtrRunner
+    {
+        return $this->runner;
+    }
+
+    private function resolveDeviceTarget(Device $device): string
+    {
+        $ip = trim((string) ($device->overwrite_ip ?? ''));
+        if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+            return $ip;
+        }
+        if (! empty($device->ip)) {
+            $ipStr = is_string($device->ip) ? $device->ip : (string) $device->ip;
+            if (filter_var($ipStr, FILTER_VALIDATE_IP) !== false) {
+                return $ipStr;
+            }
+            $unpacked = @inet_ntop($ipStr);
+            if ($unpacked !== false) {
+                return $unpacked;
+            }
+        }
+
+        return trim((string) $device->hostname);
+    }
+
+    /**
+     * Collect quick-pick target buttons for a device (management IP + BGP peers).
+     *
+     * @return array<int, array{label: string, target: string, type: string}>
+     */
+    private function quickTargetsForDevice(Device $device, string $defaultTarget): array
+    {
+        $targets = [[
+            'label' => 'Device Management ('.$defaultTarget.')',
+            'target' => $defaultTarget,
+            'type' => 'device',
+        ]];
+
+        if (! class_exists(DB::class)) {
+            return $targets;
+        }
+
+        try {
+            $peers = DB::table('bgpPeers')
+                ->where('device_id', (int) $device->device_id)
+                ->select(['bgpPeerIdentifier', 'bgpPeerRemoteAs', 'bgpPeerState'])
+                ->limit(10)
+                ->get();
+
+            foreach ($peers as $p) {
+                $peerIp = trim((string) ($p->bgpPeerIdentifier ?? ''));
+                if ($peerIp === '' || $peerIp === $defaultTarget) {
+                    continue;
+                }
+                $as = (string) ($p->bgpPeerRemoteAs ?? '');
+                $state = (string) ($p->bgpPeerState ?? '');
+                $targets[] = [
+                    'label' => "BGP Peer {$peerIp}".($as !== '' ? " (AS{$as})" : '').($state !== '' && strtolower($state) !== 'established' ? " [{$state}]" : ''),
+                    'target' => $peerIp,
+                    'type' => 'bgp',
+                ];
+            }
+        } catch (Throwable) {
+            // bgpPeers query is optional
+        }
+
+        return $targets;
+    }
+
+    private function logEvent(Device $device, string $message): void
+    {
+        try {
+            if (class_exists(Eventlog::class)) {
+                Eventlog::log($message, $device, 'mtr', class_exists(Severity::class) ? Severity::Info : 2);
+            }
+        } catch (Throwable) {
+            // Non-fatal
+        }
+    }
+}

@@ -1,0 +1,8 @@
+/vendor/
+.phpunit.result.cache
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
+__pycache__/
+*.pyc
