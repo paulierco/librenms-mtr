@@ -90,6 +90,8 @@ final class MtrDataService
         if ($resolvedTarget === '') {
             $resolvedTarget = $this->resolveDeviceTarget($device);
         }
+        $thresholds = SettingsStore::resolveThresholds((int) $device->device_id, $resolvedTarget);
+        $options = array_merge($thresholds, $options);
 
         $trace = $this->runner->run($resolvedTarget, $options);
         $enriched = $this->enricher->enrich($trace['hops']);
@@ -239,6 +241,8 @@ final class MtrDataService
      */
     public function runAdHoc(string $target, array $options, string $triggeredBy, bool $saveSnapshot = true, ?string $label = null, string $triggerType = 'manual'): array
     {
+        $thresholds = SettingsStore::resolveThresholds(null, $target);
+        $options = array_merge($thresholds, $options);
         $trace = $this->runner->run($target, $options);
         $enriched = $this->enricher->enrich($trace['hops']);
         $trace['hops'] = $enriched['hops'];
@@ -273,6 +277,8 @@ final class MtrDataService
      */
     public function runMultiAdHoc(string $target, array $vantageIds, array $options, string $triggeredBy, bool $saveSnapshot = true, ?string $label = null, string $triggerType = 'manual'): array
     {
+        $thresholds = SettingsStore::resolveThresholds(null, $target);
+        $options = array_merge($thresholds, $options);
         $rawResults = $this->runner->runMulti($target, $vantageIds, $options);
         $final = [];
         $okCount = 0;

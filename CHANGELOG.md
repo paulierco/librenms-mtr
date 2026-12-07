@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.0 — Side-by-Side QoS Matrix, Custom Alert Thresholds & ECMP Multi-Path Detection
+- **Side-by-Side QoS Matrix (`BE vs EF vs AF41`):** Added a one-click **QoS Matrix** button on both the Device `MTR` tab and External Target workspace that probes `Best Effort (CS0)`, `Voice (EF / DSCP 46)`, and `Video (AF41 / DSCP 34)` back-to-back and renders a side-by-side hop table highlighting **Path Diverged**, **QoS Loss**, and **+RTT Delta** hops.
+- **Custom Alert Thresholds per External Target & Device Group:** Override `Warn RTT (ms)` and `Degraded Loss (%)` per External Target or per LibreNMS Device Group in Settings (strictest matching group wins), automatically applied by `MtrRunner::analyzeHops()`.
+- **ECMP / Multi-Path Flow Variance Detection:** Automatically detects hops alternating across multiple load-balanced router IPs (`ECMP (N paths)` badge in Hop Table & Heatmap) and flags ECMP-only transitions in the **Path Change History** timeline as `ECMP Load-Balance` so they aren't confused with real BGP/ISP reroutes.
+
 ## 1.9.1 — Fast (~1s) Dark CLI-Style Live MTR Terminal Panel
 - Added a **dark CLI-style Live MTR Terminal panel** directly below the toolbar on both the **Device `MTR` tab** and **External Target workspace** so you see real-time updating `Host | Loss% | Snt | Last | Avg | Best | Wrst | StDev` rows immediately at the top without scrolling.
 - Fixed Live Stream tick latency (~6s → ~1s per packet) by passing `-G 1` (1-second grace time instead of `mtr`'s default 5-second wait) on 1–2 packet live ticks in both local `MtrRunner` and `probe/mtr-probe.py`, and skipping redundant reverse-DNS lookups on ticks 2+ (reusing hop hostnames & LibreNMS enrichment resolved on tick 1).

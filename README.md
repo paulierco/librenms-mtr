@@ -10,7 +10,7 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 - **Multi-Location Execution & Per-Device Pinning:** Run MTR from the local poller, a specific remote poller, **★ All Enabled Locations (Parallel via `curl_multi`)**, or a custom subset pinned per device (`Locations` picker + `Pin for This Device`). Includes live `0% → 100%` progress indicators.
 - **Multi-Vantage Summary Strip:** Side-by-side status cards for every colocation/poller that has probed the device; click any location card to switch the path strip, charts, and hop table to that location.
 - **Interactive Hop Path Card & Inspector:** Color-coded hop strip (`LibreNMS Device`, `Internal / Private`, `ISP / Transit`, `Loss / Spike`) with clickable **Hop Inspector** showing Best/Avg/Worst/Jitter and direct **Open Device** / **MTR Tab** links.
-- **BGP Peer Quick-Targets & Protocol/MTU/QoS Controls:** Auto-populates the device management IP and BGP peers (`bgpPeers`), with selectors for **ICMP / TCP (custom port) / UDP**, packet cycles (`5–50`), **Packet Size (`64B / 1400B / 1472B`)** for WAN/VPN MTU diagnostics, **IPv4 / IPv6** forcing, and **DSCP / QoS Class (`-Q`: BE, EF Voice, AF41 Video, AF21 Critical, CS1 Bulk)** for QoS path verification.
+- **BGP Peer Quick-Targets & Protocol/MTU/QoS Controls:** Auto-populates the device management IP and BGP peers (`bgpPeers`), with selectors for **ICMP / TCP (custom port) / UDP**, packet cycles (`5–50`), **Packet Size (`64B / 1400B / 1472B`)** for WAN/VPN MTU diagnostics, **IPv4 / IPv6** forcing, **DSCP / QoS Class (`-Q`: BE, EF Voice, AF41 Video, AF21 Critical, CS1 Bulk)**, and a one-click **Side-by-Side QoS Matrix (`BE vs EF vs AF41`)** to catch QoS path divergence or drops.
 - **LibreNMS & ASN Hop Enrichment:** Matches hop IPs against LibreNMS `devices`, `ipv4_addresses`, and `ipv6_addresses` (clickable internal links), classifies RFC1918/CGNAT/ULA ranges, and enriches public ISP hops via cached Team Cymru ASN lookups.
 - **Real Loss vs. ICMP Rate-Limiting Detection:** Automatically distinguishes benign intermediate router ICMP TTL-exceeded rate limiting (`0%` target loss) from real propagating packet loss, pinning the exact origin hop (`loss_origin`).
 - **Four Built-In Zero-CDN SVG Visualizations:**
@@ -18,7 +18,7 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
   2. **Historical RTT & Packet Loss Trend** (Smokeping-style shaded Worst band + clickable snapshot points, filtered per location).
   3. **Combined Multi-Vantage Path Topology** (ThousandEyes-style directed graph merging shared hops across all pollers).
   4. **Hop × Time Latency & Loss Heatmap** (PingPlotter-style grid with automatic BGP/ISP **Path Change** detection).
-- **Path Change History (Route-Flip Timeline) & Snapshot Diffing:** Dedicated timeline panel highlighting every detected BGP/ISP hop transition (`Hop #N: old → new`) with RTT impact and one-click **Diff**, alongside one-click **Copy Work Note**, **PNG**, **PDF**, **CSV**, **JSON**, and **Pin/Unpin Baseline**.
+- **Path Change History (Route-Flip Timeline), ECMP Detection & Snapshot Diffing:** Dedicated timeline panel highlighting every detected BGP/ISP hop transition (`Hop #N: old → new`) with RTT impact, **ECMP Multi-Path Flow Variance** badges (`ECMP (2 paths)` / `ECMP Load-Balance`), and one-click **Diff**, alongside **Copy Work Note**, **PNG**, **PDF**, **CSV**, **JSON**, and **Pin/Unpin Baseline**.
 
 ### Fleet Path Overview & SLA Reporting
 - **Single-Line Device × Poller Matrix (Default):** Keeps each device on a single row with one dynamic column per poller showing color-coded RTT / Loss % / Jitter cells, sorted **Worst → Best** or **Best → Worst** (with **Per Location** and **All Captures** view toggles, Location/Status filters, live search, per-row **Run / Run All**, and **Run All Listed** with live percentage progress).
@@ -68,7 +68,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 1.9.1
+./lnms plugin:add community/librenms-mtr 2.0.0
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```

@@ -255,16 +255,18 @@
                 <div id="mtr-ext-container">
                     @foreach ($externalTargetsList as $i => $ext)
                         <div class="row mtr-ext-row" style="margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(128,128,128,0.15);">
-                            <div class="col-sm-3"><input type="text" data-field="ext_name" name="ext_name[{{ $i }}]" class="form-control input-sm" placeholder="Label (e.g. Microsoft 365)" value="{{ $ext['name'] ?? '' }}"></div>
-                            <div class="col-sm-4"><input type="text" data-field="ext_target" name="ext_target[{{ $i }}]" class="form-control input-sm" style="font-family: monospace;" placeholder="Host or IP (e.g. 1.1.1.1)" value="{{ $ext['target'] ?? '' }}"></div>
-                            <div class="col-sm-2">
+                            <div class="col-sm-2"><input type="text" data-field="ext_name" name="ext_name[{{ $i }}]" class="form-control input-sm" placeholder="Label (e.g. M365)" value="{{ $ext['name'] ?? '' }}"></div>
+                            <div class="col-sm-3"><input type="text" data-field="ext_target" name="ext_target[{{ $i }}]" class="form-control input-sm" style="font-family: monospace;" placeholder="Host or IP (e.g. 1.1.1.1)" value="{{ $ext['target'] ?? '' }}"></div>
+                            <div class="col-sm-1">
                                 <select data-field="ext_protocol" name="ext_protocol[{{ $i }}]" class="form-control input-sm">
                                     <option value="icmp" {{ ($ext['protocol'] ?? 'icmp') === 'icmp' ? 'selected' : '' }}>ICMP</option>
                                     <option value="tcp" {{ ($ext['protocol'] ?? 'icmp') === 'tcp' ? 'selected' : '' }}>TCP</option>
                                     <option value="udp" {{ ($ext['protocol'] ?? 'icmp') === 'udp' ? 'selected' : '' }}>UDP</option>
                                 </select>
                             </div>
-                            <div class="col-sm-1"><input type="number" min="1" max="65535" data-field="ext_port" name="ext_port[{{ $i }}]" class="form-control input-sm" placeholder="443" value="{{ $ext['port'] ?? 443 }}"></div>
+                            <div class="col-sm-1"><input type="number" min="1" max="65535" data-field="ext_port" name="ext_port[{{ $i }}]" class="form-control input-sm" placeholder="443" title="TCP Port" value="{{ $ext['port'] ?? 443 }}"></div>
+                            <div class="col-sm-2"><input type="number" step="0.1" min="1" max="5000" data-field="ext_warn_rtt" name="ext_warn_rtt[{{ $i }}]" class="form-control input-sm" placeholder="Warn RTT ms" title="Optional custom Warning RTT threshold (ms)" value="{{ $ext['warn_rtt_ms'] ?? '' }}"></div>
+                            <div class="col-sm-1"><input type="number" step="0.1" min="0.1" max="100" data-field="ext_deg_loss" name="ext_deg_loss[{{ $i }}]" class="form-control input-sm" placeholder="Loss%" title="Optional custom Degraded Loss % threshold" value="{{ $ext['degraded_loss_pct'] ?? '' }}"></div>
                             <div class="col-sm-2 text-right" style="padding-top: 3px; white-space: nowrap;">
                                 <label class="checkbox-inline" style="margin-right: 6px;"><input type="checkbox" data-field="ext_enabled" name="ext_enabled[{{ $i }}]" value="1" {{ ! empty($ext['enabled']) ? 'checked' : '' }}> On</label>
                                 <button type="button" class="btn btn-xs btn-danger mtr-remove-ext" title="Remove target"><i class="fa fa-trash"></i></button>
@@ -274,6 +276,41 @@
                 </div>
                 <p id="mtr-ext-empty" class="text-muted" style="margin: 4px 0 0 0; font-size: 12px; {{ count($externalTargetsList) > 0 ? 'display:none;' : '' }}">
                     No external targets configured yet. Click <strong>+ Add External Target</strong> to monitor cloud/SaaS/ISP destinations.
+                </p>
+            </div>
+        </div>
+
+        @php
+            $groupThresholdsList = is_array($settings['group_thresholds'] ?? null) ? $settings['group_thresholds'] : [];
+        @endphp
+        <div class="panel panel-default">
+            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                <strong>Custom Alert Thresholds per Device Group</strong>
+                <button type="button" id="mtr-add-gt-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add Group Threshold</button>
+            </div>
+            <div class="panel-body">
+                <p class="help-block" style="margin-top: 0;">Override warning latency (ms) and degraded packet loss (%) per LibreNMS Device Group (e.g., <code>LAN: 15 ms / 1%</code> vs <code>Transatlantic WAN: 180 ms / 5%</code>). If a device belongs to multiple groups, the strictest threshold applies.</p>
+                <div id="mtr-gt-container">
+                    @foreach ($groupThresholdsList as $i => $gt)
+                        <div class="row mtr-gt-row" style="margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(128,128,128,0.15);">
+                            <div class="col-sm-5">
+                                <select data-field="gt_group" name="gt_group[{{ $i }}]" class="form-control input-sm">
+                                    <option value="">— Select Device Group —</option>
+                                    @foreach (($availableGroups ?? []) as $g)
+                                        <option value="{{ $g['name'] }}" {{ ($gt['group'] ?? '') === $g['name'] ? 'selected' : '' }}>{{ $g['name'] }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-sm-3"><input type="number" step="0.1" min="1" max="5000" data-field="gt_warn_rtt" name="gt_warn_rtt[{{ $i }}]" class="form-control input-sm" placeholder="Warn RTT (ms)" value="{{ $gt['warn_rtt_ms'] ?? '' }}"></div>
+                            <div class="col-sm-3"><input type="number" step="0.1" min="0.1" max="100" data-field="gt_deg_loss" name="gt_deg_loss[{{ $i }}]" class="form-control input-sm" placeholder="Degraded Loss (%)" value="{{ $gt['degraded_loss_pct'] ?? '' }}"></div>
+                            <div class="col-sm-1 text-right" style="padding-top: 3px;">
+                                <button type="button" class="btn btn-xs btn-danger mtr-remove-gt" title="Remove rule"><i class="fa fa-trash"></i></button>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+                <p id="mtr-gt-empty" class="text-muted" style="margin: 4px 0 0 0; font-size: 12px; {{ count($groupThresholdsList) > 0 ? 'display:none;' : '' }}">
+                    No custom group thresholds configured (using defaults). Click <strong>+ Add Group Threshold</strong> to override per Device Group.
                 </p>
             </div>
         </div>
@@ -640,15 +677,60 @@
             row.className = 'row mtr-ext-row';
             row.style.cssText = 'margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid rgba(128,128,128,0.15);';
             row.innerHTML =
-                '<div class="col-sm-3"><input type="text" data-field="ext_name" name="ext_name[' + idx + ']" class="form-control input-sm" placeholder="Label (e.g. Microsoft 365)"></div>' +
-                '<div class="col-sm-4"><input type="text" data-field="ext_target" name="ext_target[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="Host or IP (e.g. 1.1.1.1)"></div>' +
-                '<div class="col-sm-2"><select data-field="ext_protocol" name="ext_protocol[' + idx + ']" class="form-control input-sm"><option value="icmp">ICMP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>' +
-                '<div class="col-sm-1"><input type="number" min="1" max="65535" data-field="ext_port" name="ext_port[' + idx + ']" class="form-control input-sm" value="443"></div>' +
+                '<div class="col-sm-2"><input type="text" data-field="ext_name" name="ext_name[' + idx + ']" class="form-control input-sm" placeholder="Label (e.g. M365)"></div>' +
+                '<div class="col-sm-3"><input type="text" data-field="ext_target" name="ext_target[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="Host or IP (e.g. 1.1.1.1)"></div>' +
+                '<div class="col-sm-1"><select data-field="ext_protocol" name="ext_protocol[' + idx + ']" class="form-control input-sm"><option value="icmp">ICMP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>' +
+                '<div class="col-sm-1"><input type="number" min="1" max="65535" data-field="ext_port" name="ext_port[' + idx + ']" class="form-control input-sm" value="443" title="TCP Port"></div>' +
+                '<div class="col-sm-2"><input type="number" step="0.1" min="1" max="5000" data-field="ext_warn_rtt" name="ext_warn_rtt[' + idx + ']" class="form-control input-sm" placeholder="Warn RTT ms"></div>' +
+                '<div class="col-sm-1"><input type="number" step="0.1" min="0.1" max="100" data-field="ext_deg_loss" name="ext_deg_loss[' + idx + ']" class="form-control input-sm" placeholder="Loss%"></div>' +
                 '<div class="col-sm-2 text-right" style="padding-top:3px;white-space:nowrap;">' +
                 '<label class="checkbox-inline" style="margin-right:6px;"><input type="checkbox" data-field="ext_enabled" name="ext_enabled[' + idx + ']" value="1" checked> On</label>' +
                 '<button type="button" class="btn btn-xs btn-danger mtr-remove-ext" title="Remove target"><i class="fa fa-trash"></i></button></div>';
             extContainer.appendChild(row);
             reindexExt();
+        });
+    }
+
+    const addGtBtn = document.getElementById('mtr-add-gt-btn');
+    const gtContainer = document.getElementById('mtr-gt-container');
+    const gtEmpty = document.getElementById('mtr-gt-empty');
+    const availGroupsForGt = @json($availableGroups ?? []);
+
+    function reindexGt() {
+        if (!gtContainer) return;
+        const rows = gtContainer.querySelectorAll('.mtr-gt-row');
+        rows.forEach((row, idx) => {
+            row.querySelectorAll('[data-field]').forEach(el => {
+                el.name = el.dataset.field + '[' + idx + ']';
+            });
+        });
+        if (gtEmpty) gtEmpty.style.display = rows.length === 0 ? '' : 'none';
+    }
+
+    if (gtContainer) {
+        gtContainer.addEventListener('click', (e) => {
+            const btn = e.target.closest('.mtr-remove-gt');
+            if (!btn) return;
+            const row = btn.closest('.mtr-gt-row');
+            if (row) { row.remove(); reindexGt(); }
+        });
+    }
+
+    if (addGtBtn && gtContainer) {
+        addGtBtn.addEventListener('click', () => {
+            const idx = gtContainer.querySelectorAll('.mtr-gt-row').length;
+            const opts = '<option value="">— Select Device Group —</option>' +
+                availGroupsForGt.map(g => '<option value="' + String(g.name || '').replace(/"/g, '&quot;') + '">' + String(g.name || '').replace(/</g, '&lt;') + '</option>').join('');
+            const row = document.createElement('div');
+            row.className = 'row mtr-gt-row';
+            row.style.cssText = 'margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid rgba(128,128,128,0.15);';
+            row.innerHTML =
+                '<div class="col-sm-5"><select data-field="gt_group" name="gt_group[' + idx + ']" class="form-control input-sm">' + opts + '</select></div>' +
+                '<div class="col-sm-3"><input type="number" step="0.1" min="1" max="5000" data-field="gt_warn_rtt" name="gt_warn_rtt[' + idx + ']" class="form-control input-sm" placeholder="Warn RTT (ms)"></div>' +
+                '<div class="col-sm-3"><input type="number" step="0.1" min="0.1" max="100" data-field="gt_deg_loss" name="gt_deg_loss[' + idx + ']" class="form-control input-sm" placeholder="Degraded Loss (%)"></div>' +
+                '<div class="col-sm-1 text-right" style="padding-top:3px;"><button type="button" class="btn btn-xs btn-danger mtr-remove-gt" title="Remove rule"><i class="fa fa-trash"></i></button></div>';
+            gtContainer.appendChild(row);
+            reindexGt();
         });
     }
 

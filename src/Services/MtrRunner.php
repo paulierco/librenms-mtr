@@ -103,7 +103,9 @@ final class MtrRunner
 
         $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
         $parsed = self::parseMtrJson($rawJson);
-        $analysis = self::analyzeHops($parsed['hops']);
+        $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
+        $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
+        $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct);
 
         return [
             'ok' => true,
@@ -262,7 +264,9 @@ final class MtrRunner
 
                 try {
                     $parsed = self::parseMtrJson((string) $resp);
-                    $analysis = self::analyzeHops($parsed['hops']);
+                    $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
+                    $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
+                    $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct);
                     $results[$vid] = [
                         'ok' => true,
                         'target' => $validatedTarget,
@@ -495,7 +499,7 @@ final class MtrRunner
      * @param array<int, array<string, mixed>> $hops
      * @return array{hops: array<int, array<string, mixed>>, summary: array<string, mixed>}
      */
-    public static function analyzeHops(array $hops): array
+    public static function analyzeHops(array $hops, ?float $warnRttMs = null, ?float $degradedLossPct = null): array
     {
         $count = count($hops);
         if ($count === 0) {
@@ -564,6 +568,8 @@ final class MtrRunner
         $status = 'healthy';
         $anomalyHop = null;
         $anomalyReason = 'Path healthy with 0% end-to-end packet loss.';
+        $lossDegraded = ($degradedLossPct !== null && $degradedLossPct > 0) ? $degradedLossPct : 1.0;
+        $targetAvg = (float) ($targetHop['avg'] ?? 0.0);
 
         if ($targetLoss >= 100.0) {
             $status = 'unreachable';
@@ -571,12 +577,20 @@ final class MtrRunner
             $anomalyReason = $firstRealLossHop !== null
                 ? "Target unreachable (100% loss starting at Hop #{$firstRealLossHop})."
                 : 'Target unreachable (100% packet loss).';
-        } elseif ($targetLoss >= 1.0) {
+        } elseif ($targetLoss >= $lossDegraded) {
             $status = 'degraded';
             $anomalyHop = $firstRealLossHop;
             $anomalyReason = $firstRealLossHop !== null
                 ? sprintf('%.1f%% end-to-end loss originating at Hop #%d.', $targetLoss, $firstRealLossHop)
                 : sprintf('%.1f%% end-to-end packet loss.', $targetLoss);
+        } elseif ($targetLoss >= 1.0) {
+            $status = 'warning';
+            $anomalyHop = $firstRealLossHop;
+            $anomalyReason = sprintf('%.1f%% end-to-end loss (below %.1f%% degraded threshold).', $targetLoss, $lossDegraded);
+        } elseif ($warnRttMs !== null && $warnRttMs > 0 && $targetAvg >= $warnRttMs) {
+            $status = 'warning';
+            $anomalyHop = (int) $targetHop['hop'];
+            $anomalyReason = sprintf('0%% loss, but target RTT %.1f ms exceeds %.1f ms threshold.', $targetAvg, $warnRttMs);
         } elseif ($maxDeltaMs >= 25.0 && $maxDeltaHop !== null) {
             $status = 'warning';
             $anomalyHop = $maxDeltaHop;

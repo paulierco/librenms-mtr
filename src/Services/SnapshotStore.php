@@ -588,11 +588,52 @@ final class SnapshotStore
             ];
         }
 
+        // ECMP / Multi-Path Flow Variance detection across runs
+        $ipsPerHop = [];
+        $hostsPerHop = [];
+        foreach ($heatmapRuns as $run) {
+            foreach ((array) ($run['hops'] ?? []) as $h) {
+                $hn = (int) ($h['hop'] ?? 0);
+                $ip = trim((string) ($h['ip'] ?? ''));
+                if ($hn <= 0 || $ip === '') {
+                    continue;
+                }
+                $ipsPerHop[$hn][$ip] = true;
+                $hostsPerHop[$hn][$ip] = (string) ($h['host'] ?? $ip);
+            }
+        }
+        $ecmpHops = [];
+        $ecmpHopNumbers = [];
+        foreach ($ipsPerHop as $hn => $ipMap) {
+            if (count($ipMap) >= 2) {
+                $ecmpHopNumbers[$hn] = true;
+                $ecmpHops[] = [
+                    'hop' => $hn,
+                    'path_count' => count($ipMap),
+                    'ips' => array_keys($ipMap),
+                    'hosts' => array_values($hostsPerHop[$hn]),
+                ];
+            }
+        }
+        foreach ($pathChangeEvents as &$ev) {
+            $chList = (array) ($ev['changed_hops'] ?? []);
+            $allEcmp = $chList !== [];
+            foreach ($chList as $ch) {
+                if (! isset($ecmpHopNumbers[(int) ($ch['hop'] ?? 0)])) {
+                    $allEcmp = false;
+                    break;
+                }
+            }
+            $ev['is_ecmp_only'] = $allEcmp && count($heatmapRuns) >= 3;
+        }
+        unset($ev);
+
         return [
             'vantage_traces' => $vantageTraces,
             'heatmap_runs' => $heatmapRuns,
             'path_changes' => $pathChanges,
             'path_change_events' => array_reverse($pathChangeEvents),
+            'ecmp_hops' => $ecmpHops,
         ];
     }
 

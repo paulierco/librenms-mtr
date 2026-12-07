@@ -185,6 +185,9 @@
             <button type="button" id="mtr-live-btn" class="btn btn-success btn-sm" title="Continuous CLI-style live MTR stream until stopped (ephemeral — nothing saved to disk)">
                 <i class="fa fa-bolt"></i> Live Stream
             </button>
+            <button type="button" id="mtr-qos-matrix-btn" class="btn btn-default btn-sm" title="Run Best Effort (CS0), Voice (EF), and Video (AF41) back-to-back and compare side-by-side">
+                <i class="fa fa-columns"></i> QoS Matrix
+            </button>
             <button type="button" id="mtr-baseline-btn" class="btn btn-default btn-sm" title="Run MTR and pin as baseline">
                 <i class="fa fa-bookmark-o"></i> Save Baseline
             </button>
@@ -210,6 +213,15 @@
         <div class="mtr-live-term" id="mtr-live-term">
             <div style="padding: 8px 0; color: #94a3b8;"><i class="fa fa-spinner fa-spin"></i> Waiting for first packet...</div>
         </div>
+    </div>
+
+    {{-- Side-by-Side QoS Matrix (BE vs EF vs AF41) --}}
+    <div class="panel panel-default" id="mtr-qos-panel" style="display: none;">
+        <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+            <span><strong><i class="fa fa-columns"></i> Side-by-Side QoS Matrix (BE vs EF Voice vs AF41 Video)</strong></span>
+            <button type="button" id="mtr-qos-close" class="btn btn-xs btn-default"><i class="fa fa-times"></i> Close</button>
+        </div>
+        <div class="panel-body" id="mtr-qos-body" style="padding: 12px;"></div>
     </div>
 
     {{-- Multi-Vantage Summary Strip --}}
@@ -283,7 +295,10 @@
         <div class="mtr-chart-card" id="mtr-heatmap-card" style="display: none;">
             <div class="mtr-chart-head">
                 <strong><i class="fa fa-th"></i> Hop × Time Latency &amp; Loss Heatmap</strong>
-                <span id="mtr-path-changes-badge" class="mtr-badge mtr-badge-ok" style="font-size: 10px;">0 path changes</span>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                    <span id="mtr-ecmp-badge" class="mtr-badge mtr-badge-private" style="font-size: 10px; display: none;"></span>
+                    <span id="mtr-path-changes-badge" class="mtr-badge mtr-badge-ok" style="font-size: 10px;">0 path changes</span>
+                </div>
             </div>
             <div id="mtr-heatmap-chart" style="overflow-x: auto;"></div>
         </div>
@@ -398,6 +413,7 @@
     let currentTrace = null;
     let currentSnapshotId = null;
     let selectedHopIdx = 0;
+    let currentEcmpByHop = {};
 
     const protoEl = document.getElementById('mtr-protocol');
     const portWrap = document.getElementById('mtr-port-wrap');
@@ -660,6 +676,10 @@
             } else if (h.loss_classification === 'loss_origin') {
                 ownerHtml += ' <span class="mtr-badge mtr-badge-loss">Loss Origin</span>';
             }
+            const ecmpInfo = currentEcmpByHop[Number(h.hop)];
+            if (ecmpInfo && ecmpInfo.path_count >= 2) {
+                ownerHtml += ' <span class="mtr-badge mtr-badge-private" title="ECMP multi-path IPs seen at this hop: ' + esc((ecmpInfo.ips || []).join(', ')) + '">ECMP (' + ecmpInfo.path_count + ' paths)</span>';
+            }
             return '<tr data-hop-idx="' + i + '" style="cursor:pointer;" class="' + (i === selectedHopIdx ? 'mtr-row-selected' : '') + '">' +
                 '<td class="mtr-mono"><strong>' + esc(h.hop) + '</strong></td>' +
                 '<td class="mtr-mono">' + esc(h.host) + (h.ip && h.ip !== h.host ? '<br><small style="opacity:0.7;">' + esc(h.ip) + '</small>' : '') + '</td>' +
@@ -837,9 +857,22 @@
             const data = await res.json();
             if (!data.ok || !data.analytics) return;
             const a = data.analytics;
+            currentEcmpByHop = {};
+            (a.ecmp_hops || []).forEach(eh => { currentEcmpByHop[Number(eh.hop)] = eh; });
+            const ecmpBadge = document.getElementById('mtr-ecmp-badge');
+            if (ecmpBadge) {
+                if ((a.ecmp_hops || []).length > 0) {
+                    ecmpBadge.style.display = 'inline-block';
+                    ecmpBadge.textContent = 'ECMP: ' + a.ecmp_hops.length + ' hop' + (a.ecmp_hops.length === 1 ? '' : 's');
+                    ecmpBadge.title = a.ecmp_hops.map(e => 'Hop #' + e.hop + ' (' + e.path_count + ' paths: ' + (e.ips || []).join(', ') + ')').join('\n');
+                } else {
+                    ecmpBadge.style.display = 'none';
+                }
+            }
             renderCombinedTopology(a.vantage_traces || []);
             renderHopHeatmap(a.heatmap_runs || [], Number(a.path_changes || 0));
             renderPathChangeHistory(a.path_change_events || []);
+            if (currentTrace) renderTable();
             const show = (a.vantage_traces && a.vantage_traces.length >= 2) || (a.heatmap_runs && a.heatmap_runs.length >= 2);
             grid.style.display = show ? 'grid' : 'none';
         } catch (e) {}
@@ -862,9 +895,10 @@
             ).join('') || '<span style="opacity:0.7;">Hop sequence changed</span>';
             const rttD = Number(ev.rtt_delta_ms || 0);
             const rttCol = rttD > 10 ? '#d9534f' : (rttD < -5 ? '#5cb85c' : 'inherit');
+            const ecmpTag = ev.is_ecmp_only ? ' <span class="label label-info" style="font-size:10px;" title="All changed hops are known ECMP load-balanced routers">ECMP Load-Balance</span>' : '';
             return '<tr>' +
                 '<td class="mtr-mono">' + esc(String(ev.timestamp || '').slice(0, 19)) + '</td>' +
-                '<td>' + esc(ev.vantage_name || ev.vantage_id) + '</td>' +
+                '<td>' + esc(ev.vantage_name || ev.vantage_id) + ecmpTag + '</td>' +
                 '<td>' + hopsHtml + '</td>' +
                 '<td class="text-right mtr-mono" style="color:' + rttCol + ';font-weight:600;">' + (rttD >= 0 ? '+' : '') + rttD.toFixed(1) + ' ms</td>' +
                 '<td class="text-right"><button type="button" class="btn btn-xs btn-default mtr-flip-diff" data-base="' + esc(ev.prev_snapshot_id) + '" data-cmp="' + esc(ev.snapshot_id) + '"><i class="fa fa-exchange"></i> Diff</button></td>' +
@@ -1346,6 +1380,94 @@
     if (liveStopBtn) liveStopBtn.addEventListener('click', stopLiveStream);
     if (liveResetBtn) liveResetBtn.addEventListener('click', resetLiveStats);
     window.addEventListener('beforeunload', stopLiveStream);
+
+    // Side-by-Side QoS Matrix Run (BE vs EF Voice vs AF41 Video)
+    const qosBtn = document.getElementById('mtr-qos-matrix-btn');
+    const qosPanel = document.getElementById('mtr-qos-panel');
+    const qosBody = document.getElementById('mtr-qos-body');
+    document.getElementById('mtr-qos-close')?.addEventListener('click', () => { if (qosPanel) qosPanel.style.display = 'none'; });
+
+    if (qosBtn && qosPanel && qosBody) {
+        qosBtn.addEventListener('click', async () => {
+            if (liveActive) stopLiveStream();
+            const classes = [
+                { key: 'be', label: 'Best Effort (CS0)', tos: 0 },
+                { key: 'ef', label: 'Voice (EF / DSCP 46)', tos: 184 },
+                { key: 'af41', label: 'Video (AF41 / DSCP 34)', tos: 136 }
+            ];
+            let selVantage = document.getElementById('mtr-vantage').value;
+            if (selVantage === '__all__') selVantage = currentTrace?.vantage_id || 'local';
+            const psizeVal = document.getElementById('mtr-psize')?.value || '';
+            qosBtn.disabled = true;
+            qosPanel.style.display = 'block';
+            qosBody.innerHTML = '<div style="padding:10px;opacity:0.8;"><i class="fa fa-spinner fa-spin"></i> Running 3 QoS classes back-to-back (BE → EF → AF41)...</div>';
+
+            const results = {};
+            try {
+                for (let i = 0; i < classes.length; i++) {
+                    const c = classes[i];
+                    qosBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> ' + (i + 1) + '/3 ' + c.key.toUpperCase();
+                    const res = await fetch(runUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                        body: JSON.stringify({
+                            vantage: selVantage,
+                            target: targetVal,
+                            label: labelVal,
+                            protocol: document.getElementById('mtr-protocol').value,
+                            port: Number(document.getElementById('mtr-port').value || 443),
+                            count: Math.min(10, Number(document.getElementById('mtr-count').value || 5)),
+                            packet_size: psizeVal !== '' ? Number(psizeVal) : null,
+                            ip_version: document.getElementById('mtr-ipver')?.value || 'auto',
+                            tos: c.tos,
+                            save: false
+                        })
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.ok) throw new Error(c.label + ': ' + (data.error || ('HTTP ' + res.status)));
+                    results[c.key] = data;
+                }
+
+                const cardsHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px;">' +
+                    classes.map(c => {
+                        const r = results[c.key];
+                        const s = r.summary || {};
+                        const loss = Number(s.end_to_end_loss || 0);
+                        return '<div class="mtr-kpi"><div class="mtr-kpi-label">' + esc(c.label) + '</div>' +
+                            '<div class="mtr-kpi-val" style="font-size:15px;">' + Number(s.avg_rtt || 0).toFixed(1) + ' ms · ' +
+                            '<span style="color:' + (loss > 0 ? '#d9534f' : '#5cb85c') + ';">' + loss.toFixed(1) + '% loss</span></div>' +
+                            '<div style="font-size:11px;opacity:0.7;">Jitter ±' + Number(s.jitter || 0).toFixed(1) + 'ms · ' + (r.hops || []).length + ' hops</div></div>';
+                    }).join('') + '</div>';
+
+                const maxH = Math.max(...classes.map(c => (results[c.key].hops || []).length), 0);
+                let rowsHtml = '';
+                for (let hi = 0; hi < maxH; hi++) {
+                    const hb = (results.be.hops || [])[hi] || null;
+                    const he = (results.ef.hops || [])[hi] || null;
+                    const ha = (results.af41.hops || [])[hi] || null;
+                    const fmt = (h) => h ? ('<div class="mtr-mono" style="font-size:11px;">' + esc(h.host) + '</div><div class="mtr-mono" style="font-size:11px;opacity:0.85;"><strong>' + Number(h.avg || 0).toFixed(1) + 'ms</strong> · <span style="' + (Number(h.loss || 0) > 0 ? 'color:#d9534f;font-weight:700;' : '') + '">' + Number(h.loss || 0).toFixed(1) + '%</span></div>') : '<span style="opacity:0.4;">—</span>';
+                    const ips = [hb?.ip, he?.ip, ha?.ip].filter(Boolean);
+                    const diverged = new Set(ips).size > 1;
+                    const lossDiff = Math.max(Number(he?.loss || 0), Number(ha?.loss || 0)) > Number(hb?.loss || 0) + 1;
+                    const rttDiff = hb && ((he && Number(he.avg || 0) - Number(hb.avg || 0) >= 10) || (ha && Number(ha.avg || 0) - Number(hb.avg || 0) >= 10));
+                    let flags = '';
+                    if (diverged) flags += '<span class="label label-warning">Path Diverged</span> ';
+                    if (lossDiff) flags += '<span class="label label-danger">QoS Loss</span> ';
+                    if (rttDiff) flags += '<span class="label label-warning">+RTT Delta</span> ';
+                    if (!flags) flags = '<span class="label label-success">Match</span>';
+                    rowsHtml += '<tr class="' + (diverged || lossDiff ? 'mtr-diff-changed' : '') + '"><td class="mtr-mono"><strong>#' + (hi + 1) + '</strong></td><td>' + fmt(hb) + '</td><td>' + fmt(he) + '</td><td>' + fmt(ha) + '</td><td>' + flags + '</td></tr>';
+                }
+                qosBody.innerHTML = cardsHtml +
+                    '<div class="table-responsive"><table class="table table-condensed table-hover" style="margin:0;font-size:12px;">' +
+                    '<thead><tr><th>Hop</th><th>Best Effort (CS0)</th><th>Voice (EF / 46)</th><th>Video (AF41 / 34)</th><th>Comparison</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
+            } catch (err) {
+                qosBody.innerHTML = '<div class="alert alert-danger" style="margin:0;">QoS Matrix failed: ' + esc(err.message) + '</div>';
+            } finally {
+                qosBtn.disabled = false;
+                qosBtn.innerHTML = '<i class="fa fa-columns"></i> QoS Matrix';
+            }
+        });
+    }
 
     // Live Continuous Auto-Refresh
     const autoSel = document.getElementById('mtr-autorefresh');

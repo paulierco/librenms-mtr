@@ -66,6 +66,7 @@ final class SettingsStore
             'schedule_vantages' => trim((string) self::cfg($k.'.schedule_vantages', '')),
             'device_vantages' => [],
             'external_targets' => self::sanitizeExternalTargets((array) self::cfg($k.'.external_targets', [])),
+            'group_thresholds' => self::sanitizeGroupThresholds((array) self::cfg($k.'.group_thresholds', [])),
             'vantages' => self::sanitizeVantages((array) self::cfg($k.'.vantages', [])),
         ];
 
@@ -136,6 +137,9 @@ final class SettingsStore
         }
         if (isset($stored['external_targets']) && is_array($stored['external_targets'])) {
             $defaults['external_targets'] = self::sanitizeExternalTargets($stored['external_targets']);
+        }
+        if (isset($stored['group_thresholds']) && is_array($stored['group_thresholds'])) {
+            $defaults['group_thresholds'] = self::sanitizeGroupThresholds($stored['group_thresholds']);
         }
         if (! empty($stored['webhook_secret_encrypted']) && is_string($stored['webhook_secret_encrypted'])) {
             $dec = self::decryptSecret($stored['webhook_secret_encrypted']);
@@ -209,6 +213,10 @@ final class SettingsStore
 
             if (array_key_exists('external_targets', $input) && is_array($input['external_targets'])) {
                 $next['external_targets'] = self::sanitizeExternalTargets($input['external_targets']);
+            }
+
+            if (array_key_exists('group_thresholds', $input) && is_array($input['group_thresholds'])) {
+                $next['group_thresholds'] = self::sanitizeGroupThresholds($input['group_thresholds']);
             }
 
             if (array_key_exists('vantages', $input) && is_array($input['vantages'])) {
@@ -383,12 +391,20 @@ final class SettingsStore
                 continue;
             }
             $seen[$id] = true;
+            $warnRtt = isset($item['warn_rtt_ms']) && is_numeric($item['warn_rtt_ms']) && (float) $item['warn_rtt_ms'] > 0
+                ? round(max(1.0, min(5000.0, (float) $item['warn_rtt_ms'])), 1)
+                : null;
+            $degLoss = isset($item['degraded_loss_pct']) && is_numeric($item['degraded_loss_pct']) && (float) $item['degraded_loss_pct'] > 0
+                ? round(max(0.1, min(100.0, (float) $item['degraded_loss_pct'])), 1)
+                : null;
             $clean[] = [
                 'id' => substr($id, 0, 48),
                 'name' => substr($name, 0, 80),
                 'target' => $target,
                 'protocol' => self::normalizeProtocol((string) ($item['protocol'] ?? 'icmp')),
                 'port' => self::clampInt((int) ($item['port'] ?? 443), 1, 65535),
+                'warn_rtt_ms' => $warnRtt,
+                'degraded_loss_pct' => $degLoss,
                 'enabled' => ! array_key_exists('enabled', $item) || ! empty($item['enabled']),
             ];
             if (count($clean) >= 50) {
@@ -397,6 +413,115 @@ final class SettingsStore
         }
 
         return $clean;
+    }
+
+    /**
+     * Sanitize per-Device-Group custom alert thresholds.
+     *
+     * @param array<int|string, mixed> $raw
+     * @return array<int, array{group: string, warn_rtt_ms: float|null, degraded_loss_pct: float|null}>
+     */
+    public static function sanitizeGroupThresholds(array $raw): array
+    {
+        $clean = [];
+        $seen = [];
+        foreach ($raw as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $group = substr(trim((string) ($item['group'] ?? '')), 0, 80);
+            if ($group === '') {
+                continue;
+            }
+            $key = strtolower($group);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $warnRtt = isset($item['warn_rtt_ms']) && is_numeric($item['warn_rtt_ms']) && (float) $item['warn_rtt_ms'] > 0
+                ? round(max(1.0, min(5000.0, (float) $item['warn_rtt_ms'])), 1)
+                : null;
+            $degLoss = isset($item['degraded_loss_pct']) && is_numeric($item['degraded_loss_pct']) && (float) $item['degraded_loss_pct'] > 0
+                ? round(max(0.1, min(100.0, (float) $item['degraded_loss_pct'])), 1)
+                : null;
+            if ($warnRtt === null && $degLoss === null) {
+                continue;
+            }
+            $seen[$key] = true;
+            $clean[] = [
+                'group' => $group,
+                'warn_rtt_ms' => $warnRtt,
+                'degraded_loss_pct' => $degLoss,
+            ];
+            if (count($clean) >= 50) {
+                break;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Resolve effective alert thresholds for a device or external target.
+     *
+     * @param array<string, mixed>|null $settings
+     * @return array{warn_rtt_ms: float|null, degraded_loss_pct: float|null}
+     */
+    public static function resolveThresholds(?int $deviceId, string $target, ?array $settings = null): array
+    {
+        $cfg = $settings ?? self::all();
+
+        // 1. Check matching External Target override
+        $cleanTarget = strtolower(trim($target));
+        if ($cleanTarget !== '') {
+            foreach ((array) ($cfg['external_targets'] ?? []) as $ext) {
+                if (is_array($ext) && strtolower((string) ($ext['target'] ?? '')) === $cleanTarget) {
+                    if (! empty($ext['warn_rtt_ms']) || ! empty($ext['degraded_loss_pct'])) {
+                        return [
+                            'warn_rtt_ms' => isset($ext['warn_rtt_ms']) && is_numeric($ext['warn_rtt_ms']) ? (float) $ext['warn_rtt_ms'] : null,
+                            'degraded_loss_pct' => isset($ext['degraded_loss_pct']) && is_numeric($ext['degraded_loss_pct']) ? (float) $ext['degraded_loss_pct'] : null,
+                        ];
+                    }
+                }
+            }
+        }
+
+        // 2. Check LibreNMS Device Group overrides (strictest matching group wins)
+        $groupRules = (array) ($cfg['group_thresholds'] ?? []);
+        if ($deviceId !== null && $deviceId > 0 && $groupRules !== [] && class_exists(DB::class)) {
+            try {
+                $devGroups = DB::table('device_group_device')
+                    ->join('device_groups', 'device_groups.id', '=', 'device_group_device.device_group_id')
+                    ->where('device_group_device.device_id', $deviceId)
+                    ->pluck('device_groups.name')
+                    ->all();
+                $devGroupSet = array_flip(array_map(static fn ($g): string => strtolower(trim((string) $g)), $devGroups));
+                $bestRtt = null;
+                $bestLoss = null;
+                foreach ($groupRules as $rule) {
+                    if (! is_array($rule)) {
+                        continue;
+                    }
+                    if (! isset($devGroupSet[strtolower((string) ($rule['group'] ?? ''))])) {
+                        continue;
+                    }
+                    if (isset($rule['warn_rtt_ms']) && is_numeric($rule['warn_rtt_ms'])) {
+                        $v = (float) $rule['warn_rtt_ms'];
+                        $bestRtt = $bestRtt === null ? $v : min($bestRtt, $v);
+                    }
+                    if (isset($rule['degraded_loss_pct']) && is_numeric($rule['degraded_loss_pct'])) {
+                        $v = (float) $rule['degraded_loss_pct'];
+                        $bestLoss = $bestLoss === null ? $v : min($bestLoss, $v);
+                    }
+                }
+                if ($bestRtt !== null || $bestLoss !== null) {
+                    return ['warn_rtt_ms' => $bestRtt, 'degraded_loss_pct' => $bestLoss];
+                }
+            } catch (Throwable) {
+                // Non-fatal
+            }
+        }
+
+        return ['warn_rtt_ms' => null, 'degraded_loss_pct' => null];
     }
 
     /**

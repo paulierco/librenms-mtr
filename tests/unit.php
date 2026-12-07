@@ -330,4 +330,26 @@ $jInfo = $infoStore->storageInfo();
 @unlink($tmpInfoPath);
 ok(in_array($sInfo['driver'], ['sqlite', 'json'], true) && $sInfo['count'] > 0 && $jInfo['driver'] === 'json' && $jInfo['size_bytes'] > 0 && $jInfo['count'] === 1, 'reports active storage driver, file size, and snapshot count');
 
+// 25. Custom Alert Thresholds (per External Target & Device Group) + ECMP Multi-Path Detection
+$gtSan = SettingsStore::sanitizeGroupThresholds([
+    ['group' => 'LAN', 'warn_rtt_ms' => 15, 'degraded_loss_pct' => 1],
+    ['group' => 'LAN', 'warn_rtt_ms' => 99, 'degraded_loss_pct' => 5], // duplicate ignored
+    ['group' => 'Empty', 'warn_rtt_ms' => null, 'degraded_loss_pct' => null], // ignored
+]);
+ok(count($gtSan) === 1 && $gtSan[0]['group'] === 'LAN' && $gtSan[0]['warn_rtt_ms'] === 15.0, 'sanitizes and deduplicates per-group alert thresholds');
+
+$resolvedExt = SettingsStore::resolveThresholds(null, '1.1.1.1', [
+    'external_targets' => [['target' => '1.1.1.1', 'warn_rtt_ms' => 25.0, 'degraded_loss_pct' => 2.0]],
+    'group_thresholds' => [],
+]);
+ok($resolvedExt['warn_rtt_ms'] === 25.0 && $resolvedExt['degraded_loss_pct'] === 2.0, 'resolves custom thresholds for matching external target');
+
+$customRttCheck = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'gw', 'ip' => '10.0.0.1', 'loss' => 0.0, 'snt' => 10, 'last' => 10.0, 'avg' => 10.0, 'best' => 9.0, 'wrst' => 11.0, 'stdev' => 0.4, 'is_timeout' => false],
+    ['hop' => 2, 'host' => 'dst', 'ip' => '10.0.0.2', 'loss' => 0.0, 'snt' => 10, 'last' => 22.0, 'avg' => 22.0, 'best' => 20.0, 'wrst' => 24.0, 'stdev' => 0.5, 'is_timeout' => false],
+], 20.0, 5.0);
+ok($customRttCheck['summary']['status'] === 'warning', 'flags warning when target RTT exceeds custom threshold');
+
+ok(! empty($extAnalytics2['ecmp_hops']) && (int) $extAnalytics2['ecmp_hops'][0]['path_count'] >= 2, 'detects ECMP multi-path hops across consecutive traces');
+
 echo "\nAll {$passed} unit assertions passed.\n";

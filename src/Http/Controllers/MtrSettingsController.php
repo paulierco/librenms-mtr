@@ -74,6 +74,8 @@ final class MtrSettingsController extends Controller
         $extTargets = (array) $request->input('ext_target', []);
         $extProtos = (array) $request->input('ext_protocol', []);
         $extPorts = (array) $request->input('ext_port', []);
+        $extWarnRtts = (array) $request->input('ext_warn_rtt', []);
+        $extDegLosses = (array) $request->input('ext_deg_loss', []);
         $extEnableds = (array) $request->input('ext_enabled', []);
 
         foreach ($extTargets as $i => $tgt) {
@@ -86,7 +88,25 @@ final class MtrSettingsController extends Controller
                 'target' => $tgtStr,
                 'protocol' => (string) ($extProtos[$i] ?? 'icmp'),
                 'port' => (int) ($extPorts[$i] ?? 443),
+                'warn_rtt_ms' => ($extWarnRtts[$i] ?? '') !== '' ? (float) $extWarnRtts[$i] : null,
+                'degraded_loss_pct' => ($extDegLosses[$i] ?? '') !== '' ? (float) $extDegLosses[$i] : null,
                 'enabled' => ! empty($extEnableds[$i]),
+            ];
+        }
+
+        $groupThresholds = [];
+        $gtGroups = (array) $request->input('gt_group', []);
+        $gtWarnRtts = (array) $request->input('gt_warn_rtt', []);
+        $gtDegLosses = (array) $request->input('gt_deg_loss', []);
+        foreach ($gtGroups as $i => $grp) {
+            $grpStr = trim((string) $grp);
+            if ($grpStr === '') {
+                continue;
+            }
+            $groupThresholds[] = [
+                'group' => $grpStr,
+                'warn_rtt_ms' => ($gtWarnRtts[$i] ?? '') !== '' ? (float) $gtWarnRtts[$i] : null,
+                'degraded_loss_pct' => ($gtDegLosses[$i] ?? '') !== '' ? (float) $gtDegLosses[$i] : null,
             ];
         }
 
@@ -118,6 +138,7 @@ final class MtrSettingsController extends Controller
             'webhook_secret' => (string) $request->input('webhook_secret', ''),
             'clear_webhook_secret' => $request->boolean('clear_webhook_secret'),
             'external_targets' => $externalTargets,
+            'group_thresholds' => $groupThresholds,
             'vantages' => $vantages,
         ]);
 
