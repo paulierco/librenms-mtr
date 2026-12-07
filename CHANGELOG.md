@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0 — Manual Re-Run Controls on Fleet Path Ranking
+- Added per-row **Run** (and **All** locations when multiple vantages exist) buttons directly in the Fleet Overview **Path Health Ranking** table.
+- Added a **Run All Listed** button in the leaderboard header to re-run MTR across all visible rows with live progress and auto-refresh.
+
 ## 1.1.2 — MTR Best Practices in README & Settings UI
 - Added the 3-tier **MTR Cadence Best Practices** guide (alert-triggered, periodic WAN/colo, daily baselines, packet counts, and ICMP vs. TCP guidance) to both `README.md` and the **Install Guide** in Settings.
 

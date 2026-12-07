@@ -65,6 +65,9 @@
                     <a href="{{ route('mtr_plugin.overview', ['view' => 'devices', 'sort' => $sort, 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'devices' ? 'active' : '' }}">Latest per Device × Location</a>
                     <a href="{{ route('mtr_plugin.overview', ['view' => 'history', 'sort' => $sort, 'status' => $statusFilter, 'vantage' => $vantageFilter, 'trigger' => $triggerFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'history' ? 'active' : '' }}">All Captures</a>
                 </div>
+                @if (count($snapshots) > 0)
+                    <button type="button" id="fleet-run-all-btn" class="btn btn-xs btn-primary" title="Re-run MTR for every row currently listed"><i class="fa fa-refresh"></i> Run All Listed</button>
+                @endif
             </div>
 
             <form method="GET" action="{{ route('mtr_plugin.overview') }}" class="form-inline" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0;">
@@ -120,6 +123,7 @@
                         <th>Trigger</th>
                         <th>Captured (UTC)</th>
                         <th>Diagnosis</th>
+                        <th class="text-right">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -128,6 +132,9 @@
                             $st = strtolower((string) ($s['status'] ?? 'healthy'));
                             $stClass = $st === 'healthy' ? 'label-success' : ($st === 'warning' ? 'label-warning' : 'label-danger');
                             $lossVal = (float) ($s['end_to_end_loss'] ?? 0.0);
+                            $rowRunUrl = ! empty($s['device_id'])
+                                ? route('mtr_plugin.device.run', ['device' => $s['device_id']])
+                                : route('mtr_plugin.run');
                         @endphp
                         <tr>
                             <td><span class="label {{ $stClass }}">{{ strtoupper($st) }}</span></td>
@@ -154,9 +161,31 @@
                             </td>
                             <td style="font-family: monospace;">{{ substr((string) $s['created_at'], 0, 19) }}</td>
                             <td>{{ $s['anomaly_reason'] }}</td>
+                            <td class="text-right" style="white-space: nowrap;">
+                                <button type="button"
+                                        class="btn btn-xs btn-default fleet-row-run"
+                                        data-url="{{ $rowRunUrl }}"
+                                        data-target="{{ $s['target'] }}"
+                                        data-vantage="{{ $s['vantage_id'] }}"
+                                        data-protocol="{{ $s['protocol'] ?? $defaultProtocol }}"
+                                        title="Re-run MTR from {{ $s['vantage_id'] }}">
+                                    <i class="fa fa-play"></i> Run
+                                </button>
+                                @if (! empty($s['device_id']) && count($vantages) > 1)
+                                    <button type="button"
+                                            class="btn btn-xs btn-default fleet-row-run"
+                                            data-url="{{ $rowRunUrl }}"
+                                            data-target="{{ $s['target'] }}"
+                                            data-vantage="__all__"
+                                            data-protocol="{{ $s['protocol'] ?? $defaultProtocol }}"
+                                            title="Re-run MTR from all enabled locations in parallel">
+                                        <i class="fa fa-globe"></i> All
+                                    </button>
+                                @endif
+                            </td>
                         </tr>
                     @empty
-                        <tr><td colspan="10" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots match the current filter.</td></tr>
+                        <tr><td colspan="11" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots match the current filter.</td></tr>
                     @endforelse
                 </tbody>
             </table>
@@ -207,6 +236,52 @@
             btn.innerHTML = '<i class="fa fa-play"></i> Run Trace';
         }
     });
+
+    async function triggerRowRun(btnEl, reloadAfter) {
+        const orig = btnEl.innerHTML;
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="fa fa-spinner fa-spin"></i>';
+        try {
+            const res = await fetch(btnEl.dataset.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+                body: JSON.stringify({
+                    target: btnEl.dataset.target,
+                    vantage: btnEl.dataset.vantage,
+                    protocol: btnEl.dataset.protocol || '{{ $defaultProtocol }}',
+                    count: {{ (int) $defaultCount }},
+                    save: true
+                })
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            if (reloadAfter) {
+                window.location.reload();
+                return;
+            }
+            btnEl.innerHTML = '<i class="fa fa-check text-success"></i>';
+        } catch (e) {
+            btnEl.innerHTML = '<i class="fa fa-times text-danger"></i>';
+            setTimeout(() => { btnEl.innerHTML = orig; btnEl.disabled = false; }, 2000);
+        }
+    }
+
+    document.querySelectorAll('.fleet-row-run').forEach(b => {
+        b.addEventListener('click', () => triggerRowRun(b, true));
+    });
+
+    const runAllBtn = document.getElementById('fleet-run-all-btn');
+    if (runAllBtn) {
+        runAllBtn.addEventListener('click', async () => {
+            const singleBtns = Array.from(document.querySelectorAll('.fleet-row-run')).filter(b => b.dataset.vantage !== '__all__');
+            if (!singleBtns.length) return;
+            runAllBtn.disabled = true;
+            for (let i = 0; i < singleBtns.length; i++) {
+                runAllBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Running ' + (i + 1) + ' / ' + singleBtns.length + '...';
+                await triggerRowRun(singleBtns[i], false);
+            }
+            window.location.reload();
+        });
+    }
 })();
 </script>
 @endsection
