@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.2 — Last RTT (ms) Inside Combined Multi-Vantage Path Topology Nodes
+- Displayed the **Last RTT (`ms`)** (and `%` loss when > 0) directly inside every hop box — and total avg RTT inside poller source boxes — in the **Combined Multi-Vantage Path Topology** SVG graph on both Device `MTR` tabs and External Target workspaces, plus cleaned up poller label truncation (`Local Poller` instead of `Local Poller (`).
+
 ## 2.0.1 — Compact Single-Row MTR Toolbar
 - Tightened toolbar control widths (`Source Vantage`, `Target IP`, `Proto`, `Cycles`, `Size`, `IP`, `QoS`, `Auto`, and action buttons) on both the Device `MTR` tab and External Target workspace so all controls and buttons fit cleanly on a single row.
 

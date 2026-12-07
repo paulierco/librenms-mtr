@@ -717,32 +717,49 @@
         const edges = [];
         vantageTraces.forEach((vt, vIdx) => {
             const srcKey = 'src:' + vt.vantage_id;
-            nodes.set(srcKey, { key: srcKey, col: 0, label: (vt.vantage_name || vt.vantage_id).slice(0, 14), sub: 'Poller', color: '#337ab7', kind: 'src', order: vIdx });
+            const cleanSrc = String(vt.vantage_name || vt.vantage_id).replace(/\s*\(.*$/, '').trim().slice(0, 15) || vt.vantage_id;
+            nodes.set(srcKey, {
+                key: srcKey, col: 0, label: cleanSrc, sub: 'Poller',
+                metric: Number(vt.avg_rtt || 0).toFixed(1) + ' ms avg',
+                color: '#337ab7', kind: 'src', order: vIdx,
+                avg: Number(vt.avg_rtt || 0), loss: Number(vt.end_to_end_loss || 0)
+            });
             let prevKey = srcKey;
             (vt.hops || []).forEach((h, hIdx) => {
                 const ip = (h.ip || '').trim();
                 const nodeKey = ip ? ('ip:' + ip) : ('to:' + vt.vantage_id + ':' + h.hop);
                 const col = hIdx + 1;
+                const lastMs = Number(h.last || h.avg || 0);
+                const lossPct = Number(h.loss || 0);
+                const metricStr = h.is_timeout
+                    ? 'timeout'
+                    : (lastMs.toFixed(1) + ' ms' + (lossPct > 0 ? (' · ' + lossPct.toFixed(0) + '%') : ''));
                 if (!nodes.has(nodeKey)) {
                     nodes.set(nodeKey, {
                         key: nodeKey,
                         col: col,
-                        label: (h.device_hostname || h.host || '???').slice(0, 15),
+                        label: (h.device_hostname || h.host || '???').slice(0, 16),
                         sub: ip || 'timeout',
+                        metric: metricStr,
                         color: hopColor(h),
-                        loss: Number(h.loss || 0),
+                        loss: lossPct,
                         avg: Number(h.avg || 0),
+                        last: lastMs,
                         order: vIdx
                     });
                 } else {
                     const ex = nodes.get(nodeKey);
                     ex.col = Math.max(ex.col, col);
-                    if (Number(h.loss || 0) > (ex.loss || 0)) {
-                        ex.loss = Number(h.loss || 0);
+                    if (lossPct > (ex.loss || 0)) {
+                        ex.loss = lossPct;
                         ex.color = '#d9534f';
+                        ex.metric = metricStr;
+                    } else if (!h.is_timeout && lastMs > 0 && (!ex.last || lastMs > ex.last)) {
+                        ex.last = lastMs;
+                        ex.metric = metricStr;
                     }
                 }
-                edges.push({ from: prevKey, to: nodeKey, loss: Number(h.loss || 0), avg: Number(h.avg || 0) });
+                edges.push({ from: prevKey, to: nodeKey, loss: lossPct, avg: Number(h.avg || 0) });
                 prevKey = nodeKey;
             });
         });
@@ -755,16 +772,16 @@
             cols[n.col].push(n);
         });
         const maxRows = Math.max(...Object.values(cols).map(c => c.length), 1);
-        const colW = 148, rowH = 54, padX = 16, padY = 18;
-        const W = Math.max(460, (maxCol + 1) * colW + padX * 2);
-        const H = Math.max(130, maxRows * rowH + padY * 2);
+        const colW = 158, rowH = 66, padX = 16, padY = 18;
+        const W = Math.max(480, (maxCol + 1) * colW + padX * 2);
+        const H = Math.max(150, maxRows * rowH + padY * 2);
 
         Object.keys(cols).forEach(cIdx => {
             const list = cols[cIdx];
             const totalH = list.length * rowH;
             const startY = (H - totalH) / 2 + rowH / 2;
             list.forEach((n, rIdx) => {
-                n.x = padX + Number(cIdx) * colW + 58;
+                n.x = padX + Number(cIdx) * colW + 62;
                 n.y = startY + rIdx * rowH;
             });
         });
@@ -775,13 +792,15 @@
             if (!a || !b) return;
             const mx = (a.x + b.x) / 2;
             const stroke = e.loss > 0 ? '#d9534f' : 'rgba(128,128,128,0.45)';
-            svg += '<path d="M ' + (a.x + 54) + ' ' + a.y + ' C ' + mx + ' ' + a.y + ', ' + mx + ' ' + b.y + ', ' + (b.x - 54) + ' ' + b.y + '" fill="none" stroke="' + stroke + '" stroke-width="' + (e.loss > 0 ? '2' : '1.4') + '" />';
+            svg += '<path d="M ' + (a.x + 58) + ' ' + a.y + ' C ' + mx + ' ' + a.y + ', ' + mx + ' ' + b.y + ', ' + (b.x - 58) + ' ' + b.y + '" fill="none" stroke="' + stroke + '" stroke-width="' + (e.loss > 0 ? '2' : '1.4') + '" />';
         });
         nodes.forEach(n => {
-            svg += '<g><title>' + esc(n.label) + ' (' + esc(n.sub) + ')' + (n.avg ? (' — Avg ' + n.avg.toFixed(1) + 'ms, Loss ' + (n.loss || 0).toFixed(1) + '%') : '') + '</title>';
-            svg += '<rect x="' + (n.x - 54) + '" y="' + (n.y - 18) + '" width="108" height="36" rx="5" fill="rgba(128,128,128,0.06)" stroke="' + n.color + '" stroke-width="1.6" />';
-            svg += '<text x="' + n.x + '" y="' + (n.y - 2) + '" text-anchor="middle" font-size="10" font-weight="600" fill="currentColor" font-family="monospace">' + esc(n.label) + '</text>';
-            svg += '<text x="' + n.x + '" y="' + (n.y + 11) + '" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.7" font-family="monospace">' + esc(n.sub) + '</text>';
+            const mCol = (n.loss || 0) > 0 ? '#d9534f' : '#337ab7';
+            svg += '<g><title>' + esc(n.label) + ' (' + esc(n.sub) + ')' + (n.last ? (' — Last ' + n.last.toFixed(1) + 'ms, Avg ' + (n.avg || 0).toFixed(1) + 'ms, Loss ' + (n.loss || 0).toFixed(1) + '%') : '') + '</title>';
+            svg += '<rect x="' + (n.x - 58) + '" y="' + (n.y - 24) + '" width="116" height="48" rx="5" fill="rgba(128,128,128,0.06)" stroke="' + n.color + '" stroke-width="1.6" />';
+            svg += '<text x="' + n.x + '" y="' + (n.y - 8) + '" text-anchor="middle" font-size="10" font-weight="600" fill="currentColor" font-family="monospace">' + esc(n.label) + '</text>';
+            svg += '<text x="' + n.x + '" y="' + (n.y + 5) + '" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.68" font-family="monospace">' + esc(n.sub) + '</text>';
+            svg += '<text x="' + n.x + '" y="' + (n.y + 18) + '" text-anchor="middle" font-size="9.5" font-weight="700" fill="' + mCol + '" font-family="monospace">' + esc(n.metric || '') + '</text>';
             svg += '</g>';
         });
         svg += '</svg>';
