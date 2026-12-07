@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0 — External / SaaS Synthetic Targets & LibreNMS Dashboard Widget
+- Added **External / SaaS / Cloud Targets** in Settings (non-LibreNMS IPs or hostnames like `outlook.office365.com`, `1.1.1.1`, SaaS/ISP endpoints) — automatically shown in the **Fleet Matrix**, included in **Scheduled Captures** (`--external` / `--from-settings`), and tracked in the **SLA Report**.
+- Added native LibreNMS Dashboard Widget **`MTR Worst Paths`** (`POST /ajax/dash/mtr-worst-paths`), auto-discovered under Dashboard → Add Widgets.
+
 ## 1.5.0 — Live Continuous Auto-Refresh & Poller ↔ Poller Backbone Mesh
 - Added **Live Continuous Auto-Refresh** (`Off / 15s / 30s / 60s`) with countdown indicator and overlap protection on the device `MTR` tab.
 - Added **Poller ↔ Poller Backbone Mesh Matrix** (`/plugin/mtr/mesh`) to probe between all colocations / remote pollers (`Source → Destination` N × N grid) with per-pair **Probe** and parallel **Run Full Mesh** (`0% → 100%`) controls.

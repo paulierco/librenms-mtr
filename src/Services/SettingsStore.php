@@ -65,6 +65,7 @@ final class SettingsStore
             'schedule_vantage_mode' => self::normalizeScheduleVantageMode((string) self::cfg($k.'.schedule_vantage_mode', 'auto')),
             'schedule_vantages' => trim((string) self::cfg($k.'.schedule_vantages', '')),
             'device_vantages' => [],
+            'external_targets' => self::sanitizeExternalTargets((array) self::cfg($k.'.external_targets', [])),
             'vantages' => self::sanitizeVantages((array) self::cfg($k.'.vantages', [])),
         ];
 
@@ -132,6 +133,9 @@ final class SettingsStore
         }
         if (isset($stored['device_vantages']) && is_array($stored['device_vantages'])) {
             $defaults['device_vantages'] = $stored['device_vantages'];
+        }
+        if (isset($stored['external_targets']) && is_array($stored['external_targets'])) {
+            $defaults['external_targets'] = self::sanitizeExternalTargets($stored['external_targets']);
         }
         if (! empty($stored['webhook_secret_encrypted']) && is_string($stored['webhook_secret_encrypted'])) {
             $dec = self::decryptSecret($stored['webhook_secret_encrypted']);
@@ -201,6 +205,10 @@ final class SettingsStore
                 unset($next['webhook_secret_encrypted']);
             } elseif (isset($input['webhook_secret']) && trim((string) $input['webhook_secret']) !== '') {
                 $next['webhook_secret_encrypted'] = self::encryptSecret(trim((string) $input['webhook_secret']));
+            }
+
+            if (array_key_exists('external_targets', $input) && is_array($input['external_targets'])) {
+                $next['external_targets'] = self::sanitizeExternalTargets($input['external_targets']);
             }
 
             if (array_key_exists('vantages', $input) && is_array($input['vantages'])) {
@@ -334,6 +342,58 @@ final class SettingsStore
         $clean = trim($path);
         if ($clean === '' || ! preg_match('#^/[A-Za-z0-9_./-]{1,240}$#', $clean) || str_contains($clean, '..')) {
             return '';
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Sanitize configured External / SaaS / Cloud targets (non-LibreNMS destinations).
+     *
+     * @param array<int|string, mixed> $raw
+     * @return array<int, array{id: string, name: string, target: string, protocol: string, port: int, enabled: bool}>
+     */
+    public static function sanitizeExternalTargets(array $raw): array
+    {
+        $clean = [];
+        $seen = [];
+        foreach ($raw as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $name = trim((string) ($item['name'] ?? ''));
+            $rawTarget = trim((string) ($item['target'] ?? ''));
+            if ($rawTarget === '') {
+                continue;
+            }
+            try {
+                $target = MtrRunner::validateTarget($rawTarget);
+            } catch (Throwable) {
+                continue;
+            }
+            if ($name === '') {
+                $name = $target;
+            }
+            $id = strtolower(preg_replace('/[^a-z0-9_-]/i', '-', trim((string) ($item['id'] ?? $name))) ?: '');
+            $id = trim($id, '-');
+            if ($id === '' || isset($seen[$id])) {
+                $id = 'ext-'.substr(md5($target.'|'.$name), 0, 8);
+            }
+            if (isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $clean[] = [
+                'id' => substr($id, 0, 48),
+                'name' => substr($name, 0, 80),
+                'target' => $target,
+                'protocol' => self::normalizeProtocol((string) ($item['protocol'] ?? 'icmp')),
+                'port' => self::clampInt((int) ($item['port'] ?? 443), 1, 65535),
+                'enabled' => ! array_key_exists('enabled', $item) || ! empty($item['enabled']),
+            ];
+            if (count($clean) >= 50) {
+                break;
+            }
         }
 
         return $clean;

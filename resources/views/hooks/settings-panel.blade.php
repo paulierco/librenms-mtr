@@ -1,6 +1,7 @@
 @php
     $isEmbedded = ! empty($embedded);
     $vantagesList = $settings['vantages'] ?? [];
+    $externalTargetsList = $settings['external_targets'] ?? [];
     $groupsCatalog = $availableGroups ?? [];
     $devicesCatalog = $availableDevices ?? [];
 @endphp
@@ -222,6 +223,39 @@
                         <div id="mtr-sched-vantage-chips" class="mtr-chip-box"></div>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
+            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                <strong>External / SaaS / Cloud Targets <small style="font-weight: normal; opacity: 0.75;">(Non-LibreNMS destinations)</small></strong>
+                <button type="button" id="mtr-add-ext-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add External Target</button>
+            </div>
+            <div class="panel-body">
+                <p class="help-block" style="margin-top: 0;">Monitor any external IP or hostname (e.g., <code>outlook.office365.com</code>, <code>1.1.1.1</code>, SaaS/ISP endpoints) without adding it as a LibreNMS device. Enabled targets appear in the <strong>Fleet Matrix</strong>, <strong>SLA Report</strong>, and <strong>Scheduled Captures</strong>.</p>
+                <div id="mtr-ext-container">
+                    @foreach ($externalTargetsList as $i => $ext)
+                        <div class="row mtr-ext-row" style="margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(128,128,128,0.15);">
+                            <div class="col-sm-3"><input type="text" data-field="ext_name" name="ext_name[{{ $i }}]" class="form-control input-sm" placeholder="Label (e.g. Microsoft 365)" value="{{ $ext['name'] ?? '' }}"></div>
+                            <div class="col-sm-4"><input type="text" data-field="ext_target" name="ext_target[{{ $i }}]" class="form-control input-sm" style="font-family: monospace;" placeholder="Host or IP (e.g. 1.1.1.1)" value="{{ $ext['target'] ?? '' }}"></div>
+                            <div class="col-sm-2">
+                                <select data-field="ext_protocol" name="ext_protocol[{{ $i }}]" class="form-control input-sm">
+                                    <option value="icmp" {{ ($ext['protocol'] ?? 'icmp') === 'icmp' ? 'selected' : '' }}>ICMP</option>
+                                    <option value="tcp" {{ ($ext['protocol'] ?? 'icmp') === 'tcp' ? 'selected' : '' }}>TCP</option>
+                                    <option value="udp" {{ ($ext['protocol'] ?? 'icmp') === 'udp' ? 'selected' : '' }}>UDP</option>
+                                </select>
+                            </div>
+                            <div class="col-sm-1"><input type="number" min="1" max="65535" data-field="ext_port" name="ext_port[{{ $i }}]" class="form-control input-sm" placeholder="443" value="{{ $ext['port'] ?? 443 }}"></div>
+                            <div class="col-sm-2 text-right" style="padding-top: 3px; white-space: nowrap;">
+                                <label class="checkbox-inline" style="margin-right: 6px;"><input type="checkbox" data-field="ext_enabled" name="ext_enabled[{{ $i }}]" value="1" {{ ! empty($ext['enabled']) ? 'checked' : '' }}> On</label>
+                                <button type="button" class="btn btn-xs btn-danger mtr-remove-ext" title="Remove target"><i class="fa fa-trash"></i></button>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+                <p id="mtr-ext-empty" class="text-muted" style="margin: 4px 0 0 0; font-size: 12px; {{ count($externalTargetsList) > 0 ? 'display:none;' : '' }}">
+                    No external targets configured yet. Click <strong>+ Add External Target</strong> to monitor cloud/SaaS/ISP destinations.
+                </p>
             </div>
         </div>
 
@@ -553,6 +587,49 @@
     if (vModeEl && vWrapEl) {
         vModeEl.addEventListener('change', () => {
             vWrapEl.style.display = vModeEl.value === 'selected' ? '' : 'none';
+        });
+    }
+
+    const addExtBtn = document.getElementById('mtr-add-ext-btn');
+    const extContainer = document.getElementById('mtr-ext-container');
+    const extEmpty = document.getElementById('mtr-ext-empty');
+
+    function reindexExt() {
+        if (!extContainer) return;
+        const rows = extContainer.querySelectorAll('.mtr-ext-row');
+        rows.forEach((row, idx) => {
+            row.querySelectorAll('[data-field]').forEach(el => {
+                el.name = el.dataset.field + '[' + idx + ']';
+            });
+        });
+        if (extEmpty) extEmpty.style.display = rows.length === 0 ? '' : 'none';
+    }
+
+    if (extContainer) {
+        extContainer.addEventListener('click', (e) => {
+            const btn = e.target.closest('.mtr-remove-ext');
+            if (!btn) return;
+            const row = btn.closest('.mtr-ext-row');
+            if (row) { row.remove(); reindexExt(); }
+        });
+    }
+
+    if (addExtBtn && extContainer) {
+        addExtBtn.addEventListener('click', () => {
+            const idx = extContainer.querySelectorAll('.mtr-ext-row').length;
+            const row = document.createElement('div');
+            row.className = 'row mtr-ext-row';
+            row.style.cssText = 'margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid rgba(128,128,128,0.15);';
+            row.innerHTML =
+                '<div class="col-sm-3"><input type="text" data-field="ext_name" name="ext_name[' + idx + ']" class="form-control input-sm" placeholder="Label (e.g. Microsoft 365)"></div>' +
+                '<div class="col-sm-4"><input type="text" data-field="ext_target" name="ext_target[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="Host or IP (e.g. 1.1.1.1)"></div>' +
+                '<div class="col-sm-2"><select data-field="ext_protocol" name="ext_protocol[' + idx + ']" class="form-control input-sm"><option value="icmp">ICMP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>' +
+                '<div class="col-sm-1"><input type="number" min="1" max="65535" data-field="ext_port" name="ext_port[' + idx + ']" class="form-control input-sm" value="443"></div>' +
+                '<div class="col-sm-2 text-right" style="padding-top:3px;white-space:nowrap;">' +
+                '<label class="checkbox-inline" style="margin-right:6px;"><input type="checkbox" data-field="ext_enabled" name="ext_enabled[' + idx + ']" value="1" checked> On</label>' +
+                '<button type="button" class="btn btn-xs btn-danger mtr-remove-ext" title="Remove target"><i class="fa fa-trash"></i></button></div>';
+            extContainer.appendChild(row);
+            reindexExt();
         });
     }
 

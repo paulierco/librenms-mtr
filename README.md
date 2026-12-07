@@ -24,6 +24,8 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 - **Single-Line Device × Poller Matrix (Default):** Keeps each device on a single row with one dynamic column per poller showing color-coded RTT / Loss % / Jitter cells, sorted **Worst → Best** or **Best → Worst** (with **Per Location** and **All Captures** view toggles, Location/Status filters, live search, per-row **Run / Run All**, and **Run All Listed** with live percentage progress).
 - **SLA & ISP Escalation Report (`/plugin/mtr/sla`):** 24h / 7d / 30d / 90d aggregated report per `(Device, Location)` with `% Healthy`, `Avg / P95 / P99 RTT`, `Avg / Max Loss %`, `Path Changes`, **CSV export**, and **Print / PDF**.
 - **Poller ↔ Poller Backbone Mesh (`/plugin/mtr/mesh`):** N × N colocation mesh matrix probing between your remote pollers (`Source → Destination`) with parallel **Run Full Mesh** to detect asymmetric WAN routing or underlay degradation.
+- **External / SaaS / Cloud Synthetic Targets:** Monitor any external IP or hostname (e.g., `outlook.office365.com`, `1.1.1.1`, SAP/Salesforce/ISP gateways) without adding it as a LibreNMS device — integrated across the Fleet Matrix, Scheduled Captures, and SLA Report.
+- **Native LibreNMS Dashboard Widget (`MTR Worst Paths`):** Auto-discovered in LibreNMS Dashboard → **Add Widgets**, showing the top worst paths across all devices and external targets right on your main NOC dashboard.
 - **Live Continuous Auto-Refresh:** `Off / 15s / 30s / 60s` live mode on the device MTR tab with countdown and overlap protection.
 
 ### Automation, Remote Pollers & In-UI Administration
@@ -66,7 +68,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 1.5.0
+./lnms plugin:add community/librenms-mtr 1.6.0
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```

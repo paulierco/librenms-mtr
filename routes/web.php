@@ -8,12 +8,18 @@ use LibreNMS\Plugins\Mtr\Http\Controllers\MtrDeviceController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrOverviewController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrSettingsController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrWebhookController;
+use LibreNMS\Plugins\Mtr\Http\Controllers\MtrWidgetController;
 
 Route::middleware(['web', 'auth'])->group(function (): void {
     // Native Device Tab route
     Route::get('/device/{device}/mtr', [MtrDeviceController::class, 'show'])
         ->whereNumber('device')
         ->name('device.mtr');
+});
+
+// Native LibreNMS Dashboard Widget (auto-discovered via ajax/dash prefix)
+Route::middleware(['web', 'auth'])->prefix('ajax/dash')->group(function (): void {
+    Route::post('mtr-worst-paths', MtrWidgetController::class)->name('mtr_plugin.widget');
 });
 
 Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->group(function (): void {

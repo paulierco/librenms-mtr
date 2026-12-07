@@ -52,6 +52,41 @@ final class MtrOverviewController extends Controller
             $rawLatest = $store->listLatestPerDevice(500, null, $vantageFilter);
             $matrixRows = SnapshotStore::buildDeviceMatrix($rawLatest);
 
+            // Merge configured enabled External / SaaS targets so they appear in the Matrix immediately
+            $existingTargets = [];
+            foreach ($matrixRows as &$mr) {
+                if (empty($mr['device_id'])) {
+                    $existingTargets[strtolower((string) $mr['target'])] = true;
+                    $mr['is_external'] = true;
+                }
+            }
+            unset($mr);
+
+            foreach ((array) ($settings['external_targets'] ?? []) as $ext) {
+                if (! is_array($ext) || empty($ext['enabled'])) {
+                    continue;
+                }
+                $tKey = strtolower((string) $ext['target']);
+                if (! isset($existingTargets[$tKey])) {
+                    $matrixRows[] = [
+                        'id' => 0,
+                        'device_id' => null,
+                        'device_hostname' => (string) $ext['name'],
+                        'target' => (string) $ext['target'],
+                        'protocol' => (string) ($ext['protocol'] ?? 'icmp'),
+                        'port' => (int) ($ext['port'] ?? 443),
+                        'status' => 'healthy',
+                        'end_to_end_loss' => 0.0,
+                        'avg_rtt' => 0.0,
+                        'jitter' => 0.0,
+                        'created_at' => '',
+                        'anomaly_reason' => 'Not probed yet — click Run to capture.',
+                        'is_external' => true,
+                        'cells' => [],
+                    ];
+                }
+            }
+
             if ($statusFilter !== null && in_array($statusFilter, ['healthy', 'warning', 'degraded', 'unreachable'], true)) {
                 $matrixRows = array_values(array_filter($matrixRows, static fn (array $m): bool => ($m['status'] ?? '') === $statusFilter));
             }
@@ -135,16 +170,24 @@ final class MtrOverviewController extends Controller
 
         $user = (string) ($request->user()?->username ?? 'user');
         $target = trim((string) $request->input('target', ''));
+        $label = trim((string) $request->input('label', '')) ?: null;
+        $vantage = (string) $request->input('vantage', 'local');
+        $options = [
+            'vantage' => $vantage,
+            'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
+            'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
+            'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
+            'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
+        ];
 
         try {
             $service->assertRateLimit($user);
-            $result = $service->runAdHoc($target, [
-                'vantage' => (string) $request->input('vantage', 'local'),
-                'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
-                'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
-                'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
-                'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
-            ], $user, true);
+            if ($vantage === '__all__') {
+                $result = $service->runMultiAdHoc($target, $service->allEnabledVantageIds(), $options, $user, true, $label);
+
+                return response()->json($result, $result['ok'] ? 200 : 422);
+            }
+            $result = $service->runAdHoc($target, $options, $user, true, $label);
 
             return response()->json($result);
         } catch (RuntimeException $e) {

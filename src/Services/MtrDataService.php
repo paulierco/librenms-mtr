@@ -227,7 +227,7 @@ final class MtrDataService
      * @param array<string, mixed> $options
      * @return array<string, mixed>
      */
-    public function runAdHoc(string $target, array $options, string $triggeredBy, bool $saveSnapshot = true): array
+    public function runAdHoc(string $target, array $options, string $triggeredBy, bool $saveSnapshot = true, ?string $label = null, string $triggerType = 'manual'): array
     {
         $trace = $this->runner->run($target, $options);
         $enriched = $this->enricher->enrich($trace['hops']);
@@ -239,10 +239,12 @@ final class MtrDataService
         if ($saveSnapshot) {
             $snapshotId = $this->snapshots->save(
                 null,
-                $trace['target'],
+                ($label !== null && trim($label) !== '') ? trim($label) : $trace['target'],
                 $trace,
-                'manual',
-                $triggeredBy
+                $triggerType,
+                $triggeredBy,
+                null,
+                isset($options['note']) ? (string) $options['note'] : null
             );
         }
 
@@ -250,6 +252,55 @@ final class MtrDataService
         $trace['text_summary'] = MtrRunner::formatWorkNote($trace);
 
         return $trace;
+    }
+
+    /**
+     * Execute an external / ad-hoc target from multiple vantages in parallel.
+     *
+     * @param array<int, string> $vantageIds
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function runMultiAdHoc(string $target, array $vantageIds, array $options, string $triggeredBy, bool $saveSnapshot = true, ?string $label = null, string $triggerType = 'manual'): array
+    {
+        $rawResults = $this->runner->runMulti($target, $vantageIds, $options);
+        $final = [];
+        $okCount = 0;
+
+        foreach ($rawResults as $trace) {
+            if (empty($trace['ok'])) {
+                $final[] = $trace;
+                continue;
+            }
+            $enriched = $this->enricher->enrich((array) ($trace['hops'] ?? []));
+            $trace['hops'] = $enriched['hops'];
+            $trace['internal_count'] = $enriched['internal_count'];
+            $trace['isp_count'] = $enriched['isp_count'];
+
+            $snapshotId = null;
+            if ($saveSnapshot) {
+                $snapshotId = $this->snapshots->save(
+                    null,
+                    ($label !== null && trim($label) !== '') ? trim($label) : (string) $trace['target'],
+                    $trace,
+                    $triggerType,
+                    $triggeredBy,
+                    null,
+                    isset($options['note']) ? (string) $options['note'] : null
+                );
+            }
+            $trace['snapshot_id'] = $snapshotId;
+            $trace['text_summary'] = MtrRunner::formatWorkNote($trace);
+            $final[] = $trace;
+            $okCount++;
+        }
+
+        return [
+            'ok' => $okCount > 0,
+            'multi' => true,
+            'target' => $target,
+            'results' => $final,
+        ];
     }
 
     /**

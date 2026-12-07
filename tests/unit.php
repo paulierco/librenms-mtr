@@ -258,4 +258,12 @@ $store->save(null, 'Mesh: Local -> Poller2', $traceA, 'manual', 'admin', null, '
 $meshMat = $svc->buildMeshMatrix($meshNodes);
 ok(isset($meshMat['local']['poller2']), 'maps mesh:<src>-><dst> snapshots into N x N poller mesh matrix');
 
+// 18. External / SaaS Synthetic Targets sanitization
+$exts = SettingsStore::sanitizeExternalTargets([
+    ['name' => 'Microsoft 365', 'target' => 'outlook.office365.com', 'protocol' => 'tcp', 'port' => 443, 'enabled' => true],
+    ['name' => 'Bad Injection', 'target' => '1.1.1.1; rm -rf /', 'protocol' => 'icmp'],
+    ['name' => '', 'target' => '1.1.1.1', 'protocol' => 'icmp', 'enabled' => true],
+]);
+ok(count($exts) === 2 && $exts[0]['name'] === 'Microsoft 365' && $exts[0]['protocol'] === 'tcp' && $exts[1]['name'] === '1.1.1.1', 'sanitizes external targets and rejects unsafe targets');
+
 echo "\nAll {$passed} unit assertions passed.\n";

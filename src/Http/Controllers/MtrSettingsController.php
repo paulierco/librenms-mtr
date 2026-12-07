@@ -67,6 +67,27 @@ final class MtrSettingsController extends Controller
             ];
         }
 
+        $externalTargets = [];
+        $extNames = (array) $request->input('ext_name', []);
+        $extTargets = (array) $request->input('ext_target', []);
+        $extProtos = (array) $request->input('ext_protocol', []);
+        $extPorts = (array) $request->input('ext_port', []);
+        $extEnableds = (array) $request->input('ext_enabled', []);
+
+        foreach ($extTargets as $i => $tgt) {
+            $tgtStr = trim((string) $tgt);
+            if ($tgtStr === '') {
+                continue;
+            }
+            $externalTargets[] = [
+                'name' => trim((string) ($extNames[$i] ?? '')) ?: $tgtStr,
+                'target' => $tgtStr,
+                'protocol' => (string) ($extProtos[$i] ?? 'icmp'),
+                'port' => (int) ($extPorts[$i] ?? 443),
+                'enabled' => ! empty($extEnableds[$i]),
+            ];
+        }
+
         $saved = SettingsStore::save([
             'device_tab' => $request->boolean('device_tab'),
             'mtr_binary' => (string) $request->input('mtr_binary', '/usr/bin/mtr'),
@@ -94,6 +115,7 @@ final class MtrSettingsController extends Controller
             'schedule_vantages' => (string) $request->input('schedule_vantages', ''),
             'webhook_secret' => (string) $request->input('webhook_secret', ''),
             'clear_webhook_secret' => $request->boolean('clear_webhook_secret'),
+            'external_targets' => $externalTargets,
             'vantages' => $vantages,
         ]);
 

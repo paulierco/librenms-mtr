@@ -30,6 +30,7 @@ final class MtrCaptureCommand extends Command
         {--count= : Override packet cycles (3-50)}
         {--vantage=* : Override source vantage ID(s) (repeatable)}
         {--all-vantages : Run from all enabled locations in parallel}
+        {--external : Also capture configured External / SaaS targets}
         {--baseline : Pin captured snapshots as baselines}
         {--limit=50 : Maximum number of devices to probe in one run}
         {--from-settings : Run using the Scheduled Capture settings configured in the LibreNMS UI}';
@@ -77,8 +78,13 @@ final class MtrCaptureCommand extends Command
             : null;
 
         $devices = $this->resolveDevices($devicesOpt, $groupsOpt, $pollerGroup, $limit);
-        if ($devices === []) {
-            $this->warn('No matching active devices found. Specify --group=<name>, --device=<id|hostname>, or configure Scheduled Captures in Settings.');
+        $runExternal = (bool) $this->option('external') || $fromSettings;
+        $externalTargets = $runExternal
+            ? array_values(array_filter((array) ($settings['external_targets'] ?? []), static fn (mixed $e): bool => is_array($e) && ! empty($e['enabled'])))
+            : [];
+
+        if ($devices === [] && $externalTargets === []) {
+            $this->warn('No matching active devices or external targets found. Specify --group=<name>, --device=<id|hostname>, --external, or configure Scheduled Captures in Settings.');
 
             return self::SUCCESS;
         }
@@ -150,6 +156,57 @@ final class MtrCaptureCommand extends Command
                 }
             } catch (Throwable $e) {
                 $this->error(sprintf('  [FAIL] %s: %s', (string) $device->hostname, $e->getMessage()));
+                $failCount++;
+            }
+        }
+
+        foreach ($externalTargets as $ext) {
+            $runVantages = $vantagesOpt;
+            if ($allVantages || ($fromSettings && $runVantages === [] && $schedMode === 'all')) {
+                $runVantages = $service->allEnabledVantageIds($settings);
+            } elseif ($fromSettings && $runVantages === [] && $schedMode === 'selected' && $schedSelected !== []) {
+                $runVantages = $schedSelected;
+            } elseif ($runVantages === []) {
+                $runVantages = ['local'];
+            }
+
+            try {
+                $extRes = $service->runMultiAdHoc(
+                    (string) $ext['target'],
+                    $runVantages,
+                    [
+                        'protocol' => (string) ($ext['protocol'] ?? $protocol),
+                        'port' => (int) ($ext['port'] ?? $settings['default_tcp_port']),
+                        'count' => $count,
+                        'resolve_dns' => (bool) $settings['resolve_dns'],
+                        'note' => 'external:'.$ext['id'],
+                    ],
+                    'scheduler',
+                    true,
+                    (string) $ext['name'],
+                    $asBaseline ? 'baseline' : 'manual'
+                );
+                foreach ((array) ($extRes['results'] ?? []) as $res) {
+                    if (empty($res['ok'])) {
+                        $this->error(sprintf('  [FAIL] External %s via %s: %s', (string) $ext['name'], (string) ($res['vantage_id'] ?? '?'), (string) ($res['error'] ?? 'Unknown error')));
+                        $failCount++;
+                        continue;
+                    }
+                    $sum = $res['summary'] ?? [];
+                    $this->line(sprintf(
+                        '  [OK] %-30s via %-12s -> %s (%.1f%% loss, %.1f ms avg, %d hops, #%s)',
+                        '[EXT] '.$ext['name'],
+                        (string) ($res['vantage_id'] ?? 'local'),
+                        strtoupper((string) ($sum['status'] ?? 'ok')),
+                        (float) ($sum['end_to_end_loss'] ?? 0.0),
+                        (float) ($sum['avg_rtt'] ?? 0.0),
+                        (int) ($sum['hop_count'] ?? 0),
+                        (string) ($res['snapshot_id'] ?? '-')
+                    ));
+                    $okCount++;
+                }
+            } catch (Throwable $e) {
+                $this->error(sprintf('  [FAIL] External %s: %s', (string) $ext['name'], $e->getMessage()));
                 $failCount++;
             }
         }

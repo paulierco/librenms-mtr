@@ -148,7 +148,7 @@
                                     @if (! empty($m['device_id']))
                                         <a href="{{ $devHref }}"><strong>{{ $m['device_hostname'] }}</strong></a>
                                     @else
-                                        <strong>{{ $m['device_hostname'] }}</strong>
+                                        <strong>{{ $m['device_hostname'] }}</strong> <span class="label label-info" style="font-size: 9px;">External</span>
                                     @endif
                                     <div style="font-family: monospace; font-size: 11px; opacity: 0.7;">{{ $m['target'] }}</div>
                                 </td>
@@ -176,6 +176,7 @@
                                                     style="opacity: 0.65;"
                                                     data-url="{{ $rowRunUrl }}"
                                                     data-target="{{ $m['target'] }}"
+                                                    data-label="{{ $m['device_hostname'] }}"
                                                     data-vantage="{{ $col['id'] }}"
                                                     data-protocol="{{ $m['protocol'] ?? $defaultProtocol }}"
                                                     title="No trace yet from {{ $col['name'] }} — click to run">
@@ -190,7 +191,8 @@
                                             class="btn btn-xs btn-default fleet-row-run fleet-matrix-run"
                                             data-url="{{ $rowRunUrl }}"
                                             data-target="{{ $m['target'] }}"
-                                            data-vantage="{{ ! empty($m['device_id']) && count($vantages) > 1 ? '__all__' : 'local' }}"
+                                            data-label="{{ $m['device_hostname'] }}"
+                                            data-vantage="{{ count($vantages) > 1 ? '__all__' : 'local' }}"
                                             data-protocol="{{ $m['protocol'] ?? $defaultProtocol }}"
                                             title="Run MTR from {{ count($vantages) > 1 ? 'all enabled locations in parallel' : 'local poller' }}">
                                         <i class="fa fa-{{ count($vantages) > 1 ? 'globe' : 'play' }}"></i> {{ count($vantages) > 1 ? 'Run All' : 'Run' }}
@@ -369,6 +371,7 @@
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                     body: JSON.stringify({
                         target: btnEl.dataset.target,
+                        label: btnEl.dataset.label || '',
                         vantage: vid,
                         protocol: btnEl.dataset.protocol || '{{ $defaultProtocol }}',
                         count: defaultCount,
