@@ -5,7 +5,7 @@
 @section('content')
 <style>
 .mtr-wrap { margin-top: 10px; }
-.mtr-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding: 12px; border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; margin-bottom: 12px; background: rgba(128,128,128,0.04); }
+.mtr-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; padding: 10px 12px; border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; margin-bottom: 12px; background: rgba(128,128,128,0.04); }
 .mtr-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
 .mtr-field label { margin: 0; font-weight: 600; opacity: 0.85; font-size: 11px; }
 .mtr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; margin-bottom: 12px; }
@@ -99,11 +99,11 @@
 
     {{-- Controls Toolbar --}}
     <div class="mtr-toolbar">
-        <div class="mtr-field" style="min-width: 210px;">
+        <div class="mtr-field" style="width: 165px;">
             <label for="mtr-vantage">Source Vantage</label>
             <select id="mtr-vantage" class="form-control input-sm">
                 @if (count($vantages) > 1)
-                    <option value="__all__" selected>★ All Enabled Locations ({{ count($vantages) }} in parallel)</option>
+                    <option value="__all__" selected>★ All Locations ({{ count($vantages) }})</option>
                 @endif
                 @foreach ($vantages as $v)
                     <option value="{{ $v['id'] }}" {{ count($vantages) <= 1 && $v['id'] === 'local' ? 'selected' : '' }}>{{ $v['name'] }}</option>
@@ -111,13 +111,13 @@
             </select>
         </div>
 
-        <div class="mtr-field" style="min-width: 210px; flex: 1;">
+        <div class="mtr-field" style="width: 170px; flex: 0 1 200px;">
             <label for="mtr-target">Target IP / Hostname</label>
             <input id="mtr-target" type="text" class="form-control input-sm mtr-mono" value="{{ $target }}" readonly>
         </div>
 
-        <div class="mtr-field" style="width: 100px;">
-            <label for="mtr-protocol">Protocol</label>
+        <div class="mtr-field" style="width: 72px;">
+            <label for="mtr-protocol">Proto</label>
             <select id="mtr-protocol" class="form-control input-sm">
                 <option value="icmp" {{ $defaultProtocol === 'icmp' ? 'selected' : '' }}>ICMP</option>
                 <option value="tcp" {{ $defaultProtocol === 'tcp' ? 'selected' : '' }}>TCP</option>
@@ -125,12 +125,12 @@
             </select>
         </div>
 
-        <div class="mtr-field" id="mtr-port-wrap" style="width: 85px; {{ $defaultProtocol === 'tcp' ? '' : 'display:none;' }}">
-            <label for="mtr-port">TCP Port</label>
+        <div class="mtr-field" id="mtr-port-wrap" style="width: 72px; {{ $defaultProtocol === 'tcp' ? '' : 'display:none;' }}">
+            <label for="mtr-port">Port</label>
             <input id="mtr-port" type="number" min="1" max="65535" class="form-control input-sm" value="{{ $defaultTcpPort }}">
         </div>
 
-        <div class="mtr-field" style="width: 90px;">
+        <div class="mtr-field" style="width: 78px;">
             <label for="mtr-count">Cycles</label>
             <select id="mtr-count" class="form-control input-sm">
                 @foreach ([5, 10, 20, 30, 50] as $c)
@@ -139,7 +139,7 @@
             </select>
         </div>
 
-        <div class="mtr-field" style="width: 82px;">
+        <div class="mtr-field" style="width: 72px;">
             <label for="mtr-psize">Size</label>
             <select id="mtr-psize" class="form-control input-sm" title="Packet size (use 1400B/1472B to test WAN/VPN MTU)">
                 <option value="">64B</option>
@@ -148,7 +148,7 @@
             </select>
         </div>
 
-        <div class="mtr-field" style="width: 74px;">
+        <div class="mtr-field" style="width: 64px;">
             <label for="mtr-ipver">IP</label>
             <select id="mtr-ipver" class="form-control input-sm">
                 <option value="auto">Auto</option>
@@ -157,20 +157,20 @@
             </select>
         </div>
 
-        <div class="mtr-field" style="width: 98px;">
-            <label for="mtr-tos">QoS / DSCP</label>
+        <div class="mtr-field" style="width: 88px;">
+            <label for="mtr-tos">QoS</label>
             <select id="mtr-tos" class="form-control input-sm" title="DSCP / ToS class (-Q) for QoS path comparison">
                 <option value="0">BE (CS0)</option>
                 <option value="184">EF (Voice)</option>
-                <option value="136">AF41 (Video)</option>
+                <option value="136">AF41 (Vid)</option>
                 <option value="72">AF21 (Crit)</option>
                 <option value="32">CS1 (Bulk)</option>
             </select>
         </div>
 
-        <div class="mtr-field" style="width: 82px;">
-            <label for="mtr-autorefresh">Live <span id="mtr-auto-cd" style="font-weight: normal; color: #5cb85c;"></span></label>
-            <select id="mtr-autorefresh" class="form-control input-sm" title="Live continuous auto-refresh mode">
+        <div class="mtr-field" style="width: 64px;">
+            <label for="mtr-autorefresh">Auto <span id="mtr-auto-cd" style="font-weight: normal; color: #5cb85c;"></span></label>
+            <select id="mtr-autorefresh" class="form-control input-sm" title="Periodic snapshot auto-refresh interval">
                 <option value="0">Off</option>
                 <option value="15">15s</option>
                 <option value="30">30s</option>
@@ -178,18 +178,18 @@
             </select>
         </div>
 
-        <div class="mtr-field" style="flex-direction: row; align-items: center; gap: 6px; padding-bottom: 1px;">
-            <button type="button" id="mtr-run-btn" class="btn btn-primary btn-sm">
-                <i class="fa fa-play"></i> Run MTR
+        <div class="mtr-field" style="flex-direction: row; align-items: center; gap: 4px; padding-bottom: 1px; margin-left: auto;">
+            <button type="button" id="mtr-run-btn" class="btn btn-primary btn-sm" title="Run MTR and save snapshot">
+                <i class="fa fa-play"></i> Run
             </button>
             <button type="button" id="mtr-live-btn" class="btn btn-success btn-sm" title="Continuous CLI-style live MTR stream until stopped (ephemeral — nothing saved to disk)">
-                <i class="fa fa-bolt"></i> Live Stream
+                <i class="fa fa-bolt"></i> Live
             </button>
             <button type="button" id="mtr-qos-matrix-btn" class="btn btn-default btn-sm" title="Run Best Effort (CS0), Voice (EF), and Video (AF41) back-to-back and compare side-by-side">
-                <i class="fa fa-columns"></i> QoS Matrix
+                <i class="fa fa-columns"></i> QoS
             </button>
             <button type="button" id="mtr-baseline-btn" class="btn btn-default btn-sm" title="Run MTR and pin as baseline">
-                <i class="fa fa-bookmark-o"></i> Save Baseline
+                <i class="fa fa-bookmark-o"></i> Baseline
             </button>
         </div>
     </div>
@@ -1117,7 +1117,7 @@
             clearInterval(pctTimer);
             runBtn.disabled = false;
             baseBtn.disabled = false;
-            runBtn.innerHTML = '<i class="fa fa-play"></i> Run MTR';
+            runBtn.innerHTML = '<i class="fa fa-play"></i> Run';
         }
     }
 
@@ -1257,7 +1257,7 @@
         if (liveBanner) liveBanner.style.display = 'none';
         if (liveBtn) {
             liveBtn.className = 'btn btn-success btn-sm';
-            liveBtn.innerHTML = '<i class="fa fa-bolt"></i> Live Stream';
+            liveBtn.innerHTML = '<i class="fa fa-bolt"></i> Live';
         }
         document.getElementById('mtr-run-btn').disabled = false;
         document.getElementById('mtr-baseline-btn').disabled = false;
@@ -1464,7 +1464,7 @@
                 qosBody.innerHTML = '<div class="alert alert-danger" style="margin:0;">QoS Matrix failed: ' + esc(err.message) + '</div>';
             } finally {
                 qosBtn.disabled = false;
-                qosBtn.innerHTML = '<i class="fa fa-columns"></i> QoS Matrix';
+                qosBtn.innerHTML = '<i class="fa fa-columns"></i> QoS';
             }
         });
     }

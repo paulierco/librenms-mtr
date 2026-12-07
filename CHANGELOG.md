@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.1 — Compact Single-Row MTR Toolbar
+- Tightened toolbar control widths (`Source Vantage`, `Target IP`, `Proto`, `Cycles`, `Size`, `IP`, `QoS`, `Auto`, and action buttons) on both the Device `MTR` tab and External Target workspace so all controls and buttons fit cleanly on a single row.
+
 ## 2.0.0 — Side-by-Side QoS Matrix, Custom Alert Thresholds & ECMP Multi-Path Detection
 - **Side-by-Side QoS Matrix (`BE vs EF vs AF41`):** Added a one-click **QoS Matrix** button on both the Device `MTR` tab and External Target workspace that probes `Best Effort (CS0)`, `Voice (EF / DSCP 46)`, and `Video (AF41 / DSCP 34)` back-to-back and renders a side-by-side hop table highlighting **Path Diverged**, **QoS Loss**, and **+RTT Delta** hops.
 - **Custom Alert Thresholds per External Target & Device Group:** Override `Warn RTT (ms)` and `Degraded Loss (%)` per External Target or per LibreNMS Device Group in Settings (strictest matching group wins), automatically applied by `MtrRunner::analyzeHops()`.
