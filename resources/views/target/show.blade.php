@@ -49,9 +49,15 @@
 .mtr-vcard-bad { border-left: 3px solid #d9534f; }
 .mtr-vcard-warn { border-left: 3px solid #f0ad4e; }
 .mtr-vcard-ok { border-left: 3px solid #5cb85c; }
-.mtr-live-banner { display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; background: rgba(92,184,92,0.12); border: 1px solid rgba(92,184,92,0.45); font-size: 12px; }
-@keyframes mtrPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
-.mtr-live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #5cb85c; animation: mtrPulse 1.1s infinite; margin-right: 6px; }
+.mtr-live-banner { display: none; flex-direction: column; gap: 0; border-radius: 7px; margin-bottom: 12px; background: #0b1120; color: #e2e8f0; border: 1px solid #334155; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; overflow: hidden; box-shadow: 0 4px 14px rgba(0,0,0,0.22); }
+.mtr-live-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 9px 13px; background: #111827; border-bottom: 1px solid #1f2937; }
+.mtr-live-term { padding: 8px 13px 11px 13px; overflow-x: auto; }
+.mtr-live-term table { width: 100%; border-collapse: collapse; margin: 0; color: #e2e8f0; font-size: 12px; }
+.mtr-live-term th { color: #94a3b8; font-weight: 600; padding: 4px 8px; border-bottom: 1px solid #1f2937; text-align: left; }
+.mtr-live-term td { padding: 4px 8px; border-bottom: 1px solid rgba(51,65,85,0.4); }
+.mtr-live-term tr:last-child td { border-bottom: none; }
+@keyframes mtrPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+.mtr-live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #4ade80; animation: mtrPulse 1s infinite; margin-right: 6px; }
 </style>
 
 @php
@@ -187,17 +193,22 @@
 
     <div id="mtr-error-box" class="alert alert-danger" style="display: none;"></div>
 
-    {{-- Live Continuous Stream Banner --}}
+    {{-- Live Continuous Stream Terminal --}}
     <div class="mtr-live-banner" id="mtr-live-banner">
-        <div>
-            <span class="mtr-live-dot"></span>
-            <strong>LIVE MTR</strong>
-            <span id="mtr-live-meta" class="mtr-mono" style="margin-left: 6px;"></span>
-            <span style="opacity: 0.75; margin-left: 8px;">(ephemeral — not saved to disk)</span>
+        <div class="mtr-live-head">
+            <div>
+                <span class="mtr-live-dot"></span>
+                <strong style="color: #4ade80;">LIVE MTR</strong>
+                <span id="mtr-live-meta" style="margin-left: 8px; color: #cbd5e1;"></span>
+                <span style="opacity: 0.65; margin-left: 8px; font-size: 11px;">(ephemeral — not saved to disk)</span>
+            </div>
+            <div style="display: flex; gap: 6px;">
+                <button type="button" id="mtr-live-reset" class="btn btn-xs btn-default"><i class="fa fa-undo"></i> Reset Stats</button>
+                <button type="button" id="mtr-live-stop" class="btn btn-xs btn-danger"><i class="fa fa-stop"></i> Stop</button>
+            </div>
         </div>
-        <div style="display: flex; gap: 6px;">
-            <button type="button" id="mtr-live-reset" class="btn btn-xs btn-default"><i class="fa fa-undo"></i> Reset Stats</button>
-            <button type="button" id="mtr-live-stop" class="btn btn-xs btn-danger"><i class="fa fa-stop"></i> Stop</button>
+        <div class="mtr-live-term" id="mtr-live-term">
+            <div style="padding: 8px 0; color: #94a3b8;"><i class="fa fa-spinner fa-spin"></i> Waiting for first packet...</div>
         </div>
     </div>
 
@@ -1257,6 +1268,7 @@
                         packet_size: psizeVal !== '' ? Number(psizeVal) : null,
                         ip_version: document.getElementById('mtr-ipver')?.value || 'auto',
                         tos: Number(document.getElementById('mtr-tos')?.value || 0),
+                        resolve_dns: liveTicks === 0,
                         live: true,
                         save: false
                     })
@@ -1267,6 +1279,32 @@
                 lastVName = data.vantage_name || selVantage;
                 const merged = mergeLiveTick(data);
                 updateLiveMeta(lastVName, merged.target);
+
+                const termEl = document.getElementById('mtr-live-term');
+                if (termEl) {
+                    termEl.innerHTML = '<table><thead><tr>' +
+                        '<th>#</th><th>Host</th><th>Enrichment</th>' +
+                        '<th class="text-right">Loss%</th><th class="text-right">Snt</th>' +
+                        '<th class="text-right">Last</th><th class="text-right">Avg</th>' +
+                        '<th class="text-right">Best</th><th class="text-right">Wrst</th><th class="text-right">StDev</th>' +
+                        '</tr></thead><tbody>' +
+                        merged.hops.map(h => {
+                            const bad = h.loss > 0 && h.loss_classification !== 'rate_limited';
+                            const hostTxt = h.is_timeout ? '(waiting for reply)' : (h.host + (h.ip && h.ip !== h.host ? ' (' + h.ip + ')' : ''));
+                            return '<tr>' +
+                                '<td style="color:#94a3b8;">' + esc(h.hop) + '.</td>' +
+                                '<td style="' + (h.is_timeout ? 'color:#64748b;' : 'color:#f8fafc;') + '">' + esc(hostTxt) + '</td>' +
+                                '<td style="color:#38bdf8;font-size:11px;">' + esc(h.owner_label || '') + '</td>' +
+                                '<td class="text-right" style="' + (bad ? 'color:#f87171;font-weight:700;' : 'color:#4ade80;') + '">' + Number(h.loss || 0).toFixed(1) + '%</td>' +
+                                '<td class="text-right">' + esc(h.snt) + '</td>' +
+                                '<td class="text-right">' + (h.is_timeout ? '—' : Number(h.last || 0).toFixed(1)) + '</td>' +
+                                '<td class="text-right"><strong>' + (h.is_timeout ? '—' : Number(h.avg || 0).toFixed(1)) + '</strong></td>' +
+                                '<td class="text-right">' + (h.is_timeout ? '—' : Number(h.best || 0).toFixed(1)) + '</td>' +
+                                '<td class="text-right">' + (h.is_timeout ? '—' : Number(h.wrst || 0).toFixed(1)) + '</td>' +
+                                '<td class="text-right">' + (h.is_timeout ? '—' : Number(h.stdev || 0).toFixed(1)) + '</td>' +
+                                '</tr>';
+                        }).join('') + '</tbody></table>';
+                }
 
                 currentTrace = merged;
                 currentSnapshotId = null;
@@ -1297,7 +1335,7 @@
                 break;
             }
             if (liveActive) {
-                await new Promise(r => setTimeout(r, 350));
+                await new Promise(r => setTimeout(r, 150));
             }
         }
     }

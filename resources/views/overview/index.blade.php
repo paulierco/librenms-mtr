@@ -390,6 +390,7 @@
                             target: target,
                             protocol: document.getElementById('fleet-protocol').value,
                             count: 1,
+                            resolve_dns: fleetLiveTicks === 0,
                             live: true,
                             save: false
                         })

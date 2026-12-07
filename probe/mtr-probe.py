@@ -88,6 +88,8 @@ def build_mtr_argv(
     tcp_port = max(1, min(65535, int(port)))
 
     argv = [binary, "--json", "-c", str(cycles), "-m", str(hops)]
+    if cycles <= 2:
+        argv.extend(["-G", "1"])
     ver = str(ip_version or "auto").strip().lower()
     if ver == "4":
         argv.append("-4")

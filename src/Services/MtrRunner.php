@@ -662,6 +662,12 @@ final class MtrRunner
             '-m', (string) $maxHops,
         ];
 
+        // For 1-2 packet live stream ticks, drop mtr's default 5s grace wait to 1s for ~1s CLI-speed updates
+        if ($count <= 2) {
+            $argv[] = '-G';
+            $argv[] = '1';
+        }
+
         $ver = self::normalizeIpVersion($ipVersion);
         if ($ver === '4') {
             $argv[] = '-4';

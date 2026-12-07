@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1 — Fast (~1s) Dark CLI-Style Live MTR Terminal Panel
+- Added a **dark CLI-style Live MTR Terminal panel** directly below the toolbar on both the **Device `MTR` tab** and **External Target workspace** so you see real-time updating `Host | Loss% | Snt | Last | Avg | Best | Wrst | StDev` rows immediately at the top without scrolling.
+- Fixed Live Stream tick latency (~6s → ~1s per packet) by passing `-G 1` (1-second grace time instead of `mtr`'s default 5-second wait) on 1–2 packet live ticks in both local `MtrRunner` and `probe/mtr-probe.py`, and skipping redundant reverse-DNS lookups on ticks 2+ (reusing hop hostnames & LibreNMS enrichment resolved on tick 1).
+
 ## 1.9.0 — DSCP/QoS Probing, Maintenance Window Exclusion, Path Change Timeline & Storage Status
 - **DSCP / QoS Class Probing (`-Q` / `--tos`):** Added QoS selector (`BE/CS0`, `EF/Voice`, `AF41/Video`, `AF21/Critical`, `CS1/Bulk`) to the Device `MTR` tab, External Target workspace, local `MtrRunner`, and remote `probe/mtr-probe.py` so you can probe and compare QoS classes side-by-side.
 - **LibreNMS Maintenance Window Exclusion:** Scheduled captures automatically check LibreNMS `alert_schedule` / `alert_schedulables`; captures during active maintenance are tagged `Maint` and excluded from SLA `Healthy %` / `Worst Status` penalties (with `+N maint` shown in the SLA table).
