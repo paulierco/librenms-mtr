@@ -36,7 +36,7 @@
                             @if (! empty($r['device_id']))
                                 <a href="{{ route('device.mtr', ['device' => $r['device_id']]) }}"><strong>{{ $r['device_hostname'] }}</strong></a>
                             @else
-                                <strong>{{ $r['device_hostname'] }}</strong> <span class="label label-info" style="font-size: 9px;">Ext</span>
+                                <a href="{{ route('mtr_plugin.target.show', ['target' => $r['target'], 'label' => $r['device_hostname']]) }}"><strong>{{ $r['device_hostname'] }}</strong></a> <span class="label label-info" style="font-size: 9px;">Ext</span>
                             @endif
                         </td>
                         <td style="font-family: monospace; opacity: 0.8;">{{ $r['vantage_id'] }}</td>

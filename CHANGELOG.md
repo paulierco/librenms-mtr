@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0 — External Target Detail Workspace
+- Added dedicated **External Target Detail Page** (`/plugin/mtr/target?target=...&label=...`) giving non-LibreNMS External / SaaS / Cloud targets (`Microsoft 365`, `1.1.1.1`, etc.) the full interactive MTR workspace: Multi-Vantage Summary Strip, Interactive Hop Path + Inspector, Per-Hop Latency Range Whisker Chart, Historical RTT & Loss Trend, Combined Multi-Vantage Path Topology, Hop × Time Heatmap with Path Change detection, Live Auto-Refresh, Packet Size/IPv4/IPv6 selectors, Copy Work Note / PNG / PDF / CSV / JSON exports, and Snapshot Diffing.
+- Made External target names (and Fleet Matrix cells) clickable links across the **Fleet Overview**, **SLA Report**, **Dashboard Widget**, and **Ad-Hoc Path Trace** results.
+
 ## 1.6.2 — SLA Prune Bad Samples & Reset Actions
 - Added admin-only **Prune Bad** (deletes only warning/degraded/unreachable samples so healthy history stays intact) and **Reset** (clears all samples for a specific device & location) buttons directly on the SLA Report page (`/plugin/mtr/sla`).
 

@@ -140,7 +140,9 @@
                                 $rowRunUrl = ! empty($m['device_id'])
                                     ? route('mtr_plugin.device.run', ['device' => $m['device_id']])
                                     : route('mtr_plugin.run');
-                                $devHref = ! empty($m['device_id']) ? route('device.mtr', ['device' => $m['device_id']]) : '#';
+                                $devHref = ! empty($m['device_id'])
+                                    ? route('device.mtr', ['device' => $m['device_id']])
+                                    : route('mtr_plugin.target.show', ['target' => $m['target'], 'label' => $m['device_hostname']]);
                             @endphp
                             <tr>
                                 <td style="vertical-align: middle;"><span class="label {{ $stClass }}">{{ strtoupper($st) }}</span></td>
@@ -148,7 +150,7 @@
                                     @if (! empty($m['device_id']))
                                         <a href="{{ $devHref }}"><strong>{{ $m['device_hostname'] }}</strong></a>
                                     @else
-                                        <strong>{{ $m['device_hostname'] }}</strong> <span class="label label-info" style="font-size: 9px;">External</span>
+                                        <a href="{{ $devHref }}"><strong>{{ $m['device_hostname'] }}</strong></a> <span class="label label-info" style="font-size: 9px;">External</span>
                                     @endif
                                     <div style="font-family: monospace; font-size: 11px; opacity: 0.7;">{{ $m['target'] }}</div>
                                 </td>
@@ -243,7 +245,7 @@
                                     @if (! empty($s['device_id']))
                                         <a href="{{ route('device.mtr', ['device' => $s['device_id']]) }}"><strong>{{ $s['device_hostname'] }}</strong></a>
                                     @else
-                                        <span>{{ $s['device_hostname'] }}</span>
+                                        <a href="{{ route('mtr_plugin.target.show', ['target' => $s['target'], 'label' => $s['device_hostname']]) }}"><strong>{{ $s['device_hostname'] }}</strong></a> <span class="label label-info" style="font-size: 9px;">External</span>
                                     @endif
                                 </td>
                                 <td style="font-family: monospace;">{{ $s['target'] }} <small style="opacity:0.7;">({{ $s['vantage_id'] }})</small></td>
@@ -325,8 +327,9 @@
             if (!res.ok || !data.ok) throw new Error(data.error || 'Trace failed');
 
             const sum = data.summary || {};
+            const targetHref = '{{ route('mtr_plugin.target.show') }}?target=' + encodeURIComponent(target);
             out.style.display = 'block';
-            out.innerHTML = '<div class="alert alert-info" style="margin-bottom:8px;"><strong>' + esc(String(sum.status || '').toUpperCase()) + ':</strong> ' + esc(sum.anomaly_reason) + '</div>' +
+            out.innerHTML = '<div class="alert alert-info" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;"><span><strong>' + esc(String(sum.status || '').toUpperCase()) + ':</strong> ' + esc(sum.anomaly_reason) + '</span><a href="' + targetHref + '" class="btn btn-xs btn-primary"><i class="fa fa-external-link"></i> Open Full Workspace</a></div>' +
                 '<table class="table table-condensed" style="font-family:monospace;font-size:12px;"><thead><tr><th>#</th><th>Host / IP</th><th>Owner</th><th>Loss%</th><th>Avg</th><th>Wrst</th></tr></thead><tbody>' +
                 (data.hops || []).map(h => '<tr><td>' + esc(h.hop) + '</td><td>' + esc(h.host) + '</td><td>' + esc(h.owner_label) + '</td><td>' + Number(h.loss || 0).toFixed(1) + '%</td><td>' + Number(h.avg || 0).toFixed(1) + '</td><td>' + Number(h.wrst || 0).toFixed(1) + '</td></tr>').join('') +
                 '</tbody></table>';

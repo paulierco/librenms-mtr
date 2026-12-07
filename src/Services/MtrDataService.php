@@ -300,6 +300,7 @@ final class MtrDataService
             'multi' => true,
             'target' => $target,
             'results' => $final,
+            'vantage_summaries' => $this->snapshots->listLatestByVantageForTarget($target),
         ];
     }
 

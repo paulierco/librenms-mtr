@@ -172,22 +172,25 @@ final class MtrOverviewController extends Controller
         $target = trim((string) $request->input('target', ''));
         $label = trim((string) $request->input('label', '')) ?: null;
         $vantage = (string) $request->input('vantage', 'local');
+        $triggerType = $request->boolean('as_baseline', false) ? 'baseline' : 'manual';
         $options = [
             'vantage' => $vantage,
             'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
             'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
             'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
             'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
+            'packet_size' => $request->filled('packet_size') ? (int) $request->input('packet_size') : null,
+            'ip_version' => (string) $request->input('ip_version', 'auto'),
         ];
 
         try {
             $service->assertRateLimit($user);
             if ($vantage === '__all__') {
-                $result = $service->runMultiAdHoc($target, $service->allEnabledVantageIds(), $options, $user, true, $label);
+                $result = $service->runMultiAdHoc($target, $service->allEnabledVantageIds(), $options, $user, true, $label, $triggerType);
 
                 return response()->json($result, $result['ok'] ? 200 : 422);
             }
-            $result = $service->runAdHoc($target, $options, $user, true, $label);
+            $result = $service->runAdHoc($target, $options, $user, true, $label, $triggerType);
 
             return response()->json($result);
         } catch (RuntimeException $e) {

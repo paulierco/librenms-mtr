@@ -185,6 +185,79 @@ final class SnapshotStore
     }
 
     /**
+     * List snapshots for a non-LibreNMS external target (most recent first).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listForTarget(string $target, int $limit = 50): array
+    {
+        $lim = max(1, min(200, $limit));
+        $needle = strtolower(trim($target));
+        if ($needle === '') {
+            return [];
+        }
+
+        if ($this->driver === 'json') {
+            $data = $this->jsonRead();
+            $rows = array_values(array_filter(
+                $data['rows'],
+                static fn (array $r): bool => empty($r['device_id']) && strtolower(trim((string) ($r['target'] ?? ''))) === $needle
+            ));
+            usort($rows, static fn (array $a, array $b): int => (int) $b['id'] <=> (int) $a['id']);
+
+            return array_map(static fn (array $r): array => self::stripPayload($r), array_slice($rows, 0, $lim));
+        }
+
+        $pdo = $this->connect();
+        $stmt = $pdo->prepare(
+            'SELECT id, device_id, device_hostname, target, vantage_id, vantage_name,
+                    protocol, port, count, status, end_to_end_loss, avg_rtt, worst_rtt,
+                    jitter, hop_count, internal_hops, isp_hops, anomaly_hop, anomaly_reason,
+                    trigger_type, is_baseline, alert_rule, triggered_by, note, created_at
+             FROM mtr_snapshots
+             WHERE device_id IS NULL AND LOWER(target) = LOWER(:target)
+             ORDER BY id DESC
+             LIMIT :limit'
+        );
+        $stmt->bindValue(':target', $target, PDO::PARAM_STR);
+        $stmt->bindValue(':limit', $lim, PDO::PARAM_INT);
+        $stmt->execute();
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
+    /**
+     * Latest snapshot per vantage for an external target.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listLatestByVantageForTarget(string $target): array
+    {
+        $rows = $this->listForTarget($target, 200);
+        $byVantage = [];
+        foreach ($rows as $r) {
+            $vid = (string) ($r['vantage_id'] ?? 'local');
+            if (! isset($byVantage[$vid])) {
+                $byVantage[$vid] = $r;
+            }
+        }
+
+        return self::sortRows(array_values($byVantage), 'worst_first');
+    }
+
+    /**
+     * Analytics payload (Combined Topology + Hop Heatmap + Path Changes) for an external target.
+     *
+     * @return array{vantage_traces: array<int, array<string, mixed>>, heatmap_runs: array<int, array<string, mixed>>, path_changes: int}
+     */
+    public function targetAnalytics(string $target, ?string $activeVantageId = null, int $heatmapLimit = 20): array
+    {
+        $summaryRows = $this->listForTarget($target, 80);
+
+        return $this->buildAnalyticsFromRows($summaryRows, $activeVantageId, $heatmapLimit);
+    }
+
+    /**
      * List recent snapshots across the entire fleet (optionally filtered by trigger/status).
      *
      * @return array<int, array<string, mixed>>
@@ -367,6 +440,16 @@ final class SnapshotStore
     public function deviceAnalytics(int $deviceId, ?string $activeVantageId = null, int $heatmapLimit = 20): array
     {
         $summaryRows = $this->listForDevice($deviceId, 80);
+
+        return $this->buildAnalyticsFromRows($summaryRows, $activeVantageId, $heatmapLimit);
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $summaryRows
+     * @return array{vantage_traces: array<int, array<string, mixed>>, heatmap_runs: array<int, array<string, mixed>>, path_changes: int}
+     */
+    private function buildAnalyticsFromRows(array $summaryRows, ?string $activeVantageId, int $heatmapLimit): array
+    {
         $latestByVantage = [];
         $heatmapIds = [];
 

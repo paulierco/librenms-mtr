@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Route;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrDeviceController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrOverviewController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrSettingsController;
+use LibreNMS\Plugins\Mtr\Http\Controllers\MtrTargetController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrWebhookController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrWidgetController;
 
@@ -44,6 +45,28 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
 
     Route::post('/run', [MtrOverviewController::class, 'runAdHoc'])
         ->name('run');
+
+    // External / SaaS Target detail workspace
+    Route::get('/target', [MtrTargetController::class, 'show'])
+        ->name('target.show');
+    Route::get('/target/snapshots', [MtrTargetController::class, 'snapshots'])
+        ->name('target.snapshots');
+    Route::get('/target/snapshots/{snapshotId}', [MtrTargetController::class, 'showSnapshot'])
+        ->whereNumber('snapshotId')
+        ->name('target.snapshot.show');
+    Route::get('/target/analytics', [MtrTargetController::class, 'analytics'])
+        ->name('target.analytics');
+    Route::get('/target/compare', [MtrTargetController::class, 'compare'])
+        ->name('target.compare');
+    Route::post('/target/snapshots/{snapshotId}/baseline', [MtrTargetController::class, 'toggleBaseline'])
+        ->whereNumber('snapshotId')
+        ->name('target.snapshot.baseline');
+    Route::delete('/target/snapshots/{snapshotId}', [MtrTargetController::class, 'deleteSnapshot'])
+        ->whereNumber('snapshotId')
+        ->name('target.snapshot.delete');
+    Route::get('/target/snapshots/{snapshotId}/export', [MtrTargetController::class, 'exportSnapshot'])
+        ->whereNumber('snapshotId')
+        ->name('target.snapshot.export');
 
     // Device MTR execution, snapshots, diff & export
     Route::post('/device/{device}/run', [MtrDeviceController::class, 'run'])

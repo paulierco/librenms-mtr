@@ -272,4 +272,28 @@ ok($pruned === 1 && count($store->listForDevice(104)) === 2, 'prunes only unheal
 $reset = $store->purgeForScope(104, '10.42.100.1', 'hkg-01', false);
 ok($reset === 1 && count($store->listForDevice(104)) === 1, 'resets all samples for a specific (device, vantage)');
 
+// 20. External Target Detail queries (listForTarget, listLatestByVantageForTarget, targetAnalytics)
+$extTrace1 = $traceA;
+$extTrace1['target'] = '1.1.1.1';
+$extTrace1['vantage_id'] = 'local';
+$extTrace1['vantage_name'] = 'Local Poller';
+$extTrace2 = $traceB;
+$extTrace2['target'] = '1.1.1.1';
+$extTrace2['vantage_id'] = 'fra-01';
+$extTrace2['vantage_name'] = 'Frankfurt';
+$extTrace3 = $traceB;
+$extTrace3['target'] = '1.1.1.1';
+$extTrace3['vantage_id'] = 'local';
+$extTrace3['vantage_name'] = 'Local Poller';
+$store->save(null, 'Cloudflare DNS', $extTrace1, 'manual', 'admin');
+$store->save(null, 'Cloudflare DNS', $extTrace2, 'manual', 'admin');
+$store->save(null, 'Cloudflare DNS', $extTrace3, 'scheduled', 'scheduler');
+
+$extList = $store->listForTarget('1.1.1.1', 20);
+ok(count($extList) === 3, 'lists all snapshots for an external target');
+$extVantages = $store->listLatestByVantageForTarget('1.1.1.1');
+ok(count($extVantages) === 2, 'lists latest snapshot per vantage for an external target');
+$extAnalytics = $store->targetAnalytics('1.1.1.1', 'local', 20);
+ok(count($extAnalytics['vantage_traces']) === 2 && count($extAnalytics['heatmap_runs']) === 2 && $extAnalytics['path_changes'] === 1, 'builds external target analytics for topology graph and hop heatmap');
+
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -1,0 +1,1251 @@
+@extends('layouts.librenmsv1')
+
+@section('title', 'MTR — ' . $label)
+
+@section('content')
+<style>
+.mtr-wrap { margin-top: 10px; }
+.mtr-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding: 12px; border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; margin-bottom: 12px; background: rgba(128,128,128,0.04); }
+.mtr-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.mtr-field label { margin: 0; font-weight: 600; opacity: 0.85; font-size: 11px; }
+.mtr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.mtr-kpi { padding: 11px 14px; border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; background: rgba(128,128,128,0.03); }
+.mtr-kpi-label { font-size: 11px; opacity: 0.75; }
+.mtr-kpi-val { font-size: 18px; font-weight: 700; font-family: monospace; margin-top: 4px; }
+.mtr-path-card { border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; background: rgba(128,128,128,0.02); }
+.mtr-path-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 12px; }
+.mtr-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; opacity: 0.8; }
+.mtr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
+.mtr-path-strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 1px 6px 1px; }
+.mtr-node { min-width: 125px; flex: 1; padding: 9px 10px; border: 1px solid rgba(128,128,128,0.28); border-radius: 6px; font-size: 11px; background: rgba(128,128,128,0.03); cursor: pointer; text-align: left; transition: border-color 0.15s, background 0.15s; }
+.mtr-node:hover { background: rgba(51,122,183,0.06); }
+.mtr-node.selected { border-color: #337ab7; box-shadow: 0 0 0 1px #337ab7; background: rgba(51,122,183,0.08); }
+.mtr-node-loss { background: rgba(217,83,79,0.08); border-color: rgba(217,83,79,0.45); }
+.mtr-node-timeout { opacity: 0.65; }
+.mtr-inspector { margin-top: 10px; padding: 10px 12px; border: 1px solid rgba(128,128,128,0.22); border-radius: 5px; background: rgba(128,128,128,0.05); font-size: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+.mtr-badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+.mtr-badge-internal { background: rgba(51,122,183,0.16); color: #337ab7; border: 1px solid rgba(51,122,183,0.35); }
+.mtr-badge-private { background: rgba(91,192,222,0.16); color: #31b0d5; border: 1px solid rgba(91,192,222,0.35); }
+.mtr-badge-isp { background: rgba(240,173,78,0.16); color: #d58512; border: 1px solid rgba(240,173,78,0.35); }
+.mtr-badge-loss { background: #d9534f; color: #fff; }
+.mtr-badge-ok { background: rgba(92,184,92,0.18); color: #3c763d; border: 1px solid rgba(92,184,92,0.4); }
+.mtr-badge-warn { background: rgba(240,173,78,0.2); color: #8a6d3b; border: 1px solid rgba(240,173,78,0.45); }
+.mtr-badge-err { background: rgba(217,83,79,0.18); color: #a94442; border: 1px solid rgba(217,83,79,0.45); }
+.mtr-badge-rl { background: rgba(128,128,128,0.2); color: inherit; }
+.mtr-bar-track { width: 100%; height: 8px; border-radius: 4px; background: rgba(128,128,128,0.18); overflow: hidden; }
+.mtr-bar-fill { height: 100%; border-radius: 4px; }
+.mtr-mono { font-family: monospace; font-size: 12px; }
+.mtr-snap-list { max-height: 280px; overflow-y: auto; }
+.mtr-row-selected { background: rgba(51,122,183,0.09) !important; }
+.mtr-diff-changed { background: rgba(240,173,78,0.14); }
+.mtr-charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.mtr-chart-card { border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; padding: 12px 14px; background: rgba(128,128,128,0.02); min-width: 0; }
+.mtr-chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; }
+.mtr-chart-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.mtr-vantage-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.mtr-vcard { padding: 9px 11px; border: 1px solid rgba(128,128,128,0.28); border-radius: 6px; background: rgba(128,128,128,0.03); cursor: pointer; text-align: left; font-size: 12px; transition: border-color 0.15s, background 0.15s; }
+.mtr-vcard:hover { background: rgba(51,122,183,0.06); }
+.mtr-vcard.active { border-color: #337ab7; box-shadow: 0 0 0 1px #337ab7; background: rgba(51,122,183,0.08); }
+.mtr-vcard-bad { border-left: 3px solid #d9534f; }
+.mtr-vcard-warn { border-left: 3px solid #f0ad4e; }
+.mtr-vcard-ok { border-left: 3px solid #5cb85c; }
+</style>
+
+@php
+    $safeFileLabel = preg_replace('/[^A-Za-z0-9_.-]/', '_', (string) $label);
+@endphp
+
+<div class="container-fluid mtr-wrap" id="mtr-target-app"
+     data-run-url="{{ route('mtr_plugin.run') }}"
+     data-snapshots-url="{{ route('mtr_plugin.target.snapshots') }}"
+     data-analytics-url="{{ route('mtr_plugin.target.analytics') }}"
+     data-compare-url="{{ route('mtr_plugin.target.compare') }}"
+     data-target="{{ $target }}"
+     data-label="{{ $label }}"
+     data-csrf="{{ csrf_token() }}">
+
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+        <div>
+            <h3 style="margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <i class="fa fa-globe"></i>
+                <span>{{ $label }}</span>
+                <span class="label label-info" style="font-size: 11px;">External Target</span>
+            </h3>
+            <small class="mtr-mono" style="opacity: 0.75;">{{ $target }} · Synthetic / SaaS / Cloud path diagnostics</small>
+        </div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <a href="{{ route('mtr_plugin.overview') }}" class="btn btn-default btn-sm"><i class="fa fa-arrow-left"></i> Fleet Overview</a>
+            <a href="{{ route('mtr_plugin.sla') }}" class="btn btn-default btn-sm"><i class="fa fa-bar-chart"></i> SLA Report</a>
+            <a href="{{ route('mtr_plugin.mesh') }}" class="btn btn-default btn-sm"><i class="fa fa-th-large"></i> Poller Mesh</a>
+            <a href="{{ route('mtr_plugin.settings') }}" class="btn btn-default btn-sm"><i class="fa fa-cog"></i> Settings</a>
+        </div>
+    </div>
+
+    @if (! ($binaryCheck['ok'] ?? false))
+        <div class="alert alert-warning">
+            <strong>Local MTR binary check failed:</strong> {{ $binaryCheck['error'] ?? 'mtr not executable' }}.
+            Verify the binary path under <a href="{{ route('mtr_plugin.settings') }}" class="alert-link">Overview → Plugins → LibreNMS-MTR Settings</a>.
+        </div>
+    @endif
+
+    {{-- Controls Toolbar --}}
+    <div class="mtr-toolbar">
+        <div class="mtr-field" style="min-width: 210px;">
+            <label for="mtr-vantage">Source Vantage</label>
+            <select id="mtr-vantage" class="form-control input-sm">
+                @if (count($vantages) > 1)
+                    <option value="__all__" selected>★ All Enabled Locations ({{ count($vantages) }} in parallel)</option>
+                @endif
+                @foreach ($vantages as $v)
+                    <option value="{{ $v['id'] }}" {{ count($vantages) <= 1 && $v['id'] === 'local' ? 'selected' : '' }}>{{ $v['name'] }}</option>
+                @endforeach
+            </select>
+        </div>
+
+        <div class="mtr-field" style="min-width: 210px; flex: 1;">
+            <label for="mtr-target">Target IP / Hostname</label>
+            <input id="mtr-target" type="text" class="form-control input-sm mtr-mono" value="{{ $target }}" readonly>
+        </div>
+
+        <div class="mtr-field" style="width: 100px;">
+            <label for="mtr-protocol">Protocol</label>
+            <select id="mtr-protocol" class="form-control input-sm">
+                <option value="icmp" {{ $defaultProtocol === 'icmp' ? 'selected' : '' }}>ICMP</option>
+                <option value="tcp" {{ $defaultProtocol === 'tcp' ? 'selected' : '' }}>TCP</option>
+                <option value="udp" {{ $defaultProtocol === 'udp' ? 'selected' : '' }}>UDP</option>
+            </select>
+        </div>
+
+        <div class="mtr-field" id="mtr-port-wrap" style="width: 85px; {{ $defaultProtocol === 'tcp' ? '' : 'display:none;' }}">
+            <label for="mtr-port">TCP Port</label>
+            <input id="mtr-port" type="number" min="1" max="65535" class="form-control input-sm" value="{{ $defaultTcpPort }}">
+        </div>
+
+        <div class="mtr-field" style="width: 90px;">
+            <label for="mtr-count">Cycles</label>
+            <select id="mtr-count" class="form-control input-sm">
+                @foreach ([5, 10, 20, 30, 50] as $c)
+                    <option value="{{ $c }}" {{ (int) $defaultCount === $c ? 'selected' : '' }}>{{ $c }} pkts</option>
+                @endforeach
+            </select>
+        </div>
+
+        <div class="mtr-field" style="width: 82px;">
+            <label for="mtr-psize">Size</label>
+            <select id="mtr-psize" class="form-control input-sm" title="Packet size (use 1400B/1472B to test WAN/VPN MTU)">
+                <option value="">64B</option>
+                <option value="1400">1400B</option>
+                <option value="1472">1472B</option>
+            </select>
+        </div>
+
+        <div class="mtr-field" style="width: 74px;">
+            <label for="mtr-ipver">IP</label>
+            <select id="mtr-ipver" class="form-control input-sm">
+                <option value="auto">Auto</option>
+                <option value="4">IPv4</option>
+                <option value="6">IPv6</option>
+            </select>
+        </div>
+
+        <div class="mtr-field" style="width: 82px;">
+            <label for="mtr-autorefresh">Live <span id="mtr-auto-cd" style="font-weight: normal; color: #5cb85c;"></span></label>
+            <select id="mtr-autorefresh" class="form-control input-sm" title="Live continuous auto-refresh mode">
+                <option value="0">Off</option>
+                <option value="15">15s</option>
+                <option value="30">30s</option>
+                <option value="60">60s</option>
+            </select>
+        </div>
+
+        <div class="mtr-field" style="flex-direction: row; align-items: center; gap: 6px; padding-bottom: 1px;">
+            <button type="button" id="mtr-run-btn" class="btn btn-primary btn-sm">
+                <i class="fa fa-play"></i> Run MTR
+            </button>
+            <button type="button" id="mtr-baseline-btn" class="btn btn-default btn-sm" title="Run MTR and pin as baseline">
+                <i class="fa fa-bookmark-o"></i> Save Baseline
+            </button>
+        </div>
+    </div>
+
+    <div id="mtr-error-box" class="alert alert-danger" style="display: none;"></div>
+
+    {{-- Multi-Vantage Summary Strip --}}
+    <div class="mtr-vantage-strip" id="mtr-vantage-strip" style="display: none;"></div>
+
+    {{-- KPI Summary --}}
+    <div class="mtr-kpis" id="mtr-kpis" style="display: none;">
+        <div class="mtr-kpi">
+            <div class="mtr-kpi-label">End-to-End Loss</div>
+            <div class="mtr-kpi-val" id="kpi-loss">—</div>
+        </div>
+        <div class="mtr-kpi">
+            <div class="mtr-kpi-label">Target Avg RTT</div>
+            <div class="mtr-kpi-val" id="kpi-avg">—</div>
+        </div>
+        <div class="mtr-kpi">
+            <div class="mtr-kpi-label">Jitter (StDev)</div>
+            <div class="mtr-kpi-val" id="kpi-jitter">—</div>
+        </div>
+        <div class="mtr-kpi">
+            <div class="mtr-kpi-label">Path Hops (Internal / ISP)</div>
+            <div class="mtr-kpi-val" id="kpi-hops">—</div>
+        </div>
+    </div>
+
+    {{-- Visual Hop Path Card + Interactive Hop Inspector --}}
+    <div class="mtr-path-card" id="mtr-path-card" style="display: none;">
+        <div class="mtr-path-head">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <strong style="font-size: 13px;">Hop-by-Hop Path &amp; Latency Delta</strong>
+                <span id="mtr-status-pill" class="mtr-badge mtr-badge-ok"></span>
+            </div>
+            <div class="mtr-legend">
+                <span><span class="mtr-dot" style="background: #337ab7;"></span>LibreNMS Device</span>
+                <span><span class="mtr-dot" style="background: #5bc0de;"></span>Internal / Private</span>
+                <span><span class="mtr-dot" style="background: #f0ad4e;"></span>ISP / Transit</span>
+                <span><span class="mtr-dot" style="background: #d9534f;"></span>Loss / Spike</span>
+            </div>
+        </div>
+        <div class="mtr-path-strip" id="mtr-path-strip"></div>
+        <div class="mtr-inspector" id="mtr-hop-inspector" style="display: none;"></div>
+    </div>
+
+    {{-- MTR Graphs: Per-Hop Range Whiskers + Historical RTT & Loss Trend --}}
+    <div class="mtr-charts-grid" id="mtr-charts-grid" style="display: none;">
+        <div class="mtr-chart-card">
+            <div class="mtr-chart-head">
+                <strong><i class="fa fa-sliders"></i> Per-Hop Latency Range (Best — ● Avg — Worst)</strong>
+                <small style="opacity: 0.7;">Click a hop to inspect</small>
+            </div>
+            <div id="mtr-hop-chart"></div>
+        </div>
+        <div class="mtr-chart-card">
+            <div class="mtr-chart-head">
+                <strong><i class="fa fa-area-chart"></i> Historical RTT &amp; Packet Loss Trend</strong>
+                <small style="opacity: 0.7;">Click a point to load snapshot</small>
+            </div>
+            <div id="mtr-history-chart"></div>
+        </div>
+    </div>
+
+    {{-- Advanced Analytics: Combined Multi-Vantage Topology + Hop x Time Heatmap --}}
+    <div class="mtr-charts-grid" id="mtr-analytics-grid" style="display: none;">
+        <div class="mtr-chart-card" id="mtr-topo-card" style="display: none;">
+            <div class="mtr-chart-head">
+                <strong><i class="fa fa-share-alt"></i> Combined Multi-Vantage Path Topology</strong>
+                <small style="opacity: 0.7;">Shared hops merged across all pollers</small>
+            </div>
+            <div id="mtr-topo-chart" style="overflow-x: auto;"></div>
+        </div>
+        <div class="mtr-chart-card" id="mtr-heatmap-card" style="display: none;">
+            <div class="mtr-chart-head">
+                <strong><i class="fa fa-th"></i> Hop × Time Latency &amp; Loss Heatmap</strong>
+                <span id="mtr-path-changes-badge" class="mtr-badge mtr-badge-ok" style="font-size: 10px;">0 path changes</span>
+            </div>
+            <div id="mtr-heatmap-chart" style="overflow-x: auto;"></div>
+        </div>
+    </div>
+
+    {{-- Detailed MTR Table --}}
+    <div class="panel panel-default" id="mtr-result-panel" style="display: none;">
+        <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+            <span><strong><i class="fa fa-random"></i> Hop-by-Hop Report</strong> <small id="mtr-meta-label" style="opacity: 0.75; margin-left: 6px;"></small></span>
+            <div id="mtr-export-links" style="display: none;">
+                <button type="button" id="mtr-copy-note" class="btn btn-xs btn-default" title="Copy formatted plain-text work note for ServiceNow / Teams"><i class="fa fa-clipboard"></i> Copy Work Note</button>
+                <button type="button" id="mtr-export-png" class="btn btn-xs btn-default" title="Download high-resolution PNG report"><i class="fa fa-image"></i> PNG</button>
+                <button type="button" id="mtr-export-pdf" class="btn btn-xs btn-default" title="Print or Save as PDF report"><i class="fa fa-file-pdf-o"></i> PDF</button>
+                <a id="mtr-export-csv" href="#" class="btn btn-xs btn-default"><i class="fa fa-download"></i> CSV</a>
+                <a id="mtr-export-json" href="#" class="btn btn-xs btn-default"><i class="fa fa-code"></i> JSON</a>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-condensed table-hover" style="margin-bottom: 0;">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Host / IP</th>
+                        <th>Enrichment</th>
+                        <th class="text-right">Loss %</th>
+                        <th class="text-right">Snt</th>
+                        <th class="text-right">Last</th>
+                        <th class="text-right">Avg</th>
+                        <th class="text-right">Best</th>
+                        <th class="text-right">Wrst</th>
+                        <th class="text-right">StDev</th>
+                        <th style="width: 115px;">Latency</th>
+                    </tr>
+                </thead>
+                <tbody id="mtr-table-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+    {{-- Snapshots & Diff Panel --}}
+    <div class="panel panel-default">
+        <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+            <span><strong><i class="fa fa-history"></i> Saved Snapshots for {{ $label }}</strong></span>
+            <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                <select id="mtr-diff-base" class="form-control input-sm" style="width: 175px; display: inline-block;">
+                    <option value="">Base snapshot...</option>
+                </select>
+                <select id="mtr-diff-compare" class="form-control input-sm" style="width: 175px; display: inline-block;">
+                    <option value="">Compare snapshot...</option>
+                </select>
+                <button type="button" id="mtr-diff-btn" class="btn btn-xs btn-default"><i class="fa fa-exchange"></i> Compare</button>
+            </div>
+        </div>
+        <div id="mtr-diff-output" style="display: none; padding: 10px; border-bottom: 1px solid rgba(128,128,128,0.2);"></div>
+        <div class="table-responsive mtr-snap-list">
+            <table class="table table-condensed table-hover" style="margin-bottom: 0;">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Captured (UTC)</th>
+                        <th>Trigger</th>
+                        <th>Target / Vantage</th>
+                        <th>Status</th>
+                        <th class="text-right">Loss %</th>
+                        <th class="text-right">Avg RTT</th>
+                        <th class="text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="mtr-snapshots-body"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    const app = document.getElementById('mtr-target-app');
+    if (!app) return;
+
+    const runUrl = app.dataset.runUrl;
+    const snapshotsUrl = app.dataset.snapshotsUrl;
+    const analyticsUrl = app.dataset.analyticsUrl;
+    const compareUrl = app.dataset.compareUrl;
+    const targetVal = app.dataset.target;
+    const labelVal = app.dataset.label;
+    const csrf = app.dataset.csrf;
+    const initialSnap = @json($latestSnapshot);
+    let currentSnapshots = @json($snapshots);
+    let currentVantageSummaries = @json($vantageSummaries ?? []);
+    let currentTrace = null;
+    let currentSnapshotId = null;
+    let selectedHopIdx = 0;
+
+    const protoEl = document.getElementById('mtr-protocol');
+    const portWrap = document.getElementById('mtr-port-wrap');
+    protoEl.addEventListener('change', () => {
+        portWrap.style.display = protoEl.value === 'tcp' ? '' : 'none';
+    });
+
+    function esc(str) {
+        return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function hopColor(h) {
+        const isLoss = h.loss_classification === 'loss_origin' || h.loss_classification === 'loss_propagated' || h.loss_classification === 'target_unreachable';
+        if (isLoss) return '#d9534f';
+        if (h.is_timeout) return '#777';
+        if (h.kind === 'internal') return '#337ab7';
+        if (h.kind === 'private') return '#5bc0de';
+        return '#f0ad4e';
+    }
+
+    function selectHop(idx) {
+        if (!currentTrace || !Array.isArray(currentTrace.hops) || !currentTrace.hops[idx]) return;
+        selectedHopIdx = idx;
+        renderPathAndInspector();
+        renderHopRangeChart();
+        renderTable();
+    }
+
+    function renderHopRangeChart() {
+        const wrap = document.getElementById('mtr-hop-chart');
+        if (!wrap || !currentTrace || !Array.isArray(currentTrace.hops)) return;
+        const hops = currentTrace.hops;
+        const maxMs = Math.max(...hops.map(h => Number(h.wrst || h.avg || 0)), 5) * 1.08;
+        const W = 520, padL = 110, padR = 46, padT = 10, padB = 22, rowH = 26;
+        const H = Math.max(120, padT + hops.length * rowH + padB);
+        const plotW = W - padL - padR;
+
+        let svg = '<svg class="mtr-chart-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+        [0, 0.25, 0.5, 0.75, 1].forEach(frac => {
+            const x = padL + plotW * frac;
+            const val = (maxMs * frac).toFixed(maxMs >= 20 ? 0 : 1);
+            svg += '<line x1="' + x.toFixed(1) + '" y1="' + padT + '" x2="' + x.toFixed(1) + '" y2="' + (H - padB) + '" stroke="rgba(128,128,128,0.2)" stroke-dasharray="2,3" />';
+            svg += '<text x="' + x.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + val + 'ms</text>';
+        });
+
+        hops.forEach((h, i) => {
+            const y = padT + i * rowH + rowH / 2;
+            const col = hopColor(h);
+            const isSel = i === selectedHopIdx;
+            const label = '#' + h.hop + ' ' + String(h.host || '???').slice(0, 13);
+
+            svg += '<g class="mtr-svg-hop" data-hop-idx="' + i + '" style="cursor:pointer;">';
+            svg += '<title>Hop #' + esc(h.hop) + ' ' + esc(h.host) + ' — Best: ' + Number(h.best || 0).toFixed(1) + 'ms | Avg: ' + Number(h.avg || 0).toFixed(1) + 'ms | Worst: ' + Number(h.wrst || 0).toFixed(1) + 'ms | StDev: ' + Number(h.stdev || 0).toFixed(1) + 'ms | Loss: ' + Number(h.loss || 0).toFixed(1) + '%</title>';
+            if (isSel) {
+                svg += '<rect x="0" y="' + (y - rowH / 2 + 1) + '" width="' + W + '" height="' + (rowH - 2) + '" rx="3" fill="rgba(51,122,183,0.12)" />';
+            }
+            svg += '<text x="' + (padL - 8) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="10.5" fill="currentColor" opacity="' + (isSel ? '1' : '0.82') + '" font-family="monospace" font-weight="' + (isSel ? '700' : '400') + '">' + esc(label) + '</text>';
+
+            if (!h.is_timeout && Number(h.wrst || h.avg || 0) > 0) {
+                const xBest = padL + (Number(h.best || 0) / maxMs) * plotW;
+                const xAvg = padL + (Number(h.avg || 0) / maxMs) * plotW;
+                const xWrst = padL + (Number(h.wrst || 0) / maxMs) * plotW;
+
+                svg += '<line x1="' + xBest.toFixed(1) + '" y1="' + y + '" x2="' + xWrst.toFixed(1) + '" y2="' + y + '" stroke="' + col + '" stroke-width="3" stroke-linecap="round" opacity="0.5" />';
+                svg += '<line x1="' + xBest.toFixed(1) + '" y1="' + (y - 4) + '" x2="' + xBest.toFixed(1) + '" y2="' + (y + 4) + '" stroke="' + col + '" stroke-width="1.5" />';
+                svg += '<line x1="' + xWrst.toFixed(1) + '" y1="' + (y - 4) + '" x2="' + xWrst.toFixed(1) + '" y2="' + (y + 4) + '" stroke="' + col + '" stroke-width="1.5" />';
+                svg += '<circle cx="' + xAvg.toFixed(1) + '" cy="' + y + '" r="' + (isSel ? '5' : '4') + '" fill="' + col + '" stroke="#fff" stroke-width="1" />';
+                svg += '<text x="' + (W - 4) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.75" font-family="monospace">' + Number(h.avg || 0).toFixed(1) + '</text>';
+            } else {
+                svg += '<text x="' + (padL + 6) + '" y="' + (y + 3.5) + '" font-size="10" fill="currentColor" opacity="0.5" font-family="monospace">timeout</text>';
+            }
+            svg += '</g>';
+        });
+        svg += '</svg>';
+        wrap.innerHTML = svg;
+        wrap.querySelectorAll('.mtr-svg-hop[data-hop-idx]').forEach(el => {
+            el.addEventListener('click', () => selectHop(Number(el.dataset.hopIdx)));
+        });
+    }
+
+    function renderVantageStrip() {
+        const strip = document.getElementById('mtr-vantage-strip');
+        if (!strip) return;
+        if (!currentVantageSummaries || currentVantageSummaries.length < 2) {
+            strip.style.display = 'none';
+            return;
+        }
+        strip.style.display = 'grid';
+        const activeVid = currentTrace ? (currentTrace.vantage_id || 'local') : '';
+        strip.innerHTML = currentVantageSummaries.map(s => {
+            const st = String(s.status || 'healthy').toLowerCase();
+            const cls = 'mtr-vcard ' + (st === 'healthy' ? 'mtr-vcard-ok' : (st === 'warning' ? 'mtr-vcard-warn' : 'mtr-vcard-bad')) + (s.vantage_id === activeVid ? ' active' : '');
+            const badgeCls = st === 'healthy' ? 'mtr-badge-ok' : (st === 'warning' ? 'mtr-badge-warn' : 'mtr-badge-err');
+            return '<button type="button" class="' + cls + '" data-snap-id="' + esc(s.id) + '">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px;">' +
+                '<strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(s.vantage_name || s.vantage_id) + '</strong>' +
+                '<span class="mtr-badge ' + badgeCls + '" style="font-size:10px;">' + esc(st.toUpperCase()) + '</span></div>' +
+                '<div class="mtr-mono" style="display:flex;justify-content:space-between;">' +
+                '<span style="' + (Number(s.end_to_end_loss || 0) > 0 ? 'color:#d9534f;font-weight:700;' : 'color:#5cb85c;') + '">' + Number(s.end_to_end_loss || 0).toFixed(1) + '% loss</span>' +
+                '<strong>' + Number(s.avg_rtt || 0).toFixed(1) + ' ms</strong></div>' +
+                '<div style="font-size:10px;opacity:0.65;margin-top:2px;">' + esc(String(s.created_at || '').slice(0, 16).replace('T', ' ')) + ' UTC</div>' +
+                '</button>';
+        }).join('');
+
+        strip.querySelectorAll('.mtr-vcard[data-snap-id]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const res = await fetch(snapshotsUrl + '/' + btn.dataset.snapId, { headers: { 'Accept': 'application/json' } });
+                const data = await res.json();
+                if (data.ok && data.snapshot) {
+                    renderTrace(data.snapshot.payload, data.snapshot.id);
+                }
+            });
+        });
+    }
+
+    function renderHistoryChart() {
+        const wrap = document.getElementById('mtr-history-chart');
+        if (!wrap) return;
+        const activeVid = currentTrace ? (currentTrace.vantage_id || 'local') : null;
+        const filtered = activeVid
+            ? (currentSnapshots || []).filter(s => (s.vantage_id || 'local') === activeVid)
+            : (currentSnapshots || []);
+        const pts = filtered.slice(0, 30).reverse();
+        if (!pts.length) {
+            wrap.innerHTML = '<div style="padding:28px;text-align:center;opacity:0.65;font-size:12px;">No snapshots yet.</div>';
+            return;
+        }
+
+        const W = 520, H = 175, padL = 44, padR = 16, padT = 16, padB = 26;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        const maxRtt = Math.max(...pts.map(p => Math.max(Number(p.worst_rtt || 0), Number(p.avg_rtt || 0))), 10) * 1.15;
+
+        const xAt = (i) => pts.length === 1 ? (padL + plotW / 2) : (padL + (i / (pts.length - 1)) * plotW);
+        const yAt = (ms) => padT + plotH * (1 - Math.min(1, Number(ms || 0) / maxRtt));
+
+        let svg = '<svg class="mtr-chart-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+        [0, 0.5, 1].forEach(frac => {
+            const y = padT + plotH * (1 - frac);
+            const val = (maxRtt * frac).toFixed(maxRtt >= 20 ? 0 : 1);
+            svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="rgba(128,128,128,0.2)" stroke-dasharray="2,3" />';
+            svg += '<text x="' + (padL - 6) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + val + 'ms</text>';
+        });
+
+        pts.forEach((p, i) => {
+            const loss = Number(p.end_to_end_loss || 0);
+            if (loss > 0) {
+                const bh = Math.max(4, (Math.min(100, loss) / 100) * plotH * 0.5);
+                const x = xAt(i);
+                svg += '<rect x="' + (x - 4).toFixed(1) + '" y="' + (padT + plotH - bh).toFixed(1) + '" width="8" height="' + bh.toFixed(1) + '" fill="rgba(217,83,79,0.55)" rx="1" />';
+            }
+        });
+
+        if (pts.length >= 2) {
+            let poly = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.worst_rtt || p.avg_rtt).toFixed(1)).join(' ');
+            poly += ' ' + pts.slice().reverse().map((p, ri) => xAt(pts.length - 1 - ri).toFixed(1) + ',' + yAt(p.avg_rtt).toFixed(1)).join(' ');
+            svg += '<polygon points="' + poly + '" fill="rgba(51,122,183,0.16)" />';
+
+            const wrstPts = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.worst_rtt || p.avg_rtt).toFixed(1)).join(' ');
+            svg += '<polyline fill="none" stroke="rgba(51,122,183,0.45)" stroke-width="1.2" stroke-dasharray="4,3" points="' + wrstPts + '" />';
+
+            const avgPts = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.avg_rtt).toFixed(1)).join(' ');
+            svg += '<polyline fill="none" stroke="#337ab7" stroke-width="2" points="' + avgPts + '" />';
+        }
+
+        pts.forEach((p, i) => {
+            const x = xAt(i), y = yAt(p.avg_rtt);
+            const active = currentSnapshotId && Number(currentSnapshotId) === Number(p.id);
+            const col = Number(p.end_to_end_loss || 0) > 0 ? '#d9534f' : (Number(p.is_baseline) === 1 ? '#5cb85c' : '#337ab7');
+            svg += '<circle class="mtr-hist-pt" data-snap-id="' + esc(p.id) + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (active ? '5.5' : '3.8') + '" fill="' + col + '" stroke="' + (active ? '#fff' : 'none') + '" stroke-width="1.5" style="cursor:pointer;">' +
+                '<title>#' + esc(p.id) + ' (' + esc(String(p.created_at || '').slice(0, 16)) + ') — Avg: ' + Number(p.avg_rtt || 0).toFixed(1) + 'ms | Worst: ' + Number(p.worst_rtt || 0).toFixed(1) + 'ms | Loss: ' + Number(p.end_to_end_loss || 0).toFixed(1) + '%</title></circle>';
+        });
+
+        svg += '<text x="' + padL + '" y="' + (H - 6) + '" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(pts[0].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+        if (pts.length > 1) {
+            svg += '<text x="' + (W - padR) + '" y="' + (H - 6) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(pts[pts.length - 1].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+        }
+        svg += '</svg>';
+
+        wrap.innerHTML = svg + (pts.length < 2 ? '<div style="font-size:11px;opacity:0.65;text-align:center;margin-top:2px;">Run more traces or enable Scheduled Captures to build the historical trend.</div>' : '');
+        wrap.querySelectorAll('.mtr-hist-pt[data-snap-id]').forEach(el => {
+            el.addEventListener('click', async () => {
+                const res = await fetch(snapshotsUrl + '/' + el.dataset.snapId, { headers: { 'Accept': 'application/json' } });
+                const data = await res.json();
+                if (data.ok && data.snapshot) {
+                    renderTrace(data.snapshot.payload, data.snapshot.id);
+                }
+            });
+        });
+    }
+
+    function renderPathAndInspector() {
+        if (!currentTrace || !Array.isArray(currentTrace.hops)) return;
+        const hops = currentTrace.hops;
+        const strip = document.getElementById('mtr-path-strip');
+        strip.innerHTML = hops.map((h, i) => {
+            const isLoss = h.loss_classification === 'loss_origin' || h.loss_classification === 'loss_propagated' || h.loss_classification === 'target_unreachable';
+            const cls = [
+                'mtr-node',
+                isLoss ? 'mtr-node-loss' : '',
+                h.is_timeout ? 'mtr-node-timeout' : '',
+                i === selectedHopIdx ? 'selected' : ''
+            ].join(' ');
+            const dot = hopColor(h);
+            return '<button type="button" class="' + cls + '" data-hop-idx="' + i + '">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">' +
+                '<strong class="mtr-mono">#' + esc(h.hop) + '</strong>' +
+                '<span class="mtr-dot" style="margin:0;background:' + dot + ';"></span>' +
+                '</div>' +
+                '<div class="mtr-mono" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(h.host) + '">' + esc(h.host) + '</div>' +
+                '<div class="mtr-mono" style="opacity:0.75;margin-top:2px;">+' + Number(h.delta_ms || 0).toFixed(1) + ' ms</div>' +
+                '<div class="mtr-mono" style="margin-top:2px;' + (isLoss ? 'color:#d9534f;font-weight:700;' : 'opacity:0.85;') + '">' +
+                (Number(h.loss || 0) > 0 ? (Number(h.loss).toFixed(1) + '% loss') : (Number(h.avg || 0).toFixed(1) + ' ms avg')) +
+                '</div></button>';
+        }).join('');
+
+        strip.querySelectorAll('.mtr-node[data-hop-idx]').forEach(el => {
+            el.addEventListener('click', () => selectHop(Number(el.dataset.hopIdx)));
+        });
+
+        const sel = hops[selectedHopIdx] || hops[0];
+        const insp = document.getElementById('mtr-hop-inspector');
+        if (!sel) { insp.style.display = 'none'; return; }
+        insp.style.display = 'flex';
+
+        let extra = 'Best ' + Number(sel.best || 0).toFixed(1) + ' ms · Avg ' + Number(sel.avg || 0).toFixed(1) + ' ms · Worst ' + Number(sel.wrst || 0).toFixed(1) + ' ms · Jitter ' + Number(sel.stdev || 0).toFixed(1) + ' ms';
+        if (sel.loss_classification === 'loss_origin') {
+            extra = 'ANOMALY ORIGIN: ' + Number(sel.loss).toFixed(1) + '% packet loss starts here and propagates downstream · ' + extra;
+        } else if (sel.loss_classification === 'rate_limited') {
+            extra = 'Intermediate ICMP TTL-exceeded rate limiting (downstream hops unaffected) · ' + extra;
+        }
+
+        let actionBtns = '<span class="mtr-badge mtr-badge-' + esc(sel.kind || 'isp') + '">' + esc(sel.owner_label || '') + '</span>';
+        if (sel.device_id) {
+            actionBtns += ' <a href="/device/' + esc(sel.device_id) + '" class="btn btn-xs btn-default">Open Device</a>' +
+                          ' <a href="/device/' + esc(sel.device_id) + '/mtr" class="btn btn-xs btn-default">MTR Tab</a>';
+        }
+
+        insp.innerHTML = '<div><strong>Hop #' + esc(sel.hop) + ':</strong> <span class="mtr-mono">' + esc(sel.host) + '</span>' +
+            (sel.ip && sel.ip !== sel.host ? ' <span class="mtr-mono" style="opacity:0.7;">(' + esc(sel.ip) + ')</span>' : '') +
+            '<div style="opacity:0.8;margin-top:2px;">' + esc(extra) + '</div></div>' +
+            '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + actionBtns + '</div>';
+    }
+
+    function renderTable() {
+        if (!currentTrace || !Array.isArray(currentTrace.hops)) return;
+        const hops = currentTrace.hops;
+        const maxAvg = Math.max(...hops.map(h => Number(h.avg || 0)), 10);
+        const tbody = document.getElementById('mtr-table-body');
+        tbody.innerHTML = hops.map((h, i) => {
+            const pct = Math.min(100, (Number(h.avg || 0) / maxAvg) * 100);
+            const isRealLoss = h.loss_classification === 'loss_origin' || h.loss_classification === 'loss_propagated';
+            const barCol = hopColor(h);
+            let ownerHtml = '<span class="mtr-badge mtr-badge-' + esc(h.kind || 'isp') + '">' + esc(h.owner_label || '') + '</span>';
+            if (h.device_id) {
+                ownerHtml = '<a href="/device/' + esc(h.device_id) + '">' + ownerHtml + '</a>';
+            }
+            if (h.loss_classification === 'rate_limited') {
+                ownerHtml += ' <span class="mtr-badge mtr-badge-rl" title="ICMP TTL-exceeded rate-limited on intermediate router; downstream hops unaffected">ICMP Rate-Limited</span>';
+            } else if (h.loss_classification === 'loss_origin') {
+                ownerHtml += ' <span class="mtr-badge mtr-badge-loss">Loss Origin</span>';
+            }
+            return '<tr data-hop-idx="' + i + '" style="cursor:pointer;" class="' + (i === selectedHopIdx ? 'mtr-row-selected' : '') + '">' +
+                '<td class="mtr-mono"><strong>' + esc(h.hop) + '</strong></td>' +
+                '<td class="mtr-mono">' + esc(h.host) + (h.ip && h.ip !== h.host ? '<br><small style="opacity:0.7;">' + esc(h.ip) + '</small>' : '') + '</td>' +
+                '<td>' + ownerHtml + '</td>' +
+                '<td class="text-right mtr-mono" style="' + (isRealLoss ? 'color:#d9534f;font-weight:700;' : '') + '">' + Number(h.loss || 0).toFixed(1) + '%</td>' +
+                '<td class="text-right mtr-mono">' + esc(h.snt) + '</td>' +
+                '<td class="text-right mtr-mono">' + Number(h.last || 0).toFixed(1) + '</td>' +
+                '<td class="text-right mtr-mono"><strong>' + Number(h.avg || 0).toFixed(1) + '</strong></td>' +
+                '<td class="text-right mtr-mono">' + Number(h.best || 0).toFixed(1) + '</td>' +
+                '<td class="text-right mtr-mono">' + Number(h.wrst || 0).toFixed(1) + '</td>' +
+                '<td class="text-right mtr-mono">' + Number(h.stdev || 0).toFixed(1) + '</td>' +
+                '<td><div class="mtr-bar-track"><div class="mtr-bar-fill" style="width:' + pct + '%;background:' + barCol + ';"></div></div></td>' +
+                '</tr>';
+        }).join('');
+
+        tbody.querySelectorAll('tr[data-hop-idx]').forEach(tr => {
+            tr.addEventListener('click', (e) => {
+                if (e.target.closest('a')) return;
+                selectHop(Number(tr.dataset.hopIdx));
+            });
+        });
+    }
+
+    function renderCombinedTopology(vantageTraces) {
+        const card = document.getElementById('mtr-topo-card');
+        const wrap = document.getElementById('mtr-topo-chart');
+        if (!card || !wrap) return;
+        if (!Array.isArray(vantageTraces) || vantageTraces.length < 2) {
+            card.style.display = 'none';
+            return;
+        }
+        card.style.display = 'block';
+
+        const nodes = new Map();
+        const edges = [];
+        vantageTraces.forEach((vt, vIdx) => {
+            const srcKey = 'src:' + vt.vantage_id;
+            nodes.set(srcKey, { key: srcKey, col: 0, label: (vt.vantage_name || vt.vantage_id).slice(0, 14), sub: 'Poller', color: '#337ab7', kind: 'src', order: vIdx });
+            let prevKey = srcKey;
+            (vt.hops || []).forEach((h, hIdx) => {
+                const ip = (h.ip || '').trim();
+                const nodeKey = ip ? ('ip:' + ip) : ('to:' + vt.vantage_id + ':' + h.hop);
+                const col = hIdx + 1;
+                if (!nodes.has(nodeKey)) {
+                    nodes.set(nodeKey, {
+                        key: nodeKey,
+                        col: col,
+                        label: (h.device_hostname || h.host || '???').slice(0, 15),
+                        sub: ip || 'timeout',
+                        color: hopColor(h),
+                        loss: Number(h.loss || 0),
+                        avg: Number(h.avg || 0),
+                        order: vIdx
+                    });
+                } else {
+                    const ex = nodes.get(nodeKey);
+                    ex.col = Math.max(ex.col, col);
+                    if (Number(h.loss || 0) > (ex.loss || 0)) {
+                        ex.loss = Number(h.loss || 0);
+                        ex.color = '#d9534f';
+                    }
+                }
+                edges.push({ from: prevKey, to: nodeKey, loss: Number(h.loss || 0), avg: Number(h.avg || 0) });
+                prevKey = nodeKey;
+            });
+        });
+
+        const cols = {};
+        let maxCol = 0;
+        nodes.forEach(n => {
+            maxCol = Math.max(maxCol, n.col);
+            if (!cols[n.col]) cols[n.col] = [];
+            cols[n.col].push(n);
+        });
+        const maxRows = Math.max(...Object.values(cols).map(c => c.length), 1);
+        const colW = 148, rowH = 54, padX = 16, padY = 18;
+        const W = Math.max(460, (maxCol + 1) * colW + padX * 2);
+        const H = Math.max(130, maxRows * rowH + padY * 2);
+
+        Object.keys(cols).forEach(cIdx => {
+            const list = cols[cIdx];
+            const totalH = list.length * rowH;
+            const startY = (H - totalH) / 2 + rowH / 2;
+            list.forEach((n, rIdx) => {
+                n.x = padX + Number(cIdx) * colW + 58;
+                n.y = startY + rIdx * rowH;
+            });
+        });
+
+        let svg = '<svg class="mtr-chart-svg" style="min-width:' + W + 'px;" viewBox="0 0 ' + W + ' ' + H + '">';
+        edges.forEach(e => {
+            const a = nodes.get(e.from), b = nodes.get(e.to);
+            if (!a || !b) return;
+            const mx = (a.x + b.x) / 2;
+            const stroke = e.loss > 0 ? '#d9534f' : 'rgba(128,128,128,0.45)';
+            svg += '<path d="M ' + (a.x + 54) + ' ' + a.y + ' C ' + mx + ' ' + a.y + ', ' + mx + ' ' + b.y + ', ' + (b.x - 54) + ' ' + b.y + '" fill="none" stroke="' + stroke + '" stroke-width="' + (e.loss > 0 ? '2' : '1.4') + '" />';
+        });
+        nodes.forEach(n => {
+            svg += '<g><title>' + esc(n.label) + ' (' + esc(n.sub) + ')' + (n.avg ? (' — Avg ' + n.avg.toFixed(1) + 'ms, Loss ' + (n.loss || 0).toFixed(1) + '%') : '') + '</title>';
+            svg += '<rect x="' + (n.x - 54) + '" y="' + (n.y - 18) + '" width="108" height="36" rx="5" fill="rgba(128,128,128,0.06)" stroke="' + n.color + '" stroke-width="1.6" />';
+            svg += '<text x="' + n.x + '" y="' + (n.y - 2) + '" text-anchor="middle" font-size="10" font-weight="600" fill="currentColor" font-family="monospace">' + esc(n.label) + '</text>';
+            svg += '<text x="' + n.x + '" y="' + (n.y + 11) + '" text-anchor="middle" font-size="9" fill="currentColor" opacity="0.7" font-family="monospace">' + esc(n.sub) + '</text>';
+            svg += '</g>';
+        });
+        svg += '</svg>';
+        wrap.innerHTML = svg;
+    }
+
+    function renderHopHeatmap(heatmapRuns, pathChanges) {
+        const card = document.getElementById('mtr-heatmap-card');
+        const wrap = document.getElementById('mtr-heatmap-chart');
+        const badge = document.getElementById('mtr-path-changes-badge');
+        if (!card || !wrap) return;
+        if (!Array.isArray(heatmapRuns) || heatmapRuns.length < 2) {
+            card.style.display = 'none';
+            return;
+        }
+        card.style.display = 'block';
+        if (badge) {
+            badge.textContent = pathChanges + ' path change' + (pathChanges === 1 ? '' : 's');
+            badge.className = 'mtr-badge ' + (pathChanges > 0 ? 'mtr-badge-warn' : 'mtr-badge-ok');
+        }
+
+        const maxHops = Math.max(...heatmapRuns.map(r => (r.hops || []).length), 1);
+        const maxRtt = Math.max(...heatmapRuns.flatMap(r => (r.hops || []).map(h => Number(h.avg || 0))), 20);
+        const cellW = 24, cellH = 20, padL = 46, padT = 16, padB = 22;
+        const W = Math.max(360, padL + heatmapRuns.length * cellW + 14);
+        const H = padT + maxHops * cellH + padB;
+
+        let svg = '<svg class="mtr-chart-svg" style="min-width:' + W + 'px;" viewBox="0 0 ' + W + ' ' + H + '">';
+        for (let hi = 0; hi < maxHops; hi++) {
+            const y = padT + hi * cellH;
+            svg += '<text x="' + (padL - 6) + '" y="' + (y + 14) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.75" font-family="monospace">#' + (hi + 1) + '</text>';
+        }
+
+        heatmapRuns.forEach((run, ci) => {
+            const x = padL + ci * cellW;
+            if (run.path_changed) {
+                svg += '<rect x="' + x + '" y="2" width="' + (cellW - 2) + '" height="8" rx="2" fill="#f0ad4e"><title>Path changed at ' + esc(run.created_at) + '</title></rect>';
+            }
+            for (let hi = 0; hi < maxHops; hi++) {
+                const y = padT + hi * cellH;
+                const h = (run.hops || [])[hi];
+                let fill = 'rgba(128,128,128,0.12)';
+                let tip = 'No hop #' + (hi + 1);
+                if (h) {
+                    const loss = Number(h.loss || 0);
+                    const avg = Number(h.avg || 0);
+                    tip = '#' + h.hop + ' ' + h.host + ' · ' + String(run.created_at || '').slice(5, 16) + ' · ' + avg.toFixed(1) + 'ms · ' + loss.toFixed(1) + '% loss';
+                    if (h.is_timeout) fill = 'rgba(128,128,128,0.35)';
+                    else if (loss >= 5) fill = '#d9534f';
+                    else if (loss > 0) fill = '#f0ad4e';
+                    else {
+                        const ratio = avg / maxRtt;
+                        fill = ratio > 0.85 ? '#f0ad4e' : (ratio > 0.55 ? '#5bc0de' : '#5cb85c');
+                    }
+                }
+                svg += '<rect x="' + x + '" y="' + y + '" width="' + (cellW - 2) + '" height="' + (cellH - 2) + '" rx="2" fill="' + fill + '" opacity="0.88"><title>' + esc(tip) + '</title></rect>';
+            }
+        });
+
+        svg += '<text x="' + padL + '" y="' + (H - 5) + '" font-size="9.5" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(heatmapRuns[0].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+        svg += '<text x="' + (padL + heatmapRuns.length * cellW - 2) + '" y="' + (H - 5) + '" text-anchor="end" font-size="9.5" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(heatmapRuns[heatmapRuns.length - 1].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+        svg += '</svg>';
+        wrap.innerHTML = svg;
+    }
+
+    async function loadAnalytics() {
+        const grid = document.getElementById('mtr-analytics-grid');
+        if (!analyticsUrl || !grid) return;
+        const vid = currentTrace ? (currentTrace.vantage_id || 'local') : '';
+        try {
+            const qs = '?target=' + encodeURIComponent(targetVal) + (vid ? ('&vantage=' + encodeURIComponent(vid)) : '');
+            const res = await fetch(analyticsUrl + qs, { headers: { 'Accept': 'application/json' } });
+            const data = await res.json();
+            if (!data.ok || !data.analytics) return;
+            const a = data.analytics;
+            renderCombinedTopology(a.vantage_traces || []);
+            renderHopHeatmap(a.heatmap_runs || [], Number(a.path_changes || 0));
+            const show = (a.vantage_traces && a.vantage_traces.length >= 2) || (a.heatmap_runs && a.heatmap_runs.length >= 2);
+            grid.style.display = show ? 'grid' : 'none';
+        } catch (e) {}
+    }
+
+    function renderTrace(trace, snapshotId) {
+        if (!trace || !Array.isArray(trace.hops)) return;
+        currentTrace = trace;
+        currentSnapshotId = snapshotId || null;
+        const sum = trace.summary || {};
+
+        selectedHopIdx = Math.max(0, trace.hops.length - 1);
+        if (sum.anomaly_hop) {
+            const idx = trace.hops.findIndex(h => Number(h.hop) === Number(sum.anomaly_hop));
+            if (idx >= 0) selectedHopIdx = idx;
+        }
+
+        document.getElementById('mtr-error-box').style.display = 'none';
+        document.getElementById('mtr-kpis').style.display = 'grid';
+        document.getElementById('mtr-path-card').style.display = 'block';
+        document.getElementById('mtr-charts-grid').style.display = 'grid';
+        document.getElementById('mtr-result-panel').style.display = 'block';
+
+        const pill = document.getElementById('mtr-status-pill');
+        pill.textContent = (sum.status || 'healthy').toUpperCase() + ' · ' + (sum.anomaly_reason || '');
+        pill.className = 'mtr-badge ' + (sum.status === 'healthy' ? 'mtr-badge-ok' : (sum.status === 'warning' ? 'mtr-badge-warn' : 'mtr-badge-err'));
+
+        const lossVal = Number(sum.end_to_end_loss || 0);
+        const kpiLoss = document.getElementById('kpi-loss');
+        kpiLoss.textContent = lossVal.toFixed(1) + '%';
+        kpiLoss.style.color = lossVal > 0 ? '#d9534f' : '#5cb85c';
+
+        const avgVal = Number(sum.avg_rtt || 0);
+        const kpiAvg = document.getElementById('kpi-avg');
+        kpiAvg.textContent = avgVal.toFixed(1) + ' ms';
+        kpiAvg.style.color = avgVal > 100 ? '#f0ad4e' : '';
+
+        const jitVal = Number(sum.jitter || 0);
+        const kpiJit = document.getElementById('kpi-jitter');
+        kpiJit.textContent = jitVal.toFixed(1) + ' ms';
+        kpiJit.style.color = jitVal > 10 ? '#f0ad4e' : '';
+
+        document.getElementById('kpi-hops').textContent = (sum.hop_count || trace.hops.length) + ' (' + (trace.internal_count || 0) + ' Int / ' + (trace.isp_count || 0) + ' ISP)';
+        document.getElementById('mtr-meta-label').textContent = (trace.vantage_name || 'local') + ' → ' + (trace.target || '') + ' · ' + String(trace.protocol || 'icmp').toUpperCase() + ' · ' + (trace.captured_at || '');
+
+        const expWrap = document.getElementById('mtr-export-links');
+        if (snapshotId) {
+            expWrap.style.display = 'inline-block';
+            document.getElementById('mtr-export-csv').href = snapshotsUrl + '/' + snapshotId + '/export?format=csv';
+            document.getElementById('mtr-export-json').href = snapshotsUrl + '/' + snapshotId + '/export?format=json';
+        } else {
+            expWrap.style.display = 'none';
+        }
+
+        renderVantageStrip();
+        renderPathAndInspector();
+        renderHopRangeChart();
+        renderTable();
+        renderSnapshotsTable(currentSnapshots);
+        renderHistoryChart();
+        loadAnalytics();
+    }
+
+    function populateDiffSelects(list) {
+        const bSel = document.getElementById('mtr-diff-base');
+        const cSel = document.getElementById('mtr-diff-compare');
+        const opts = list.map(s => '<option value="' + esc(s.id) + '">#' + esc(s.id) + ' · ' + esc(String(s.created_at || '').slice(0, 16)) + ' (' + esc(s.trigger_type) + ')</option>').join('');
+        bSel.innerHTML = '<option value="">Base snapshot...</option>' + opts;
+        cSel.innerHTML = '<option value="">Compare snapshot...</option>' + opts;
+    }
+
+    function renderSnapshotsTable(list) {
+        currentSnapshots = list || [];
+        populateDiffSelects(currentSnapshots);
+        const tbody = document.getElementById('mtr-snapshots-body');
+        if (!currentSnapshots.length) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center" style="opacity:0.7;padding:16px;">No MTR snapshots yet for this target. Click <strong>Run MTR</strong> above to capture the first trace.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = currentSnapshots.map(s => {
+            const isBase = Number(s.is_baseline) === 1;
+            const badge = isBase ? '<span class="label label-primary">Baseline</span>'
+                : (s.trigger_type === 'alert' ? '<span class="label label-danger">Alert</span>'
+                : (s.trigger_type === 'scheduled' ? '<span class="label label-info">Scheduled</span>' : '<span class="label label-default">Manual</span>'));
+            const active = currentSnapshotId && Number(currentSnapshotId) === Number(s.id);
+            return '<tr class="' + (active ? 'mtr-row-selected' : '') + '">' +
+                '<td class="mtr-mono">#' + esc(s.id) + '</td>' +
+                '<td class="mtr-mono">' + esc(String(s.created_at || '').slice(0, 19)) + '</td>' +
+                '<td>' + badge + '</td>' +
+                '<td class="mtr-mono">' + esc(s.target) + ' <small style="opacity:0.7;">(' + esc(s.vantage_id) + ')</small></td>' +
+                '<td>' + esc(String(s.status || '').toUpperCase()) + '</td>' +
+                '<td class="text-right mtr-mono">' + Number(s.end_to_end_loss || 0).toFixed(1) + '%</td>' +
+                '<td class="text-right mtr-mono">' + Number(s.avg_rtt || 0).toFixed(1) + ' ms</td>' +
+                '<td class="text-right" style="white-space:nowrap;">' +
+                '<button type="button" class="btn btn-xs btn-default mtr-load-snap" data-id="' + esc(s.id) + '">View</button> ' +
+                '<button type="button" class="btn btn-xs ' + (isBase ? 'btn-primary' : 'btn-default') + ' mtr-pin-snap" data-id="' + esc(s.id) + '" data-base="' + (isBase ? '0' : '1') + '" title="' + (isBase ? 'Unpin baseline' : 'Pin as baseline') + '"><i class="fa fa-bookmark"></i></button> ' +
+                '<button type="button" class="btn btn-xs btn-danger mtr-del-snap" data-id="' + esc(s.id) + '" title="Delete snapshot"><i class="fa fa-trash"></i></button>' +
+                '</td></tr>';
+        }).join('');
+
+        tbody.querySelectorAll('.mtr-load-snap').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const res = await fetch(snapshotsUrl + '/' + btn.dataset.id, { headers: { 'Accept': 'application/json' } });
+                const data = await res.json();
+                if (data.ok && data.snapshot) {
+                    renderTrace(data.snapshot.payload, data.snapshot.id);
+                }
+            });
+        });
+
+        tbody.querySelectorAll('.mtr-pin-snap').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const res = await fetch(snapshotsUrl + '/' + btn.dataset.id + '/baseline', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({ is_baseline: btn.dataset.base === '1' })
+                });
+                if (res.ok) await refreshSnapshots();
+            });
+        });
+
+        tbody.querySelectorAll('.mtr-del-snap').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const res = await fetch(snapshotsUrl + '/' + btn.dataset.id, {
+                    method: 'DELETE',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf }
+                });
+                if (res.ok) await refreshSnapshots();
+            });
+        });
+    }
+
+    async function refreshSnapshots() {
+        const res = await fetch(snapshotsUrl + '?target=' + encodeURIComponent(targetVal), { headers: { 'Accept': 'application/json' } });
+        const data = await res.json();
+        if (data.ok) {
+            if (Array.isArray(data.vantage_summaries)) {
+                currentVantageSummaries = data.vantage_summaries;
+            }
+            renderVantageStrip();
+            renderSnapshotsTable(data.snapshots || []);
+            renderHistoryChart();
+        }
+    }
+
+    async function executeRun(asBaseline) {
+        const runBtn = document.getElementById('mtr-run-btn');
+        const baseBtn = document.getElementById('mtr-baseline-btn');
+        const errBox = document.getElementById('mtr-error-box');
+        errBox.style.display = 'none';
+        runBtn.disabled = true;
+        baseBtn.disabled = true;
+        const cyclesVal = Number(document.getElementById('mtr-count').value || 10);
+        const estMs = Math.max(2500, cyclesVal * 1050);
+        const startedAt = Date.now();
+        runBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> 0%';
+        const pctTimer = setInterval(() => {
+            const pct = Math.min(95, Math.floor(((Date.now() - startedAt) / estMs) * 95));
+            runBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> ' + pct + '%';
+        }, 250);
+
+        try {
+            const psizeVal = document.getElementById('mtr-psize')?.value || '';
+            const payload = {
+                vantage: document.getElementById('mtr-vantage').value,
+                target: targetVal,
+                label: labelVal,
+                protocol: document.getElementById('mtr-protocol').value,
+                port: Number(document.getElementById('mtr-port').value || 443),
+                count: Number(document.getElementById('mtr-count').value || 10),
+                packet_size: psizeVal !== '' ? Number(psizeVal) : null,
+                ip_version: document.getElementById('mtr-ipver')?.value || 'auto',
+                as_baseline: !!asBaseline
+            };
+            const res = await fetch(runUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+
+            if (data.multi && Array.isArray(data.results)) {
+                if (Array.isArray(data.vantage_summaries)) {
+                    currentVantageSummaries = data.vantage_summaries;
+                }
+                const errs = data.results.filter(r => !r.ok).map(r => (r.vantage_name || r.vantage_id) + ': ' + (r.error || 'failed'));
+                if (errs.length) {
+                    errBox.textContent = 'Some locations failed: ' + errs.join(' | ');
+                    errBox.style.display = 'block';
+                }
+                const firstOk = data.results.find(r => r.ok);
+                if (firstOk) {
+                    renderTrace(firstOk, firstOk.snapshot_id);
+                }
+            } else {
+                renderTrace(data, data.snapshot_id);
+            }
+            await refreshSnapshots();
+        } catch (err) {
+            errBox.textContent = err.message || 'MTR execution failed.';
+            errBox.style.display = 'block';
+        } finally {
+            clearInterval(pctTimer);
+            runBtn.disabled = false;
+            baseBtn.disabled = false;
+            runBtn.innerHTML = '<i class="fa fa-play"></i> Run MTR';
+        }
+    }
+
+    document.getElementById('mtr-run-btn').addEventListener('click', () => executeRun(false));
+    document.getElementById('mtr-baseline-btn').addEventListener('click', () => executeRun(true));
+
+    // Live Continuous Auto-Refresh
+    const autoSel = document.getElementById('mtr-autorefresh');
+    const autoCd = document.getElementById('mtr-auto-cd');
+    let autoTimer = null;
+    let autoRemaining = 0;
+    let autoInFlight = false;
+
+    function stopAutoRefresh() {
+        if (autoTimer) {
+            clearInterval(autoTimer);
+            autoTimer = null;
+        }
+        if (autoCd) autoCd.textContent = '';
+    }
+
+    if (autoSel) {
+        autoSel.addEventListener('change', () => {
+            stopAutoRefresh();
+            const sec = Number(autoSel.value || 0);
+            if (sec <= 0) return;
+            autoRemaining = sec;
+            if (autoCd) autoCd.textContent = '(' + autoRemaining + 's)';
+            autoTimer = setInterval(async () => {
+                if (autoInFlight) return;
+                autoRemaining--;
+                if (autoRemaining <= 0) {
+                    autoInFlight = true;
+                    if (autoCd) autoCd.textContent = '(live)';
+                    try {
+                        await executeRun(false);
+                    } finally {
+                        autoInFlight = false;
+                        autoRemaining = Number(autoSel.value || 0);
+                        if (autoCd && autoRemaining > 0) autoCd.textContent = '(' + autoRemaining + 's)';
+                    }
+                } else if (autoCd) {
+                    autoCd.textContent = '(' + autoRemaining + 's)';
+                }
+            }, 1000);
+        });
+    }
+
+    const copyBtn = document.getElementById('mtr-copy-note');
+    if (copyBtn) {
+        copyBtn.addEventListener('click', async () => {
+            if (!currentTrace) return;
+            const text = currentTrace.text_summary || '';
+            if (!text) return;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    ta.remove();
+                }
+                const orig = copyBtn.innerHTML;
+                copyBtn.innerHTML = '<i class="fa fa-check"></i> Copied!';
+                setTimeout(() => { copyBtn.innerHTML = orig; }, 1600);
+            } catch (e) {}
+        });
+    }
+
+    function exportReportPng() {
+        if (!currentTrace || !Array.isArray(currentTrace.hops)) return;
+        const hops = currentTrace.hops;
+        const sum = currentTrace.summary || {};
+        const dpr = 2;
+        const W = 1160;
+        const rowH = 30;
+        const H = 235 + (hops.length * rowH) + 32;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(0, 0, W, 62);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 18px sans-serif';
+        ctx.fillText('LibreNMS MTR Path Report — ' + labelVal, 24, 28);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '12px monospace';
+        ctx.fillText((currentTrace.vantage_name || 'Local Poller') + '  ->  ' + (currentTrace.target || '') + '   |   ' + String(currentTrace.protocol || 'icmp').toUpperCase() + '   |   ' + (currentTrace.captured_at || ''), 24, 48);
+
+        const st = String(sum.status || 'healthy').toUpperCase();
+        const stBg = sum.status === 'healthy' ? '#dcfce7' : (sum.status === 'warning' ? '#fef3c7' : '#fee2e2');
+        const stFg = sum.status === 'healthy' ? '#166534' : (sum.status === 'warning' ? '#92400e' : '#991b1b');
+        ctx.fillStyle = stBg;
+        ctx.fillRect(24, 76, W - 48, 30);
+        ctx.fillStyle = stFg;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(st + ': ' + (sum.anomaly_reason || ''), 36, 95);
+
+        const kpis = [
+            { l: 'End-to-End Loss', v: Number(sum.end_to_end_loss || 0).toFixed(1) + '%', c: Number(sum.end_to_end_loss || 0) > 0 ? '#dc2626' : '#16a34a' },
+            { l: 'Target Avg RTT', v: Number(sum.avg_rtt || 0).toFixed(1) + ' ms', c: '#0f172a' },
+            { l: 'Jitter (StDev)', v: Number(sum.jitter || 0).toFixed(1) + ' ms', c: '#0f172a' },
+            { l: 'Path Hops (Int / ISP)', v: (sum.hop_count || hops.length) + ' (' + (currentTrace.internal_count || 0) + ' / ' + (currentTrace.isp_count || 0) + ')', c: '#0f172a' }
+        ];
+        const cardW = (W - 48 - 36) / 4;
+        kpis.forEach((k, idx) => {
+            const x = 24 + idx * (cardW + 12);
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(x, 118, cardW, 56);
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.strokeRect(x, 118, cardW, 56);
+            ctx.fillStyle = '#64748b';
+            ctx.font = '11px sans-serif';
+            ctx.fillText(k.l, x + 12, 136);
+            ctx.fillStyle = k.c;
+            ctx.font = 'bold 18px monospace';
+            ctx.fillText(k.v, x + 12, 161);
+        });
+
+        let y = 192;
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(24, y, W - 48, 28);
+        ctx.fillStyle = '#334155';
+        ctx.font = 'bold 11px sans-serif';
+        const cols = [
+            ['#', 32], ['Host / IP', 66], ['Enrichment', 330], ['Loss%', 615], ['Snt', 675],
+            ['Last', 725], ['Avg', 785], ['Best', 845], ['Wrst', 905], ['StDev', 965], ['Latency', 1025]
+        ];
+        cols.forEach(([label, cx]) => ctx.fillText(label, cx, y + 18));
+
+        y += 28;
+        const maxAvg = Math.max(...hops.map(h => Number(h.avg || 0)), 10);
+        hops.forEach((h, idx) => {
+            if (idx % 2 === 1) {
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(24, y, W - 48, rowH);
+            }
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.beginPath();
+            ctx.moveTo(24, y + rowH);
+            ctx.lineTo(W - 24, y + rowH);
+            ctx.stroke();
+
+            const isLoss = h.loss_classification === 'loss_origin' || h.loss_classification === 'loss_propagated';
+            ctx.fillStyle = '#0f172a';
+            ctx.font = '12px monospace';
+            ctx.fillText(String(h.hop), 32, y + 19);
+            const hostTxt = (h.host || '???') + (h.ip && h.ip !== h.host ? ' (' + h.ip + ')' : '');
+            ctx.fillText(hostTxt.slice(0, 34), 66, y + 19);
+
+            ctx.fillStyle = hopColor(h);
+            ctx.font = '11px sans-serif';
+            ctx.fillText(String(h.owner_label || '').slice(0, 38), 330, y + 19);
+
+            ctx.font = '12px monospace';
+            ctx.fillStyle = isLoss ? '#dc2626' : '#0f172a';
+            ctx.fillText(Number(h.loss || 0).toFixed(1) + '%', 615, y + 19);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillText(String(h.snt || 0), 675, y + 19);
+            ctx.fillText(Number(h.last || 0).toFixed(1), 725, y + 19);
+            ctx.font = 'bold 12px monospace';
+            ctx.fillText(Number(h.avg || 0).toFixed(1), 785, y + 19);
+            ctx.font = '12px monospace';
+            ctx.fillText(Number(h.best || 0).toFixed(1), 845, y + 19);
+            ctx.fillText(Number(h.wrst || 0).toFixed(1), 905, y + 19);
+            ctx.fillText(Number(h.stdev || 0).toFixed(1), 965, y + 19);
+
+            const bw = 100;
+            const pct = Math.min(1, Number(h.avg || 0) / maxAvg);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillRect(1025, y + 11, bw, 8);
+            ctx.fillStyle = hopColor(h);
+            ctx.fillRect(1025, y + 11, Math.max(2, bw * pct), 8);
+
+            y += rowH;
+        });
+
+        const a = document.createElement('a');
+        a.download = 'mtr-{{ $safeFileLabel }}' + (currentSnapshotId ? ('-' + currentSnapshotId) : '') + '.png';
+        a.href = canvas.toDataURL('image/png');
+        a.click();
+    }
+
+    function exportReportPdf() {
+        if (!currentTrace || !Array.isArray(currentTrace.hops)) return;
+        const hops = currentTrace.hops;
+        const sum = currentTrace.summary || {};
+        const maxAvg = Math.max(...hops.map(h => Number(h.avg || 0)), 10);
+        const w = window.open('', '_blank', 'width=1100,height=780');
+        if (!w) return;
+
+        const rowsHtml = hops.map(h => {
+            const pct = Math.min(100, (Number(h.avg || 0) / maxAvg) * 100);
+            const col = hopColor(h);
+            return '<tr><td><strong>' + esc(h.hop) + '</strong></td>' +
+                '<td class="m">' + esc(h.host) + (h.ip && h.ip !== h.host ? '<br><small>' + esc(h.ip) + '</small>' : '') + '</td>' +
+                '<td><span class="b" style="border-color:' + col + ';color:' + col + ';">' + esc(h.owner_label) + '</span></td>' +
+                '<td class="r m">' + Number(h.loss || 0).toFixed(1) + '%</td>' +
+                '<td class="r m">' + esc(h.snt) + '</td>' +
+                '<td class="r m">' + Number(h.last || 0).toFixed(1) + '</td>' +
+                '<td class="r m"><strong>' + Number(h.avg || 0).toFixed(1) + '</strong></td>' +
+                '<td class="r m">' + Number(h.best || 0).toFixed(1) + '</td>' +
+                '<td class="r m">' + Number(h.wrst || 0).toFixed(1) + '</td>' +
+                '<td class="r m">' + Number(h.stdev || 0).toFixed(1) + '</td>' +
+                '<td><div class="bt"><div class="bf" style="width:' + pct + '%;background:' + col + ';"></div></div></td></tr>';
+        }).join('');
+
+        w.document.write('<!DOCTYPE html><html><head><title>MTR Report — ' + esc(labelVal) + '</title><style>' +
+            '@page{size:landscape;margin:12mm;}body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#0f172a;margin:0;padding:16px;}' +
+            '.hd{background:#1e293b;color:#fff;padding:14px 18px;border-radius:6px;margin-bottom:12px;}.hd h2{margin:0 0 4px 0;font-size:17px;}.hd .sub{font-family:monospace;font-size:12px;color:#cbd5e1;}' +
+            '.diag{padding:9px 12px;border-radius:5px;font-size:12px;margin-bottom:12px;background:#f1f5f9;border-left:4px solid #337ab7;}' +
+            '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;}.kpi{border:1px solid #cbd5e1;border-radius:5px;padding:8px 12px;}.kpi small{color:#64748b;display:block;font-size:11px;}.kpi strong{font-family:monospace;font-size:16px;}' +
+            'table{width:100%;border-collapse:collapse;font-size:12px;}th,td{padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:left;}th{background:#f8fafc;color:#475569;font-size:11px;}.r{text-align:right;}.m{font-family:monospace;}' +
+            '.b{display:inline-block;padding:1px 6px;border-radius:3px;border:1px solid;font-size:11px;font-weight:600;}.bt{width:90px;height:7px;background:#e2e8f0;border-radius:3px;overflow:hidden;}.bf{height:100%;}' +
+            '</style></head><body>' +
+            '<div class="hd"><h2>LibreNMS MTR Path Report — ' + esc(labelVal) + '</h2><div class="sub">' + esc(currentTrace.vantage_name || 'Local Poller') + ' → ' + esc(currentTrace.target) + ' · ' + esc(String(currentTrace.protocol || 'icmp').toUpperCase()) + ' · ' + esc(currentTrace.captured_at) + '</div></div>' +
+            '<div class="diag"><strong>' + esc(String(sum.status || 'healthy').toUpperCase()) + ':</strong> ' + esc(sum.anomaly_reason) + '</div>' +
+            '<div class="kpis"><div class="kpi"><small>End-to-End Loss</small><strong>' + Number(sum.end_to_end_loss || 0).toFixed(1) + '%</strong></div>' +
+            '<div class="kpi"><small>Target Avg RTT</small><strong>' + Number(sum.avg_rtt || 0).toFixed(1) + ' ms</strong></div>' +
+            '<div class="kpi"><small>Jitter (StDev)</small><strong>' + Number(sum.jitter || 0).toFixed(1) + ' ms</strong></div>' +
+            '<div class="kpi"><small>Path Hops (Int / ISP)</small><strong>' + esc(sum.hop_count || hops.length) + ' (' + esc(currentTrace.internal_count || 0) + ' / ' + esc(currentTrace.isp_count || 0) + ')</strong></div></div>' +
+            '<table><thead><tr><th>#</th><th>Host / IP</th><th>Enrichment</th><th class="r">Loss%</th><th class="r">Snt</th><th class="r">Last</th><th class="r">Avg</th><th class="r">Best</th><th class="r">Wrst</th><th class="r">StDev</th><th>Latency</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+            '</body></html>');
+        w.document.close();
+        w.focus();
+        setTimeout(() => w.print(), 250);
+    }
+
+    document.getElementById('mtr-export-png')?.addEventListener('click', exportReportPng);
+    document.getElementById('mtr-export-pdf')?.addEventListener('click', exportReportPdf);
+
+    document.getElementById('mtr-diff-btn').addEventListener('click', async () => {
+        const b = document.getElementById('mtr-diff-base').value;
+        const c = document.getElementById('mtr-diff-compare').value;
+        const out = document.getElementById('mtr-diff-output');
+        if (!b || !c) return;
+        const res = await fetch(compareUrl + '?base=' + encodeURIComponent(b) + '&compare=' + encodeURIComponent(c), { headers: { 'Accept': 'application/json' } });
+        const data = await res.json();
+        if (!data.ok || !data.diff) return;
+        const d = data.diff;
+        out.style.display = 'block';
+        out.innerHTML = '<div style="margin-bottom:6px;"><strong>Diff #' + esc(d.base_id) + ' vs #' + esc(d.compare_id) + '</strong> · ' +
+            (d.path_changed ? '<span class="label label-warning">Path Changed</span>' : '<span class="label label-success">Same Path</span>') +
+            ' · RTT Delta: <strong class="mtr-mono">' + (d.end_to_end_rtt_delta_ms >= 0 ? '+' : '') + esc(d.end_to_end_rtt_delta_ms) + ' ms</strong>' +
+            ' · Loss Delta: <strong class="mtr-mono">' + (d.end_to_end_loss_delta_pct >= 0 ? '+' : '') + esc(d.end_to_end_loss_delta_pct) + '%</strong></div>' +
+            '<table class="table table-condensed mtr-mono" style="margin:0;"><thead><tr><th>Hop</th><th>Base Host</th><th>Compare Host</th><th>RTT Delta</th><th>Loss Delta</th></tr></thead><tbody>' +
+            d.rows.map(r => '<tr class="' + (r.path_changed ? 'mtr-diff-changed' : '') + '"><td>' + esc(r.hop) + '</td><td>' + esc(r.base_host) + '</td><td>' + esc(r.compare_host) + '</td><td>' + (r.rtt_delta_ms === null ? '—' : ((r.rtt_delta_ms >= 0 ? '+' : '') + r.rtt_delta_ms + ' ms')) + '</td><td>' + (r.loss_delta_pct === null ? '—' : ((r.loss_delta_pct >= 0 ? '+' : '') + r.loss_delta_pct + '%')) + '</td></tr>').join('') +
+            '</tbody></table>';
+    });
+
+    renderSnapshotsTable(currentSnapshots);
+    if (initialSnap && initialSnap.payload) {
+        renderTrace(initialSnap.payload, initialSnap.id);
+    }
+})();
+</script>
+@endsection
