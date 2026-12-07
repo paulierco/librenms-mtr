@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 — Interactive Hop Inspector & Snapshot Controls
+- Upgraded the device `MTR` tab UI to match the interactive mockup: added clickable hop cards with color-coded status dots, legend, and a live **Hop Inspector** bar (Best/Avg/Worst/Jitter + quick links to the matched LibreNMS device and its MTR tab).
+- Added color-coded KPI values (green `0.0%` loss, red loss, amber high RTT/jitter).
+- Wired up **Pin/Unpin Baseline** (`fa-bookmark`) and **Delete** (`fa-trash`) actions directly on every row in the Snapshots table.
+
 ## 0.2.4 — Zero-Extension JSON Snapshot Store Fallback
 - Added an automatic `flock()`-protected JSON file fallback (`storage/app/librenms-mtr/snapshots.json`) in `SnapshotStore` when `pdo_sqlite` is not installed on the LibreNMS server.
 
