@@ -7,10 +7,12 @@ namespace LibreNMS\Plugins\Mtr;
 use App\View\Components\Device\PageTabs;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\ServiceProvider;
+use LibreNMS\Interfaces\Plugins\Hooks\DeviceOverviewHook;
 use LibreNMS\Interfaces\Plugins\Hooks\MenuEntryHook;
 use LibreNMS\Interfaces\Plugins\Hooks\SettingsHook;
 use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
 use LibreNMS\Plugins\Mtr\Console\MtrCaptureCommand;
+use LibreNMS\Plugins\Mtr\Hooks\MtrDeviceOverviewHook;
 use LibreNMS\Plugins\Mtr\Hooks\MtrMenu;
 use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsHook;
 use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsMenu;
@@ -52,6 +54,10 @@ final class MtrServiceProvider extends ServiceProvider
 
         if (class_exists(\App\Plugins\Hooks\SettingsHook::class) && interface_exists(SettingsHook::class)) {
             $plugins->publishHook(self::NAME, SettingsHook::class, MtrSettingsHook::class);
+        }
+
+        if (class_exists(\App\Plugins\Hooks\DeviceOverviewHook::class) && interface_exists(DeviceOverviewHook::class)) {
+            $plugins->publishHook(self::NAME, DeviceOverviewHook::class, MtrDeviceOverviewHook::class);
         }
     }
 

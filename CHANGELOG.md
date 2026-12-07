@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.0 — MTR Path Topology Card on Device Overview Page
+- Added native LibreNMS **`DeviceOverviewHook`** (`MtrDeviceOverviewHook` + `hooks/device-overview.blade.php`) that renders the **Combined Multi-Vantage Path Topology** SVG (with Last RTT `ms` under every hop and a quick **Open MTR Tab** link) directly on the Device **Overview** page right alongside plugin overview cards (between Semaphore Automation and Overall Traffic / Ports). Automatically hides itself on devices with no MTR captures yet.
+
 ## 2.0.2 — Last RTT (ms) Inside Combined Multi-Vantage Path Topology Nodes
 - Displayed the **Last RTT (`ms`)** (and `%` loss when > 0) directly inside every hop box — and total avg RTT inside poller source boxes — in the **Combined Multi-Vantage Path Topology** SVG graph on both Device `MTR` tabs and External Target workspaces, plus cleaned up poller label truncation (`Local Poller` instead of `Local Poller (`).
 
