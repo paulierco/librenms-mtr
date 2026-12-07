@@ -49,6 +49,9 @@
 .mtr-vcard-bad { border-left: 3px solid #d9534f; }
 .mtr-vcard-warn { border-left: 3px solid #f0ad4e; }
 .mtr-vcard-ok { border-left: 3px solid #5cb85c; }
+.mtr-live-banner { display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; background: rgba(92,184,92,0.12); border: 1px solid rgba(92,184,92,0.45); font-size: 12px; }
+@keyframes mtrPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+.mtr-live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #5cb85c; animation: mtrPulse 1.1s infinite; margin-right: 6px; }
 </style>
 
 @php
@@ -162,6 +165,9 @@
             <button type="button" id="mtr-run-btn" class="btn btn-primary btn-sm">
                 <i class="fa fa-play"></i> Run MTR
             </button>
+            <button type="button" id="mtr-live-btn" class="btn btn-success btn-sm" title="Continuous CLI-style live MTR stream until stopped (ephemeral — nothing saved to disk)">
+                <i class="fa fa-bolt"></i> Live Stream
+            </button>
             <button type="button" id="mtr-baseline-btn" class="btn btn-default btn-sm" title="Run MTR and pin as baseline">
                 <i class="fa fa-bookmark-o"></i> Save Baseline
             </button>
@@ -169,6 +175,20 @@
     </div>
 
     <div id="mtr-error-box" class="alert alert-danger" style="display: none;"></div>
+
+    {{-- Live Continuous Stream Banner --}}
+    <div class="mtr-live-banner" id="mtr-live-banner">
+        <div>
+            <span class="mtr-live-dot"></span>
+            <strong>LIVE MTR</strong>
+            <span id="mtr-live-meta" class="mtr-mono" style="margin-left: 6px;"></span>
+            <span style="opacity: 0.75; margin-left: 8px;">(ephemeral — not saved to disk)</span>
+        </div>
+        <div style="display: flex; gap: 6px;">
+            <button type="button" id="mtr-live-reset" class="btn btn-xs btn-default"><i class="fa fa-undo"></i> Reset Stats</button>
+            <button type="button" id="mtr-live-stop" class="btn btn-xs btn-danger"><i class="fa fa-stop"></i> Stop</button>
+        </div>
+    </div>
 
     {{-- Multi-Vantage Summary Strip --}}
     <div class="mtr-vantage-strip" id="mtr-vantage-strip" style="display: none;"></div>
@@ -987,6 +1007,235 @@
 
     document.getElementById('mtr-run-btn').addEventListener('click', () => executeRun(false));
     document.getElementById('mtr-baseline-btn').addEventListener('click', () => executeRun(true));
+
+    // CLI-Style Continuous Live MTR Stream (1-packet ticks, rolling Welford stats, zero storage)
+    const liveBtn = document.getElementById('mtr-live-btn');
+    const liveBanner = document.getElementById('mtr-live-banner');
+    const liveMeta = document.getElementById('mtr-live-meta');
+    const liveResetBtn = document.getElementById('mtr-live-reset');
+    const liveStopBtn = document.getElementById('mtr-live-stop');
+    let liveActive = false;
+    let liveAbort = null;
+    let liveTicks = 0;
+    let liveStartTs = 0;
+    let liveClockTimer = null;
+    let liveHopState = {};
+
+    function resetLiveStats() {
+        liveTicks = 0;
+        liveHopState = {};
+        liveStartTs = Date.now();
+    }
+
+    function updateLiveMeta(vName, tgt) {
+        if (!liveMeta) return;
+        const elapsed = Math.max(0, Math.floor((Date.now() - liveStartTs) / 1000));
+        const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+        const ss = String(elapsed % 60).padStart(2, '0');
+        liveMeta.textContent = (vName || 'local') + ' → ' + (tgt || '') + ' · Snt: ' + liveTicks + ' · ' + mm + ':' + ss;
+    }
+
+    function mergeLiveTick(tick) {
+        liveTicks++;
+        const hops = Array.isArray(tick.hops) ? tick.hops : [];
+        let maxHopNum = Math.max(0, ...Object.keys(liveHopState).map(Number));
+        hops.forEach(h => {
+            const hn = Number(h.hop || 0);
+            if (hn <= 0) return;
+            maxHopNum = Math.max(maxHopNum, hn);
+            if (!liveHopState[hn]) {
+                liveHopState[hn] = {
+                    hop: hn, host: h.host || '???', ip: h.ip || '', kind: h.kind || 'isp',
+                    owner_label: h.owner_label || '', device_id: h.device_id || null,
+                    snt: 0, recv: 0, lost: 0, last: 0, mean: 0, m2: 0, best: null, wrst: null
+                };
+            }
+            const st = liveHopState[hn];
+            if (h.ip && !st.ip) {
+                st.host = h.host || st.host;
+                st.ip = h.ip;
+                st.kind = h.kind || st.kind;
+                st.owner_label = h.owner_label || st.owner_label;
+                st.device_id = h.device_id || st.device_id;
+            }
+            const tickSnt = Math.max(1, Number(h.snt || 1));
+            const rtt = Number(h.last || h.avg || 0);
+            const isResp = !h.is_timeout && Number(h.loss || 0) < 100 && rtt > 0;
+            st.snt += tickSnt;
+            if (isResp) {
+                st.recv += 1;
+                st.last = rtt;
+                const d = rtt - st.mean;
+                st.mean += d / st.recv;
+                st.m2 += d * (rtt - st.mean);
+                st.best = st.best === null ? rtt : Math.min(st.best, rtt);
+                st.wrst = st.wrst === null ? rtt : Math.max(st.wrst, rtt);
+            } else {
+                st.lost += tickSnt;
+            }
+        });
+
+        const mergedHops = [];
+        let prevAvg = 0;
+        for (let hn = 1; hn <= maxHopNum; hn++) {
+            const st = liveHopState[hn];
+            if (!st) continue;
+            const lossPct = st.snt > 0 ? (st.lost / st.snt) * 100 : 0;
+            const avg = st.recv > 0 ? st.mean : 0;
+            const stdev = st.recv > 1 ? Math.sqrt(st.m2 / st.recv) : 0;
+            const delta = st.recv > 0 ? Math.max(0, avg - prevAvg) : 0;
+            if (st.recv > 0) prevAvg = avg;
+            mergedHops.push({
+                hop: st.hop, host: st.host, ip: st.ip, kind: st.kind,
+                owner_label: st.owner_label, device_id: st.device_id,
+                is_timeout: st.recv === 0,
+                loss: Number(lossPct.toFixed(1)), snt: st.snt,
+                last: Number((st.last || 0).toFixed(1)),
+                avg: Number(avg.toFixed(1)),
+                best: Number((st.best || 0).toFixed(1)),
+                wrst: Number((st.wrst || 0).toFixed(1)),
+                stdev: Number(stdev.toFixed(1)),
+                delta_ms: Number(delta.toFixed(1)),
+                loss_classification: lossPct > 0 ? 'loss_origin' : 'none'
+            });
+        }
+
+        const lastHop = mergedHops.length ? mergedHops[mergedHops.length - 1] : null;
+        const e2eLoss = lastHop ? lastHop.loss : 100;
+        const avgRtt = lastHop ? lastHop.avg : 0;
+        const jitter = lastHop ? lastHop.stdev : 0;
+        const status = e2eLoss >= 100 ? 'unreachable' : (e2eLoss >= 5 ? 'degraded' : (e2eLoss > 0 || avgRtt > 150 ? 'warning' : 'healthy'));
+        mergedHops.forEach((mh, idx) => {
+            if (e2eLoss === 0 && mh.loss > 0 && idx < mergedHops.length - 1) {
+                mh.loss_classification = 'rate_limited';
+            }
+        });
+
+        return {
+            ok: true,
+            target: tick.target,
+            vantage_id: tick.vantage_id,
+            vantage_name: tick.vantage_name,
+            protocol: tick.protocol,
+            captured_at: 'LIVE (' + liveTicks + ' pkts)',
+            internal_count: tick.internal_count || 0,
+            isp_count: tick.isp_count || 0,
+            hops: mergedHops,
+            summary: {
+                status: status,
+                end_to_end_loss: e2eLoss,
+                avg_rtt: avgRtt,
+                jitter: jitter,
+                hop_count: mergedHops.length,
+                anomaly_reason: status === 'healthy'
+                    ? 'Live stream healthy (0% end-to-end loss across ' + liveTicks + ' packets).'
+                    : ('Live stream: ' + e2eLoss.toFixed(1) + '% end-to-end loss across ' + liveTicks + ' packets.')
+            }
+        };
+    }
+
+    function stopLiveStream() {
+        liveActive = false;
+        if (liveAbort) { try { liveAbort.abort(); } catch (e) {} liveAbort = null; }
+        if (liveClockTimer) { clearInterval(liveClockTimer); liveClockTimer = null; }
+        if (liveBanner) liveBanner.style.display = 'none';
+        if (liveBtn) {
+            liveBtn.className = 'btn btn-success btn-sm';
+            liveBtn.innerHTML = '<i class="fa fa-bolt"></i> Live Stream';
+        }
+        document.getElementById('mtr-run-btn').disabled = false;
+        document.getElementById('mtr-baseline-btn').disabled = false;
+    }
+
+    async function startLiveStream() {
+        stopAutoRefresh();
+        if (autoSel) autoSel.value = '0';
+        liveActive = true;
+        resetLiveStats();
+        const errBox = document.getElementById('mtr-error-box');
+        errBox.style.display = 'none';
+        document.getElementById('mtr-run-btn').disabled = true;
+        document.getElementById('mtr-baseline-btn').disabled = true;
+        liveBtn.className = 'btn btn-danger btn-sm';
+        liveBtn.innerHTML = '<i class="fa fa-stop"></i> Stop Live';
+        liveBanner.style.display = 'flex';
+
+        let selVantage = document.getElementById('mtr-vantage').value;
+        if (selVantage === '__all__') {
+            selVantage = currentTrace?.vantage_id || 'local';
+        }
+        let lastVName = selVantage;
+        updateLiveMeta(lastVName, targetVal);
+        liveClockTimer = setInterval(() => updateLiveMeta(lastVName, targetVal), 1000);
+
+        while (liveActive) {
+            liveAbort = new AbortController();
+            try {
+                const psizeVal = document.getElementById('mtr-psize')?.value || '';
+                const res = await fetch(runUrl, {
+                    method: 'POST',
+                    signal: liveAbort.signal,
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({
+                        vantage: selVantage,
+                        target: targetVal,
+                        label: labelVal,
+                        protocol: document.getElementById('mtr-protocol').value,
+                        port: Number(document.getElementById('mtr-port').value || 443),
+                        count: 1,
+                        packet_size: psizeVal !== '' ? Number(psizeVal) : null,
+                        ip_version: document.getElementById('mtr-ipver')?.value || 'auto',
+                        live: true,
+                        save: false
+                    })
+                });
+                const data = await res.json();
+                if (!liveActive) break;
+                if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                lastVName = data.vantage_name || selVantage;
+                const merged = mergeLiveTick(data);
+                updateLiveMeta(lastVName, merged.target);
+
+                currentTrace = merged;
+                currentSnapshotId = null;
+                document.getElementById('mtr-kpis').style.display = 'grid';
+                document.getElementById('mtr-path-card').style.display = 'block';
+                document.getElementById('mtr-charts-grid').style.display = 'grid';
+                document.getElementById('mtr-result-panel').style.display = 'block';
+                document.getElementById('mtr-export-links').style.display = 'none';
+                const sum = merged.summary;
+                const pill = document.getElementById('mtr-status-pill');
+                pill.textContent = sum.status.toUpperCase() + ' · ' + sum.anomaly_reason;
+                pill.className = 'mtr-badge ' + (sum.status === 'healthy' ? 'mtr-badge-ok' : (sum.status === 'warning' ? 'mtr-badge-warn' : 'mtr-badge-err'));
+                document.getElementById('kpi-loss').textContent = sum.end_to_end_loss.toFixed(1) + '%';
+                document.getElementById('kpi-loss').style.color = sum.end_to_end_loss > 0 ? '#d9534f' : '#5cb85c';
+                document.getElementById('kpi-avg').textContent = sum.avg_rtt.toFixed(1) + ' ms';
+                document.getElementById('kpi-jitter').textContent = sum.jitter.toFixed(1) + ' ms';
+                document.getElementById('kpi-hops').textContent = sum.hop_count + ' (' + merged.internal_count + ' Int / ' + merged.isp_count + ' ISP)';
+                document.getElementById('mtr-meta-label').textContent = (merged.vantage_name || 'local') + ' → ' + merged.target + ' · ' + String(merged.protocol || 'icmp').toUpperCase() + ' · LIVE (' + liveTicks + ' pkts)';
+                if (selectedHopIdx >= merged.hops.length) selectedHopIdx = Math.max(0, merged.hops.length - 1);
+                renderPathAndInspector();
+                renderHopRangeChart();
+                renderTable();
+            } catch (err) {
+                if (!liveActive || err.name === 'AbortError') break;
+                errBox.textContent = 'Live stream error: ' + (err.message || 'failed');
+                errBox.style.display = 'block';
+                stopLiveStream();
+                break;
+            }
+            if (liveActive) {
+                await new Promise(r => setTimeout(r, 350));
+            }
+        }
+    }
+
+    if (liveBtn) {
+        liveBtn.addEventListener('click', () => liveActive ? stopLiveStream() : startLiveStream());
+    }
+    if (liveStopBtn) liveStopBtn.addEventListener('click', stopLiveStream);
+    if (liveResetBtn) liveResetBtn.addEventListener('click', resetLiveStats);
+    window.addEventListener('beforeunload', stopLiveStream);
 
     // Live Continuous Auto-Refresh
     const autoSel = document.getElementById('mtr-autorefresh');

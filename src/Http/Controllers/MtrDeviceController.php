@@ -43,11 +43,12 @@ final class MtrDeviceController extends Controller
         }
 
         try {
-            $service->assertRateLimit($user);
+            $isLive = $request->boolean('live', false);
+            $service->assertRateLimit($user, $isLive);
             $options = [
                 'vantage' => (string) $request->input('vantage', 'local'),
                 'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
-                'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
+                'count' => (int) $request->input('count', $isLive ? 1 : SettingsStore::get('default_count', 10)),
                 'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
                 'packet_size' => $request->filled('packet_size') ? (int) $request->input('packet_size') : null,
                 'ip_version' => (string) $request->input('ip_version', 'auto'),
@@ -55,7 +56,7 @@ final class MtrDeviceController extends Controller
                 'note' => trim((string) $request->input('note', '')) ?: null,
             ];
             $triggerType = $request->boolean('as_baseline') ? 'baseline' : 'manual';
-            $save = $request->has('save') ? $request->boolean('save') : true;
+            $save = $isLive ? false : ($request->has('save') ? $request->boolean('save') : true);
 
             $requestedVantages = $request->input('vantages');
             if ($options['vantage'] === '__all__') {

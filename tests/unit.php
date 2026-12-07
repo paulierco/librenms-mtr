@@ -304,4 +304,8 @@ ok(count($slaSearch) === 2 && $slaSearch[0]['target'] === '1.1.1.1', 'filters SL
 $slaGroup = $store->buildSlaReport(30, null, [104], null, false);
 ok(count($slaGroup) === 1 && (int) $slaGroup[0]['device_id'] === 104, 'filters SLA report by device group IDs');
 
+// 22. Single-packet live stream tick argv support
+$liveArgv = MtrRunner::buildArgv('/usr/bin/mtr', '8.8.8.8', 'icmp', 1, 30, 443, true);
+ok(in_array('-c', $liveArgv, true) && in_array('1', $liveArgv, true), 'allows 1-packet cycle for CLI-style Live Stream ticks');
+
 echo "\nAll {$passed} unit assertions passed.\n";

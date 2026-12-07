@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.0 — CLI-Style Continuous Live MTR Stream (Ephemeral)
+- Added **Live Stream (`▶ Live Stream` / `■ Stop`)** with **Reset Stats** (like pressing `r` in CLI `mtr`) on the **Device `MTR` tab**, **External Target Detail Workspace**, and **Fleet Overview Ad-Hoc Path Trace** (so you can live-stream *any* IP/hostname not in LibreNMS like `8.8.8.8` in a dark terminal-style live table).
+- Runs fast 1-packet ticks (`count: 1`, `live: true`, `save: false`) with rolling cumulative Welford `Snt / Loss% / Last / Avg / Best / Wrst / StDev` statistics, **zero snapshot disk writes**, **zero eventlog spam**, and a dedicated live-tick rate limit.
+- Updated `probe/mtr-probe.py` to support 1-packet cycles (`-c 1`) for remote pollers too.
+
 ## 1.7.1 — SLA Report Device Group & Device Name Filtering
 - Added **Device Group** dropdown (including **★ External / SaaS Targets**) and **Device / IP search** filter to the **SLA & ISP Escalation Report** (`/plugin/mtr/sla`), preserved across time windows (`24h / 7d / 30d / 90d`), **Print / PDF**, and **Export CSV**.
 

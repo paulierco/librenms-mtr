@@ -26,7 +26,7 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 - **Poller ↔ Poller Backbone Mesh (`/plugin/mtr/mesh`):** N × N colocation mesh matrix probing between your remote pollers (`Source → Destination`) with parallel **Run Full Mesh** to detect asymmetric WAN routing or underlay degradation.
 - **External / SaaS / Cloud Synthetic Targets & Dedicated Workspace:** Monitor any external IP or hostname (e.g., `outlook.office365.com`, `1.1.1.1`, SAP/Salesforce/ISP gateways) without adding it as a LibreNMS device — integrated across the Fleet Matrix, Scheduled Captures, SLA Report, and Dashboard Widget, with a clickable full **External Target Detail Workspace** (`/plugin/mtr/target`) featuring all 4 SVG graphs, Live Auto-Refresh, exports, and snapshot diffing.
 - **Native LibreNMS Dashboard Widget (`MTR Worst Paths`):** Auto-discovered in LibreNMS Dashboard → **Add Widgets**, showing the top worst paths across all devices and external targets right on your main NOC dashboard.
-- **Live Continuous Auto-Refresh:** `Off / 15s / 30s / 60s` live mode on the device MTR tab with countdown and overlap protection.
+- **CLI-Style Continuous Live MTR Stream (`▶ Live Stream` / `■ Stop`):** Ephemeral real-time troubleshooting mode (zero disk writes, zero eventlog spam) with rolling `Snt / Loss% / Last / Avg / Best / Wrst / StDev` stats and **Reset Stats** — available on every Device `MTR` tab, External Target workspace, and Fleet Overview Ad-Hoc Path Trace (for any IP not in LibreNMS). Plus `Off / 15s / 30s / 60s` snapshot auto-refresh.
 
 ### Automation, Remote Pollers & In-UI Administration
 - **100% In-UI Settings (No `.env` Needed):** Accessible under **Overview → Plugins → LibreNMS-MTR Settings** and **Overview → Plugins → Plugin Admin → `mtr` → Settings** (native `SettingsHook`), with encrypted secrets in `plugins.settings` and live **Test Binary** / **Test Remote Poller** buttons.
@@ -68,7 +68,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 1.7.1
+./lnms plugin:add community/librenms-mtr 1.8.0
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```

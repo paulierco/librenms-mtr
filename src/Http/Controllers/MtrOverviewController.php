@@ -173,10 +173,12 @@ final class MtrOverviewController extends Controller
         $label = trim((string) $request->input('label', '')) ?: null;
         $vantage = (string) $request->input('vantage', 'local');
         $triggerType = $request->boolean('as_baseline', false) ? 'baseline' : 'manual';
+        $isLive = $request->boolean('live', false);
+        $save = $isLive ? false : ($request->has('save') ? $request->boolean('save') : true);
         $options = [
             'vantage' => $vantage,
             'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
-            'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
+            'count' => (int) $request->input('count', $isLive ? 1 : SettingsStore::get('default_count', 10)),
             'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
             'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
             'packet_size' => $request->filled('packet_size') ? (int) $request->input('packet_size') : null,
@@ -184,13 +186,13 @@ final class MtrOverviewController extends Controller
         ];
 
         try {
-            $service->assertRateLimit($user);
+            $service->assertRateLimit($user, $isLive);
             if ($vantage === '__all__') {
-                $result = $service->runMultiAdHoc($target, $service->allEnabledVantageIds(), $options, $user, true, $label, $triggerType);
+                $result = $service->runMultiAdHoc($target, $service->allEnabledVantageIds(), $options, $user, $save, $label, $triggerType);
 
                 return response()->json($result, $result['ok'] ? 200 : 422);
             }
-            $result = $service->runAdHoc($target, $options, $user, true, $label, $triggerType);
+            $result = $service->runAdHoc($target, $options, $user, $save, $label, $triggerType);
 
             return response()->json($result);
         } catch (RuntimeException $e) {

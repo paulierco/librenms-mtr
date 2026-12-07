@@ -51,7 +51,7 @@ final class MtrRunner
         $settings = SettingsStore::all();
 
         $protocol = SettingsStore::normalizeProtocol((string) ($options['protocol'] ?? $settings['default_protocol']));
-        $count = SettingsStore::clampInt((int) ($options['count'] ?? $settings['default_count']), 3, 50);
+        $count = SettingsStore::clampInt((int) ($options['count'] ?? $settings['default_count']), 1, 50);
         $maxHops = SettingsStore::clampInt((int) ($options['max_hops'] ?? $settings['max_hops']), 5, 64);
         $tcpPort = SettingsStore::clampInt((int) ($options['port'] ?? $settings['default_tcp_port']), 1, 65535);
         $resolveDns = array_key_exists('resolve_dns', $options) ? (bool) $options['resolve_dns'] : (bool) $settings['resolve_dns'];
@@ -135,7 +135,7 @@ final class MtrRunner
         $validatedTarget = self::validateTarget($target);
         $settings = SettingsStore::all();
         $protocol = SettingsStore::normalizeProtocol((string) ($options['protocol'] ?? $settings['default_protocol']));
-        $count = SettingsStore::clampInt((int) ($options['count'] ?? $settings['default_count']), 3, 50);
+        $count = SettingsStore::clampInt((int) ($options['count'] ?? $settings['default_count']), 1, 50);
         $maxHops = SettingsStore::clampInt((int) ($options['max_hops'] ?? $settings['max_hops']), 5, 64);
         $tcpPort = SettingsStore::clampInt((int) ($options['port'] ?? $settings['default_tcp_port']), 1, 65535);
         $resolveDns = array_key_exists('resolve_dns', $options) ? (bool) $options['resolve_dns'] : (bool) $settings['resolve_dns'];

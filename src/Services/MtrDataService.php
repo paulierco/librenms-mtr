@@ -110,21 +110,23 @@ final class MtrDataService
             );
         }
 
-        $summary = $trace['summary'];
-        $this->logEvent(
-            $device,
-            sprintf(
-                '[MTR:%s] %s trace to %s via %s (%s): %.1f%% loss, %.1f ms avg (%d hops)',
-                $triggeredBy,
-                strtoupper($triggerType),
-                $trace['target'],
-                $trace['vantage_id'],
-                strtoupper((string) $trace['protocol']),
-                (float) ($summary['end_to_end_loss'] ?? 0.0),
-                (float) ($summary['avg_rtt'] ?? 0.0),
-                (int) ($summary['hop_count'] ?? 0)
-            )
-        );
+        if ($saveSnapshot) {
+            $summary = $trace['summary'];
+            $this->logEvent(
+                $device,
+                sprintf(
+                    '[MTR:%s] %s trace to %s via %s (%s): %.1f%% loss, %.1f ms avg (%d hops)',
+                    $triggeredBy,
+                    strtoupper($triggerType),
+                    $trace['target'],
+                    $trace['vantage_id'],
+                    strtoupper((string) $trace['protocol']),
+                    (float) ($summary['end_to_end_loss'] ?? 0.0),
+                    (float) ($summary['avg_rtt'] ?? 0.0),
+                    (int) ($summary['hop_count'] ?? 0)
+                )
+            );
+        }
 
         $trace['snapshot_id'] = $snapshotId;
         $trace['text_summary'] = MtrRunner::formatWorkNote($trace, $alertRule ?? '');
@@ -344,14 +346,17 @@ final class MtrDataService
     /**
      * Enforce per-user rate limit (requests per minute).
      */
-    public function assertRateLimit(string $userKey): void
+    public function assertRateLimit(string $userKey, bool $isLiveTick = false): void
     {
-        $limit = SettingsStore::clampInt((int) SettingsStore::get('rate_limit_per_minute', 15), 1, 120);
+        $limit = $isLiveTick
+            ? 120
+            : SettingsStore::clampInt((int) SettingsStore::get('rate_limit_per_minute', 15), 1, 120);
         if (! class_exists(Cache::class)) {
             return;
         }
         try {
-            $cacheKey = 'librenms_mtr_rl_'.sha1($userKey).'_'.date('YmdHi');
+            $prefix = $isLiveTick ? 'librenms_mtr_live_rl_' : 'librenms_mtr_rl_';
+            $cacheKey = $prefix.sha1($userKey).'_'.date('YmdHi');
             $hits = (int) Cache::get($cacheKey, 0);
             if ($hits >= $limit) {
                 throw new RuntimeException("Rate limit exceeded ({$limit} MTR runs/minute). Please wait a moment.");

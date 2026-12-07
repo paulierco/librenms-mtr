@@ -61,6 +61,7 @@
                     @endforeach
                 </select>
                 <button type="button" id="fleet-run-btn" class="btn btn-primary btn-sm"><i class="fa fa-play"></i> Run Trace</button>
+                <button type="button" id="fleet-live-btn" class="btn btn-success btn-sm" title="Continuous CLI-style live MTR stream for any IP/hostname (nothing saved to disk)"><i class="fa fa-bolt"></i> Live Stream</button>
             </div>
             <div id="fleet-result" style="margin-top: 12px; display: none;"></div>
         </div>
@@ -341,6 +342,132 @@
             btn.innerHTML = '<i class="fa fa-play"></i> Run Trace';
         }
     });
+
+    // Ad-Hoc CLI-Style Continuous Live MTR Stream (any IP/hostname, zero storage)
+    const fleetLiveBtn = document.getElementById('fleet-live-btn');
+    let fleetLiveActive = false;
+    let fleetLiveAbort = null;
+    let fleetLiveTicks = 0;
+    let fleetLiveHops = {};
+
+    function stopFleetLive() {
+        fleetLiveActive = false;
+        if (fleetLiveAbort) { try { fleetLiveAbort.abort(); } catch (e) {} fleetLiveAbort = null; }
+        if (fleetLiveBtn) {
+            fleetLiveBtn.className = 'btn btn-success btn-sm';
+            fleetLiveBtn.innerHTML = '<i class="fa fa-bolt"></i> Live Stream';
+        }
+        btn.disabled = false;
+    }
+
+    if (fleetLiveBtn) {
+        fleetLiveBtn.addEventListener('click', async () => {
+            if (fleetLiveActive) {
+                stopFleetLive();
+                return;
+            }
+            const target = document.getElementById('fleet-target').value.trim();
+            if (!target) return;
+            fleetLiveActive = true;
+            fleetLiveTicks = 0;
+            fleetLiveHops = {};
+            btn.disabled = true;
+            fleetLiveBtn.className = 'btn btn-danger btn-sm';
+            fleetLiveBtn.innerHTML = '<i class="fa fa-stop"></i> Stop Live';
+            out.style.display = 'block';
+            out.innerHTML = '<div class="alert alert-success" style="margin:0;"><i class="fa fa-spinner fa-spin"></i> Starting live MTR stream to <code>' + esc(target) + '</code> (ephemeral — not saved)...</div>';
+
+            const targetHref = '{{ route('mtr_plugin.target.show') }}?target=' + encodeURIComponent(target);
+            while (fleetLiveActive) {
+                fleetLiveAbort = new AbortController();
+                try {
+                    const res = await fetch('{{ route('mtr_plugin.run') }}', {
+                        method: 'POST',
+                        signal: fleetLiveAbort.signal,
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
+                        body: JSON.stringify({
+                            vantage: document.getElementById('fleet-vantage').value,
+                            target: target,
+                            protocol: document.getElementById('fleet-protocol').value,
+                            count: 1,
+                            live: true,
+                            save: false
+                        })
+                    });
+                    const data = await res.json();
+                    if (!fleetLiveActive) break;
+                    if (!res.ok || !data.ok) throw new Error(data.error || 'Live tick failed');
+                    fleetLiveTicks++;
+                    let maxHn = Math.max(0, ...Object.keys(fleetLiveHops).map(Number));
+                    (data.hops || []).forEach(h => {
+                        const hn = Number(h.hop || 0);
+                        if (hn <= 0) return;
+                        maxHn = Math.max(maxHn, hn);
+                        if (!fleetLiveHops[hn]) {
+                            fleetLiveHops[hn] = { hop: hn, host: h.host || '???', ip: h.ip || '', owner: h.owner_label || '', snt: 0, recv: 0, lost: 0, last: 0, mean: 0, m2: 0, best: null, wrst: null };
+                        }
+                        const st = fleetLiveHops[hn];
+                        if (h.ip && !st.ip) { st.host = h.host || st.host; st.ip = h.ip; st.owner = h.owner_label || st.owner; }
+                        const rtt = Number(h.last || h.avg || 0);
+                        const ok = !h.is_timeout && Number(h.loss || 0) < 100 && rtt > 0;
+                        st.snt += 1;
+                        if (ok) {
+                            st.recv += 1;
+                            st.last = rtt;
+                            const d = rtt - st.mean;
+                            st.mean += d / st.recv;
+                            st.m2 += d * (rtt - st.mean);
+                            st.best = st.best === null ? rtt : Math.min(st.best, rtt);
+                            st.wrst = st.wrst === null ? rtt : Math.max(st.wrst, rtt);
+                        } else {
+                            st.lost += 1;
+                        }
+                    });
+
+                    let rowsHtml = '';
+                    for (let hn = 1; hn <= maxHn; hn++) {
+                        const st = fleetLiveHops[hn];
+                        if (!st) continue;
+                        const loss = st.snt > 0 ? (st.lost / st.snt) * 100 : 0;
+                        const stdev = st.recv > 1 ? Math.sqrt(st.m2 / st.recv) : 0;
+                        rowsHtml += '<tr>' +
+                            '<td>' + st.hop + '.</td>' +
+                            '<td>' + esc(st.recv === 0 ? '(waiting for reply)' : st.host) + (st.ip && st.ip !== st.host ? ' <span style="opacity:0.65;">(' + esc(st.ip) + ')</span>' : '') + '</td>' +
+                            '<td style="opacity:0.8;">' + esc(st.owner) + '</td>' +
+                            '<td class="text-right" style="' + (loss > 0 ? 'color:#f87171;font-weight:700;' : '') + '">' + loss.toFixed(1) + '%</td>' +
+                            '<td class="text-right">' + st.snt + '</td>' +
+                            '<td class="text-right">' + (st.recv ? st.last.toFixed(1) : '—') + '</td>' +
+                            '<td class="text-right"><strong>' + (st.recv ? st.mean.toFixed(1) : '—') + '</strong></td>' +
+                            '<td class="text-right">' + (st.best !== null ? st.best.toFixed(1) : '—') + '</td>' +
+                            '<td class="text-right">' + (st.wrst !== null ? st.wrst.toFixed(1) : '—') + '</td>' +
+                            '<td class="text-right">' + (st.recv > 1 ? stdev.toFixed(1) : '0.0') + '</td>' +
+                            '</tr>';
+                    }
+
+                    out.innerHTML = '<div style="background:#0f172a;color:#e2e8f0;border-radius:6px;padding:12px 14px;font-family:monospace;font-size:12px;">' +
+                        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;border-bottom:1px solid #334155;padding-bottom:6px;">' +
+                        '<span><span style="color:#4ade80;">● LIVE</span> ' + esc(data.vantage_name || 'local') + ' → <strong>' + esc(data.target || target) + '</strong> (' + esc(String(data.protocol || 'icmp').toUpperCase()) + ') · Snt: ' + fleetLiveTicks + ' <span style="opacity:0.65;">(not saved)</span></span>' +
+                        '<span style="display:flex;gap:6px;">' +
+                        '<button type="button" id="fleet-live-reset" class="btn btn-xs btn-default"><i class="fa fa-undo"></i> Reset Stats</button>' +
+                        '<a href="' + targetHref + '" class="btn btn-xs btn-primary"><i class="fa fa-external-link"></i> Open Workspace</a>' +
+                        '</span></div>' +
+                        '<table class="table table-condensed" style="margin:0;color:#e2e8f0;background:transparent;">' +
+                        '<thead><tr style="color:#94a3b8;border-bottom:1px solid #334155;"><th>#</th><th>Host</th><th>Owner</th><th class="text-right">Loss%</th><th class="text-right">Snt</th><th class="text-right">Last</th><th class="text-right">Avg</th><th class="text-right">Best</th><th class="text-right">Wrst</th><th class="text-right">StDev</th></tr></thead>' +
+                        '<tbody>' + rowsHtml + '</tbody></table></div>';
+                    document.getElementById('fleet-live-reset')?.addEventListener('click', () => { fleetLiveTicks = 0; fleetLiveHops = {}; });
+                } catch (err) {
+                    if (!fleetLiveActive || err.name === 'AbortError') break;
+                    out.innerHTML = '<div class="alert alert-danger">Live stream error: ' + esc(err.message) + '</div>';
+                    stopFleetLive();
+                    break;
+                }
+                if (fleetLiveActive) {
+                    await new Promise(r => setTimeout(r, 350));
+                }
+            }
+        });
+        window.addEventListener('beforeunload', stopFleetLive);
+    }
 
     const allVantageIds = @json(array_map(static fn (array $v): string => (string) $v['id'], $vantages));
     const defaultCount = {{ (int) $defaultCount }};

@@ -82,7 +82,7 @@ def build_mtr_argv(
         proto = "icmp"
 
     max_count = int(os.environ.get("MTR_PROBE_MAX_COUNT", "50"))
-    cycles = max(3, min(max_count, int(count)))
+    cycles = max(1, min(max_count, int(count)))
     hops = max(5, min(64, int(max_hops)))
     tcp_port = max(1, min(65535, int(port)))
 
