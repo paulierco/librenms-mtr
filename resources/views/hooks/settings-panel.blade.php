@@ -5,8 +5,9 @@
 
 <div class="mtr-settings-wrap" id="mtr-settings-root"
      data-test-url="{{ route('mtr_plugin.settings.test') }}"
+     data-test-vantage-url="{{ route('mtr_plugin.settings.test_vantage') }}"
      data-csrf="{{ csrf_token() }}"
-     style="max-width: 1020px;">
+     style="max-width: 1080px;">
 
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
         <div>
@@ -151,21 +152,24 @@
                 <button type="button" id="mtr-add-vantage-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add Remote Poller</button>
             </div>
             <div class="panel-body">
-                <p class="help-block" style="margin-top: 0;">Run <code>probe/mtr-probe.py</code> on each remote LibreNMS poller (port <code>8765</code>) and register it below to select it from the <strong>Source Vantage</strong> dropdown.</p>
+                <p class="help-block" style="margin-top: 0;">Run <code>probe/mtr-probe.py</code> on each remote LibreNMS poller (port <code>8765</code>) and register it below. Set an optional <strong>Poller Grp</strong> ID to auto-select that poller for devices in that LibreNMS Poller Group.</p>
                 <div id="mtr-vantages-container">
                     @foreach ($vantagesList as $i => $v)
-                        <div class="row mtr-vantage-row" style="margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(128,128,128,0.15);">
-                            <div class="col-sm-2"><input type="text" data-field="vantage_id" name="vantage_id[{{ $i }}]" class="form-control input-sm" placeholder="id (e.g. lon-01)" value="{{ $v['id'] ?? '' }}"></div>
-                            <div class="col-sm-2"><input type="text" data-field="vantage_name" name="vantage_name[{{ $i }}]" class="form-control input-sm" placeholder="Display Name" value="{{ $v['name'] ?? '' }}"></div>
-                            <div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[{{ $i }}]" class="form-control input-sm" placeholder="http://10.42.0.5:8765" value="{{ $v['url'] ?? '' }}"></div>
-                            <div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[{{ $i }}]" class="form-control input-sm" placeholder="Shared secret"></div>
-                            <div class="col-sm-2" style="padding-top: 5px;">
-                                <label class="checkbox-inline"><input type="checkbox" data-field="vantage_enabled" name="vantage_enabled[{{ $i }}]" value="1" {{ ! empty($v['enabled']) ? 'checked' : '' }}> On</label>
-                                <label class="checkbox-inline"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[{{ $i }}]" value="1" {{ ! empty($v['verify_ssl']) ? 'checked' : '' }}> SSL</label>
+                        <div class="mtr-vantage-row" style="margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(128,128,128,0.15);">
+                            <div class="row">
+                                <div class="col-sm-2"><input type="text" data-field="vantage_id" name="vantage_id[{{ $i }}]" class="form-control input-sm" placeholder="id (e.g. lon-01)" value="{{ $v['id'] ?? '' }}"></div>
+                                <div class="col-sm-2"><input type="text" data-field="vantage_name" name="vantage_name[{{ $i }}]" class="form-control input-sm" placeholder="Display Name" value="{{ $v['name'] ?? '' }}"></div>
+                                <div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[{{ $i }}]" class="form-control input-sm" placeholder="http://10.42.0.5:8765" value="{{ $v['url'] ?? '' }}"></div>
+                                <div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[{{ $i }}]" class="form-control input-sm" placeholder="Shared secret"></div>
+                                <div class="col-sm-1"><input type="number" min="0" data-field="vantage_poller_group" name="vantage_poller_group[{{ $i }}]" class="form-control input-sm" placeholder="Grp" title="Optional LibreNMS Poller Group ID for auto-selection" value="{{ $v['poller_group'] ?? '' }}"></div>
+                                <div class="col-sm-2 text-right" style="padding-top: 3px; white-space: nowrap;">
+                                    <label class="checkbox-inline" style="margin-right: 4px;"><input type="checkbox" data-field="vantage_enabled" name="vantage_enabled[{{ $i }}]" value="1" {{ ! empty($v['enabled']) ? 'checked' : '' }}> On</label>
+                                    <label class="checkbox-inline" style="margin-right: 6px;"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[{{ $i }}]" value="1" {{ ! empty($v['verify_ssl']) ? 'checked' : '' }}> SSL</label>
+                                    <button type="button" class="btn btn-xs btn-default mtr-test-vantage" title="Test remote poller health & HMAC"><i class="fa fa-plug"></i></button>
+                                    <button type="button" class="btn btn-xs btn-danger mtr-remove-vantage" title="Remove remote poller"><i class="fa fa-trash"></i></button>
+                                </div>
                             </div>
-                            <div class="col-sm-1 text-right" style="padding-top: 3px;">
-                                <button type="button" class="btn btn-xs btn-danger mtr-remove-vantage" title="Remove remote poller"><i class="fa fa-trash"></i></button>
-                            </div>
+                            <div class="mtr-vantage-status" style="font-size: 11px; margin-top: 4px; display: none;"></div>
                         </div>
                     @endforeach
                 </div>
@@ -239,13 +243,42 @@
     }
 
     if (container) {
-        container.addEventListener('click', (e) => {
-            const btn = e.target.closest('.mtr-remove-vantage');
-            if (!btn) return;
-            const row = btn.closest('.mtr-vantage-row');
-            if (row) {
-                row.remove();
-                reindexVantages();
+        container.addEventListener('click', async (e) => {
+            const delBtn = e.target.closest('.mtr-remove-vantage');
+            if (delBtn) {
+                const row = delBtn.closest('.mtr-vantage-row');
+                if (row) {
+                    row.remove();
+                    reindexVantages();
+                }
+                return;
+            }
+            const tBtn = e.target.closest('.mtr-test-vantage');
+            if (tBtn) {
+                const row = tBtn.closest('.mtr-vantage-row');
+                const statusEl = row.querySelector('.mtr-vantage-status');
+                const idVal = (row.querySelector('[data-field="vantage_id"]')?.value || '').trim();
+                const urlVal = (row.querySelector('[data-field="vantage_url"]')?.value || '').trim();
+                const secVal = (row.querySelector('[data-field="vantage_secret"]')?.value || '').trim();
+                const sslVal = !!row.querySelector('[data-field="vantage_verify_ssl"]')?.checked;
+                tBtn.disabled = true;
+                statusEl.style.display = 'block';
+                statusEl.innerHTML = '<span style="opacity:0.75;"><i class="fa fa-spinner fa-spin"></i> Testing remote poller...</span>';
+                try {
+                    const res = await fetch(root.dataset.testVantageUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': root.dataset.csrf },
+                        body: JSON.stringify({ id: idVal, url: urlVal, secret: secVal, verify_ssl: sslVal })
+                    });
+                    const data = await res.json();
+                    statusEl.innerHTML = data.ok
+                        ? '<span class="text-success"><i class="fa fa-check"></i> ' + String(data.message || 'OK') + '</span>'
+                        : '<span class="text-danger"><i class="fa fa-times"></i> ' + String(data.message || 'Failed') + '</span>';
+                } catch (err) {
+                    statusEl.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> Test request failed.</span>';
+                } finally {
+                    tBtn.disabled = false;
+                }
             }
         });
     }
@@ -254,18 +287,21 @@
         addBtn.addEventListener('click', () => {
             const idx = container.querySelectorAll('.mtr-vantage-row').length;
             const row = document.createElement('div');
-            row.className = 'row mtr-vantage-row';
+            row.className = 'mtr-vantage-row';
             row.style.cssText = 'margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid rgba(128,128,128,0.15);';
             row.innerHTML =
+                '<div class="row">' +
                 '<div class="col-sm-2"><input type="text" data-field="vantage_id" name="vantage_id[' + idx + ']" class="form-control input-sm" placeholder="id (e.g. lon-01)"></div>' +
                 '<div class="col-sm-2"><input type="text" data-field="vantage_name" name="vantage_name[' + idx + ']" class="form-control input-sm" placeholder="Display Name"></div>' +
                 '<div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[' + idx + ']" class="form-control input-sm" placeholder="http://10.42.0.5:8765"></div>' +
                 '<div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[' + idx + ']" class="form-control input-sm" placeholder="Shared secret"></div>' +
-                '<div class="col-sm-2" style="padding-top:5px;">' +
-                '<label class="checkbox-inline"><input type="checkbox" data-field="vantage_enabled" name="vantage_enabled[' + idx + ']" value="1" checked> On</label> ' +
-                '<label class="checkbox-inline"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[' + idx + ']" value="1" checked> SSL</label></div>' +
-                '<div class="col-sm-1 text-right" style="padding-top:3px;">' +
-                '<button type="button" class="btn btn-xs btn-danger mtr-remove-vantage" title="Remove remote poller"><i class="fa fa-trash"></i></button></div>';
+                '<div class="col-sm-1"><input type="number" min="0" data-field="vantage_poller_group" name="vantage_poller_group[' + idx + ']" class="form-control input-sm" placeholder="Grp" title="Optional LibreNMS Poller Group ID"></div>' +
+                '<div class="col-sm-2 text-right" style="padding-top:3px;white-space:nowrap;">' +
+                '<label class="checkbox-inline" style="margin-right:4px;"><input type="checkbox" data-field="vantage_enabled" name="vantage_enabled[' + idx + ']" value="1" checked> On</label>' +
+                '<label class="checkbox-inline" style="margin-right:6px;"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[' + idx + ']" value="1" checked> SSL</label>' +
+                '<button type="button" class="btn btn-xs btn-default mtr-test-vantage" title="Test remote poller health & HMAC"><i class="fa fa-plug"></i></button> ' +
+                '<button type="button" class="btn btn-xs btn-danger mtr-remove-vantage" title="Remove remote poller"><i class="fa fa-trash"></i></button></div></div>' +
+                '<div class="mtr-vantage-status" style="font-size:11px;margin-top:4px;display:none;"></div>';
             container.appendChild(row);
             reindexVantages();
         });

@@ -115,7 +115,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"ok": False, "error": "Not found"})
 
     def do_POST(self) -> None:
-        if self.path != "/run":
+        if self.path not in ("/run", "/verify"):
             self._send_json(404, {"ok": False, "error": "Not found"})
             return
 
@@ -134,6 +134,10 @@ class ProbeHandler(BaseHTTPRequestHandler):
             if not verify_signature(body, ts, sig, secret):
                 self._send_json(401, {"ok": False, "error": "Invalid or expired HMAC signature"})
                 return
+
+        if self.path == "/verify":
+            self._send_json(200, {"ok": True, "hmac_verified": not allow_insecure})
+            return
 
         try:
             req = json.loads(body.decode("utf-8"))

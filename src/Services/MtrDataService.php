@@ -36,16 +36,25 @@ final class MtrDataService
         $defaultTarget = $this->resolveDeviceTarget($device);
         $quickTargets = $this->quickTargetsForDevice($device, $defaultTarget);
         $vantages = $this->availableVantages($settings);
+        $defaultVantage = $this->resolveDefaultVantageForDevice($device, $settings);
         $snapshots = $this->snapshots->listForDevice((int) $device->device_id, 30);
 
         $latestSnapshot = null;
         if ($snapshots !== []) {
             $latestSnapshot = $this->snapshots->find((int) $snapshots[0]['id']);
+            if ($latestSnapshot !== null && is_array($latestSnapshot['payload'] ?? null) && empty($latestSnapshot['payload']['text_summary'])) {
+                $latestSnapshot['payload']['text_summary'] = MtrRunner::formatWorkNote(
+                    $latestSnapshot['payload'],
+                    (string) ($latestSnapshot['alert_rule'] ?? '')
+                );
+            }
         }
 
         return [
             'device' => $device,
             'defaultTarget' => $defaultTarget,
+            'defaultVantage' => $defaultVantage,
+            'devicePollerGroup' => isset($device->poller_group) ? (int) $device->poller_group : 0,
             'quickTargets' => $quickTargets,
             'vantages' => $vantages,
             'snapshots' => $snapshots,
@@ -114,6 +123,7 @@ final class MtrDataService
         );
 
         $trace['snapshot_id'] = $snapshotId;
+        $trace['text_summary'] = MtrRunner::formatWorkNote($trace, $alertRule ?? '');
 
         return $trace;
     }
@@ -144,8 +154,46 @@ final class MtrDataService
         }
 
         $trace['snapshot_id'] = $snapshotId;
+        $trace['text_summary'] = MtrRunner::formatWorkNote($trace);
 
         return $trace;
+    }
+
+    /**
+     * Match a device's LibreNMS `poller_group` to a configured remote vantage (or fall back to `local`).
+     *
+     * @param array<string, mixed>|null $settings
+     */
+    public function resolveDefaultVantageForDevice(Device $device, ?array $settings = null): string
+    {
+        $group = isset($device->poller_group) && is_numeric($device->poller_group)
+            ? (int) $device->poller_group
+            : null;
+
+        return self::matchVantageForPollerGroup($group, (array) (($settings ?? SettingsStore::all())['vantages'] ?? []));
+    }
+
+    /**
+     * Pure helper to match a poller_group integer to an enabled vantage ID.
+     *
+     * @param array<int, array<string, mixed>> $vantages
+     */
+    public static function matchVantageForPollerGroup(?int $pollerGroup, array $vantages): string
+    {
+        if ($pollerGroup === null) {
+            return 'local';
+        }
+        foreach ($vantages as $v) {
+            if (is_array($v)
+                && ! empty($v['enabled'])
+                && array_key_exists('poller_group', $v)
+                && $v['poller_group'] !== null
+                && (int) $v['poller_group'] === $pollerGroup) {
+                return (string) $v['id'];
+            }
+        }
+
+        return 'local';
     }
 
     /**
@@ -188,9 +236,11 @@ final class MtrDataService
 
         foreach ((array) ($cfg['vantages'] ?? []) as $v) {
             if (is_array($v) && ! empty($v['enabled'])) {
+                $pg = $v['poller_group'] ?? null;
                 $list[] = [
                     'id' => (string) $v['id'],
-                    'name' => (string) $v['name'],
+                    'name' => (string) $v['name'].($pg !== null ? " [Poller Group {$pg}]" : ''),
+                    'poller_group' => $pg,
                     'is_local' => false,
                 ];
             }

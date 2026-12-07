@@ -87,6 +87,12 @@ final class MtrDeviceController extends Controller
         if ($snap === null || (int) $snap['device_id'] !== (int) $device->device_id) {
             return response()->json(['ok' => false, 'error' => 'Snapshot not found.'], 404);
         }
+        if (is_array($snap['payload'] ?? null) && empty($snap['payload']['text_summary'])) {
+            $snap['payload']['text_summary'] = \LibreNMS\Plugins\Mtr\Services\MtrRunner::formatWorkNote(
+                $snap['payload'],
+                (string) ($snap['alert_rule'] ?? '')
+            );
+        }
 
         return response()->json(['ok' => true, 'snapshot' => $snap]);
     }

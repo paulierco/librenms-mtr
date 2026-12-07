@@ -50,8 +50,13 @@ final class MtrWebhookController extends Controller
             $device = Device::query()->where('hostname', $hostname)->first();
         }
 
+        $requestedVantage = trim((string) $request->input('vantage', ''));
+        $vantage = $requestedVantage !== ''
+            ? $requestedVantage
+            : ($device !== null ? $service->resolveDefaultVantageForDevice($device) : 'local');
+
         $options = [
-            'vantage' => (string) $request->input('vantage', 'local'),
+            'vantage' => $vantage,
             'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
             'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
             'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),

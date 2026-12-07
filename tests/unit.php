@@ -6,8 +6,10 @@ require_once __DIR__.'/../src/Services/SettingsStore.php';
 require_once __DIR__.'/../src/Services/MtrRunner.php';
 require_once __DIR__.'/../src/Services/HopEnricher.php';
 require_once __DIR__.'/../src/Services/SnapshotStore.php';
+require_once __DIR__.'/../src/Services/MtrDataService.php';
 
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
+use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
@@ -160,5 +162,16 @@ ok(SettingsStore::sanitizeDbPath('/opt/librenms/storage/app/mtr.sqlite') === '/o
 ok(SettingsStore::sanitizeDbPath('../etc/passwd') === '', 'rejects path traversal in sqlite db path');
 ok(SettingsStore::normalizeProtocol('TCP') === 'tcp', 'normalizes protocol');
 ok(SettingsStore::normalizeProtocol('bogus') === 'icmp', 'falls back invalid protocol to icmp');
+
+// 9. Remote vantage poller_group sanitization & auto-matching
+$vantages = SettingsStore::sanitizeVantages([
+    ['id' => 'lon-01', 'name' => 'London Poller', 'url' => 'http://10.42.0.5:8765', 'poller_group' => '2', 'enabled' => true],
+    ['id' => 'fra-01', 'name' => 'Frankfurt Poller', 'url' => 'http://10.10.0.5:8765', 'poller_group' => '', 'enabled' => true],
+    ['id' => 'off-01', 'name' => 'Disabled Poller', 'url' => 'http://10.99.0.5:8765', 'poller_group' => 3, 'enabled' => false],
+]);
+ok(count($vantages) === 3 && $vantages[0]['poller_group'] === 2 && $vantages[1]['poller_group'] === null, 'sanitizes vantage poller_group values');
+ok(MtrDataService::matchVantageForPollerGroup(2, $vantages) === 'lon-01', 'auto-selects enabled vantage matching poller_group');
+ok(MtrDataService::matchVantageForPollerGroup(3, $vantages) === 'local', 'ignores disabled vantage for poller_group');
+ok(MtrDataService::matchVantageForPollerGroup(99, $vantages) === 'local', 'falls back to local when no poller_group matches');
 
 echo "\nAll {$passed} unit assertions passed.\n";

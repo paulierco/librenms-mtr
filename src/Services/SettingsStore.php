@@ -212,7 +212,7 @@ final class SettingsStore
 
     /**
      * @param array<int|string, mixed> $raw
-     * @return array<int, array{id: string, name: string, url: string, secret: string, verify_ssl: bool, enabled: bool}>
+     * @return array<int, array{id: string, name: string, url: string, secret: string, poller_group: int|null, verify_ssl: bool, enabled: bool}>
      */
     public static function sanitizeVantages(array $raw): array
     {
@@ -233,11 +233,16 @@ final class SettingsStore
                 continue;
             }
             $seen[$id] = true;
+            $pgRaw = $item['poller_group'] ?? null;
+            $pollerGroup = ($pgRaw !== null && $pgRaw !== '' && is_numeric($pgRaw))
+                ? max(0, (int) $pgRaw)
+                : null;
             $clean[] = [
                 'id' => substr($id, 0, 48),
                 'name' => substr($name, 0, 80),
                 'url' => substr($url, 0, 255),
                 'secret' => trim((string) ($item['secret'] ?? '')),
+                'poller_group' => $pollerGroup,
                 'verify_ssl' => ! array_key_exists('verify_ssl', $item) || ! empty($item['verify_ssl']),
                 'enabled' => ! array_key_exists('enabled', $item) || ! empty($item['enabled']),
             ];
@@ -294,6 +299,7 @@ final class SettingsStore
                 'name' => $v['name'],
                 'url' => $v['url'],
                 'secret_encrypted' => $enc,
+                'poller_group' => $v['poller_group'],
                 'verify_ssl' => $v['verify_ssl'],
                 'enabled' => $v['enabled'],
             ];

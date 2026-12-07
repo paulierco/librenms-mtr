@@ -71,10 +71,10 @@
     {{-- Controls Toolbar --}}
     <div class="mtr-toolbar">
         <div class="mtr-field" style="min-width: 190px;">
-            <label for="mtr-vantage">Source Vantage</label>
+            <label for="mtr-vantage">Source Vantage @if (($defaultVantage ?? 'local') !== 'local') <span class="label label-info" style="font-size: 9px; padding: 1px 4px;">Poller Grp {{ $devicePollerGroup ?? 0 }}</span> @endif</label>
             <select id="mtr-vantage" class="form-control input-sm">
                 @foreach ($vantages as $v)
-                    <option value="{{ $v['id'] }}">{{ $v['name'] }}</option>
+                    <option value="{{ $v['id'] }}" {{ ($defaultVantage ?? 'local') === $v['id'] ? 'selected' : '' }}>{{ $v['name'] }}</option>
                 @endforeach
             </select>
         </div>
@@ -165,6 +165,7 @@
         <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
             <span><strong><i class="fa fa-random"></i> Hop-by-Hop Report</strong> <small id="mtr-meta-label" style="opacity: 0.75; margin-left: 6px;"></small></span>
             <div id="mtr-export-links" style="display: none;">
+                <button type="button" id="mtr-copy-note" class="btn btn-xs btn-default" title="Copy formatted plain-text work note for ServiceNow / Teams"><i class="fa fa-clipboard"></i> Copy Work Note</button>
                 <a id="mtr-export-csv" href="#" class="btn btn-xs btn-default"><i class="fa fa-download"></i> CSV</a>
                 <a id="mtr-export-json" href="#" class="btn btn-xs btn-default"><i class="fa fa-code"></i> JSON</a>
             </div>
@@ -537,6 +538,30 @@
 
     document.getElementById('mtr-run-btn').addEventListener('click', () => executeRun(false));
     document.getElementById('mtr-baseline-btn').addEventListener('click', () => executeRun(true));
+
+    const copyBtn = document.getElementById('mtr-copy-note');
+    if (copyBtn) {
+        copyBtn.addEventListener('click', async () => {
+            if (!currentTrace) return;
+            const text = currentTrace.text_summary || '';
+            if (!text) return;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(text);
+                } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = text;
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    ta.remove();
+                }
+                const orig = copyBtn.innerHTML;
+                copyBtn.innerHTML = '<i class="fa fa-check"></i> Copied!';
+                setTimeout(() => { copyBtn.innerHTML = orig; }, 1600);
+            } catch (e) {}
+        });
+    }
 
     document.getElementById('mtr-diff-btn').addEventListener('click', async () => {
         const b = document.getElementById('mtr-diff-base').value;

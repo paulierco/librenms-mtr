@@ -148,6 +148,87 @@ final class MtrRunner
     }
 
     /**
+     * Test connectivity to a remote `mtr-probe.py` vantage via GET /health
+     * and optionally verify HMAC signature via POST /verify.
+     *
+     * @return array{ok: bool, health: bool, hmac_verified: bool|null, message: string}
+     */
+    public function testRemoteVantage(string $url, string $secret = '', bool $verifySsl = true): array
+    {
+        $base = rtrim(trim($url), '/');
+        if ($base === '' || ! preg_match('#^https?://#i', $base)) {
+            return ['ok' => false, 'health' => false, 'hmac_verified' => null, 'message' => 'Invalid URL (must start with http:// or https://).'];
+        }
+
+        $ch = curl_init($base.'/health');
+        if ($ch === false) {
+            return ['ok' => false, 'health' => false, 'hmac_verified' => null, 'message' => 'Failed to initialize cURL.'];
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 5,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_SSL_VERIFYPEER => $verifySsl,
+            CURLOPT_SSL_VERIFYHOST => $verifySsl ? 2 : 0,
+        ]);
+        $resp = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+
+        if ($resp === false || $code < 200 || $code >= 300) {
+            return [
+                'ok' => false,
+                'health' => false,
+                'hmac_verified' => null,
+                'message' => $resp === false ? "Unreachable: {$err}" : "Health check returned HTTP {$code}",
+            ];
+        }
+
+        if ($secret === '') {
+            return ['ok' => true, 'health' => true, 'hmac_verified' => null, 'message' => 'Reachable (/health OK; no secret provided to verify HMAC).'];
+        }
+
+        $body = '{"ping":true}';
+        $ts = (string) time();
+        $sig = self::signPayload($body, $ts, $secret);
+
+        $vch = curl_init($base.'/verify');
+        if ($vch === false) {
+            return ['ok' => true, 'health' => true, 'hmac_verified' => null, 'message' => 'Reachable (/health OK).'];
+        }
+        curl_setopt_array($vch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'X-Mtr-Timestamp: '.$ts,
+                'X-Mtr-Signature: '.$sig,
+            ],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 5,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_SSL_VERIFYPEER => $verifySsl,
+            CURLOPT_SSL_VERIFYHOST => $verifySsl ? 2 : 0,
+        ]);
+        $vResp = curl_exec($vch);
+        $vCode = (int) curl_getinfo($vch, CURLINFO_HTTP_CODE);
+        curl_close($vch);
+
+        if ($vCode === 200) {
+            return ['ok' => true, 'health' => true, 'hmac_verified' => true, 'message' => 'Connected · HMAC verified'];
+        }
+        if ($vCode === 401) {
+            return ['ok' => false, 'health' => true, 'hmac_verified' => false, 'message' => 'Reachable, but HMAC secret mismatch (HTTP 401).'];
+        }
+        if ($vCode === 404) {
+            return ['ok' => true, 'health' => true, 'hmac_verified' => null, 'message' => 'Reachable (/health OK; upgrade mtr-probe.py for HMAC /verify).'];
+        }
+
+        return ['ok' => false, 'health' => true, 'hmac_verified' => false, 'message' => "HMAC verify failed (HTTP {$vCode}): ".substr((string) $vResp, 0, 120)];
+    }
+
+    /**
      * Parse raw `mtr --json` output into normalized hop records.
      *
      * @return array{src: string, dst: string, hops: array<int, array<string, mixed>>}

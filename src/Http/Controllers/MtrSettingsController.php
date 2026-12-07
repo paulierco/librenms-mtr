@@ -41,6 +41,7 @@ final class MtrSettingsController extends Controller
         $ids = (array) $request->input('vantage_id', []);
         $urls = (array) $request->input('vantage_url', []);
         $secrets = (array) $request->input('vantage_secret', []);
+        $pollerGroups = (array) $request->input('vantage_poller_group', []);
         $verifySsls = (array) $request->input('vantage_verify_ssl', []);
         $enableds = (array) $request->input('vantage_enabled', []);
 
@@ -55,6 +56,7 @@ final class MtrSettingsController extends Controller
                 'name' => $nameStr,
                 'url' => $urlStr,
                 'secret' => trim((string) ($secrets[$i] ?? '')),
+                'poller_group' => $pollerGroups[$i] ?? null,
                 'verify_ssl' => ! empty($verifySsls[$i]),
                 'enabled' => ! empty($enableds[$i]),
             ];
@@ -98,6 +100,31 @@ final class MtrSettingsController extends Controller
             'ok' => $local['ok'],
             'local' => $local,
         ], $local['ok'] ? 200 : 422);
+    }
+
+    public function testVantage(Request $request, MtrRunner $runner): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        $this->authorizeAdmin($request);
+
+        $id = trim((string) $request->input('id', ''));
+        $url = trim((string) $request->input('url', ''));
+        $secret = trim((string) $request->input('secret', ''));
+        $verifySsl = $request->has('verify_ssl') ? $request->boolean('verify_ssl') : true;
+
+        // If secret field is blank in the UI, fall back to the stored encrypted secret for this vantage ID.
+        if ($secret === '' && $id !== '') {
+            foreach ((array) SettingsStore::get('vantages', []) as $v) {
+                if (is_array($v) && ($v['id'] ?? '') === $id && ! empty($v['secret'])) {
+                    $secret = (string) $v['secret'];
+                    break;
+                }
+            }
+        }
+
+        $res = $runner->testRemoteVantage($url, $secret, $verifySsl);
+
+        return response()->json($res, $res['ok'] ? 200 : 422);
     }
 
     private function authorizeAdmin(Request $request): void

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 — Poller Group Auto-Mapping, Remote Poller Testing & Copy Work Note
+- Added optional **LibreNMS Poller Group** mapping per remote vantage in Settings: opening the MTR tab (or triggering the alert webhook without an explicit `vantage`) now automatically pre-selects the matching remote poller.
+- Added a live per-row **Test** button (`fa-plug`) for remote pollers in Settings (`POST /plugin/mtr/settings/test-vantage`) plus `POST /verify` on `probe/mtr-probe.py` to test both `/health` reachability and HMAC secret verification.
+- Added a one-click **Copy Work Note** button on the device MTR tab to copy the formatted plain-text diagnosis table straight into ServiceNow, Jira, or Teams.
+
 ## 0.3.0 — Interactive Hop Inspector & Snapshot Controls
 - Upgraded the device `MTR` tab UI to match the interactive mockup: added clickable hop cards with color-coded status dots, legend, and a live **Hop Inspector** bar (Best/Avg/Worst/Jitter + quick links to the matched LibreNMS device and its MTR tab).
 - Added color-coded KPI values (green `0.0%` loss, red loss, amber high RTT/jitter).
