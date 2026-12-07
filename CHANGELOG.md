@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 — PNG & PDF Report Exports
+- Added zero-dependency **PNG** export (2x high-DPI Canvas report card with header, diagnosis banner, KPI cards, enriched hop table, and latency bars).
+- Added **PDF** export (print-optimized landscape report view for native browser Save-as-PDF with selectable vector text).
+
 ## 0.4.0 — Poller Group Auto-Mapping, Remote Poller Testing & Copy Work Note
 - Added optional **LibreNMS Poller Group** mapping per remote vantage in Settings: opening the MTR tab (or triggering the alert webhook without an explicit `vantage`) now automatically pre-selects the matching remote poller.
 - Added a live per-row **Test** button (`fa-plug`) for remote pollers in Settings (`POST /plugin/mtr/settings/test-vantage`) plus `POST /verify` on `probe/mtr-probe.py` to test both `/health` reachability and HMAC secret verification.

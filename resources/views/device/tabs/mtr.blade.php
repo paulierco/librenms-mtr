@@ -166,6 +166,8 @@
             <span><strong><i class="fa fa-random"></i> Hop-by-Hop Report</strong> <small id="mtr-meta-label" style="opacity: 0.75; margin-left: 6px;"></small></span>
             <div id="mtr-export-links" style="display: none;">
                 <button type="button" id="mtr-copy-note" class="btn btn-xs btn-default" title="Copy formatted plain-text work note for ServiceNow / Teams"><i class="fa fa-clipboard"></i> Copy Work Note</button>
+                <button type="button" id="mtr-export-png" class="btn btn-xs btn-default" title="Download high-resolution PNG report"><i class="fa fa-image"></i> PNG</button>
+                <button type="button" id="mtr-export-pdf" class="btn btn-xs btn-default" title="Print or Save as PDF report"><i class="fa fa-file-pdf-o"></i> PDF</button>
                 <a id="mtr-export-csv" href="#" class="btn btn-xs btn-default"><i class="fa fa-download"></i> CSV</a>
                 <a id="mtr-export-json" href="#" class="btn btn-xs btn-default"><i class="fa fa-code"></i> JSON</a>
             </div>
@@ -562,6 +564,182 @@
             } catch (e) {}
         });
     }
+
+    function exportReportPng() {
+        if (!currentTrace || !Array.isArray(currentTrace.hops)) return;
+        const hops = currentTrace.hops;
+        const sum = currentTrace.summary || {};
+        const dpr = 2;
+        const W = 1160;
+        const rowH = 30;
+        const H = 235 + (hops.length * rowH) + 32;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        // Clean light report background
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, H);
+
+        // Header banner
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(0, 0, W, 62);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 18px sans-serif';
+        ctx.fillText('LibreNMS MTR Path Report — {{ $device->hostname }}', 24, 28);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '12px monospace';
+        ctx.fillText((currentTrace.vantage_name || 'Local Poller') + '  ->  ' + (currentTrace.target || '') + '   |   ' + String(currentTrace.protocol || 'icmp').toUpperCase() + '   |   ' + (currentTrace.captured_at || ''), 24, 48);
+
+        // Status pill
+        const st = String(sum.status || 'healthy').toUpperCase();
+        const stBg = sum.status === 'healthy' ? '#dcfce7' : (sum.status === 'warning' ? '#fef3c7' : '#fee2e2');
+        const stFg = sum.status === 'healthy' ? '#166534' : (sum.status === 'warning' ? '#92400e' : '#991b1b');
+        ctx.fillStyle = stBg;
+        ctx.fillRect(24, 76, W - 48, 30);
+        ctx.fillStyle = stFg;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText(st + ': ' + (sum.anomaly_reason || ''), 36, 95);
+
+        // KPI cards
+        const kpis = [
+            { l: 'End-to-End Loss', v: Number(sum.end_to_end_loss || 0).toFixed(1) + '%', c: Number(sum.end_to_end_loss || 0) > 0 ? '#dc2626' : '#16a34a' },
+            { l: 'Target Avg RTT', v: Number(sum.avg_rtt || 0).toFixed(1) + ' ms', c: '#0f172a' },
+            { l: 'Jitter (StDev)', v: Number(sum.jitter || 0).toFixed(1) + ' ms', c: '#0f172a' },
+            { l: 'Path Hops (Int / ISP)', v: (sum.hop_count || hops.length) + ' (' + (currentTrace.internal_count || 0) + ' / ' + (currentTrace.isp_count || 0) + ')', c: '#0f172a' }
+        ];
+        const cardW = (W - 48 - 36) / 4;
+        kpis.forEach((k, idx) => {
+            const x = 24 + idx * (cardW + 12);
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(x, 118, cardW, 56);
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.strokeRect(x, 118, cardW, 56);
+            ctx.fillStyle = '#64748b';
+            ctx.font = '11px sans-serif';
+            ctx.fillText(k.l, x + 12, 136);
+            ctx.fillStyle = k.c;
+            ctx.font = 'bold 18px monospace';
+            ctx.fillText(k.v, x + 12, 161);
+        });
+
+        // Table header
+        let y = 192;
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(24, y, W - 48, 28);
+        ctx.fillStyle = '#334155';
+        ctx.font = 'bold 11px sans-serif';
+        const cols = [
+            ['#', 32], ['Host / IP', 66], ['Enrichment', 330], ['Loss%', 615], ['Snt', 675],
+            ['Last', 725], ['Avg', 785], ['Best', 845], ['Wrst', 905], ['StDev', 965], ['Latency', 1025]
+        ];
+        cols.forEach(([label, cx]) => ctx.fillText(label, cx, y + 18));
+
+        // Table rows
+        y += 28;
+        const maxAvg = Math.max(...hops.map(h => Number(h.avg || 0)), 10);
+        hops.forEach((h, idx) => {
+            if (idx % 2 === 1) {
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(24, y, W - 48, rowH);
+            }
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.beginPath();
+            ctx.moveTo(24, y + rowH);
+            ctx.lineTo(W - 24, y + rowH);
+            ctx.stroke();
+
+            const isLoss = h.loss_classification === 'loss_origin' || h.loss_classification === 'loss_propagated';
+            ctx.fillStyle = '#0f172a';
+            ctx.font = '12px monospace';
+            ctx.fillText(String(h.hop), 32, y + 19);
+            const hostTxt = (h.host || '???') + (h.ip && h.ip !== h.host ? ' (' + h.ip + ')' : '');
+            ctx.fillText(hostTxt.slice(0, 34), 66, y + 19);
+
+            ctx.fillStyle = hopColor(h);
+            ctx.font = '11px sans-serif';
+            ctx.fillText(String(h.owner_label || '').slice(0, 38), 330, y + 19);
+
+            ctx.font = '12px monospace';
+            ctx.fillStyle = isLoss ? '#dc2626' : '#0f172a';
+            ctx.fillText(Number(h.loss || 0).toFixed(1) + '%', 615, y + 19);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillText(String(h.snt || 0), 675, y + 19);
+            ctx.fillText(Number(h.last || 0).toFixed(1), 725, y + 19);
+            ctx.font = 'bold 12px monospace';
+            ctx.fillText(Number(h.avg || 0).toFixed(1), 785, y + 19);
+            ctx.font = '12px monospace';
+            ctx.fillText(Number(h.best || 0).toFixed(1), 845, y + 19);
+            ctx.fillText(Number(h.wrst || 0).toFixed(1), 905, y + 19);
+            ctx.fillText(Number(h.stdev || 0).toFixed(1), 965, y + 19);
+
+            // Latency bar
+            const bw = 100;
+            const pct = Math.min(1, Number(h.avg || 0) / maxAvg);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillRect(1025, y + 11, bw, 8);
+            ctx.fillStyle = hopColor(h);
+            ctx.fillRect(1025, y + 11, Math.max(2, bw * pct), 8);
+
+            y += rowH;
+        });
+
+        const a = document.createElement('a');
+        a.download = 'mtr-{{ preg_replace('/[^A-Za-z0-9_.-]/', '_', (string) $device->hostname) }}' + (currentSnapshotId ? ('-' + currentSnapshotId) : '') + '.png';
+        a.href = canvas.toDataURL('image/png');
+        a.click();
+    }
+
+    function exportReportPdf() {
+        if (!currentTrace || !Array.isArray(currentTrace.hops)) return;
+        const hops = currentTrace.hops;
+        const sum = currentTrace.summary || {};
+        const maxAvg = Math.max(...hops.map(h => Number(h.avg || 0)), 10);
+        const w = window.open('', '_blank', 'width=1100,height=780');
+        if (!w) return;
+
+        const rowsHtml = hops.map(h => {
+            const pct = Math.min(100, (Number(h.avg || 0) / maxAvg) * 100);
+            const col = hopColor(h);
+            return '<tr><td><strong>' + esc(h.hop) + '</strong></td>' +
+                '<td class="m">' + esc(h.host) + (h.ip && h.ip !== h.host ? '<br><small>' + esc(h.ip) + '</small>' : '') + '</td>' +
+                '<td><span class="b" style="border-color:' + col + ';color:' + col + ';">' + esc(h.owner_label) + '</span></td>' +
+                '<td class="r m">' + Number(h.loss || 0).toFixed(1) + '%</td>' +
+                '<td class="r m">' + esc(h.snt) + '</td>' +
+                '<td class="r m">' + Number(h.last || 0).toFixed(1) + '</td>' +
+                '<td class="r m"><strong>' + Number(h.avg || 0).toFixed(1) + '</strong></td>' +
+                '<td class="r m">' + Number(h.best || 0).toFixed(1) + '</td>' +
+                '<td class="r m">' + Number(h.wrst || 0).toFixed(1) + '</td>' +
+                '<td class="r m">' + Number(h.stdev || 0).toFixed(1) + '</td>' +
+                '<td><div class="bt"><div class="bf" style="width:' + pct + '%;background:' + col + ';"></div></div></td></tr>';
+        }).join('');
+
+        w.document.write('<!DOCTYPE html><html><head><title>MTR Report — {{ $device->hostname }}</title><style>' +
+            '@page{size:landscape;margin:12mm;}body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#0f172a;margin:0;padding:16px;}' +
+            '.hd{background:#1e293b;color:#fff;padding:14px 18px;border-radius:6px;margin-bottom:12px;}.hd h2{margin:0 0 4px 0;font-size:17px;}.hd .sub{font-family:monospace;font-size:12px;color:#cbd5e1;}' +
+            '.diag{padding:9px 12px;border-radius:5px;font-size:12px;margin-bottom:12px;background:#f1f5f9;border-left:4px solid #337ab7;}' +
+            '.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px;}.kpi{border:1px solid #cbd5e1;border-radius:5px;padding:8px 12px;}.kpi small{color:#64748b;display:block;font-size:11px;}.kpi strong{font-family:monospace;font-size:16px;}' +
+            'table{width:100%;border-collapse:collapse;font-size:12px;}th,td{padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:left;}th{background:#f8fafc;color:#475569;font-size:11px;}.r{text-align:right;}.m{font-family:monospace;}' +
+            '.b{display:inline-block;padding:1px 6px;border-radius:3px;border:1px solid;font-size:11px;font-weight:600;}.bt{width:90px;height:7px;background:#e2e8f0;border-radius:3px;overflow:hidden;}.bf{height:100%;}' +
+            '</style></head><body>' +
+            '<div class="hd"><h2>LibreNMS MTR Path Report — {{ $device->hostname }}</h2><div class="sub">' + esc(currentTrace.vantage_name || 'Local Poller') + ' → ' + esc(currentTrace.target) + ' · ' + esc(String(currentTrace.protocol || 'icmp').toUpperCase()) + ' · ' + esc(currentTrace.captured_at) + '</div></div>' +
+            '<div class="diag"><strong>' + esc(String(sum.status || 'healthy').toUpperCase()) + ':</strong> ' + esc(sum.anomaly_reason) + '</div>' +
+            '<div class="kpis"><div class="kpi"><small>End-to-End Loss</small><strong>' + Number(sum.end_to_end_loss || 0).toFixed(1) + '%</strong></div>' +
+            '<div class="kpi"><small>Target Avg RTT</small><strong>' + Number(sum.avg_rtt || 0).toFixed(1) + ' ms</strong></div>' +
+            '<div class="kpi"><small>Jitter (StDev)</small><strong>' + Number(sum.jitter || 0).toFixed(1) + ' ms</strong></div>' +
+            '<div class="kpi"><small>Path Hops (Int / ISP)</small><strong>' + esc(sum.hop_count || hops.length) + ' (' + esc(currentTrace.internal_count || 0) + ' / ' + esc(currentTrace.isp_count || 0) + ')</strong></div></div>' +
+            '<table><thead><tr><th>#</th><th>Host / IP</th><th>Enrichment</th><th class="r">Loss%</th><th class="r">Snt</th><th class="r">Last</th><th class="r">Avg</th><th class="r">Best</th><th class="r">Wrst</th><th class="r">StDev</th><th>Latency</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
+            '</body></html>');
+        w.document.close();
+        w.focus();
+        setTimeout(() => w.print(), 250);
+    }
+
+    document.getElementById('mtr-export-png')?.addEventListener('click', exportReportPng);
+    document.getElementById('mtr-export-pdf')?.addEventListener('click', exportReportPdf);
 
     document.getElementById('mtr-diff-btn').addEventListener('click', async () => {
         const b = document.getElementById('mtr-diff-base').value;
