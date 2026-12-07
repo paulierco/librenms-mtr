@@ -232,4 +232,20 @@ $matrix = SnapshotStore::buildDeviceMatrix($perDevVantage);
 ok(count($matrix) === 1 && count($matrix[0]['cells']) === 2 && isset($matrix[0]['cells']['local'], $matrix[0]['cells']['hkg-01']), 'pivots multi-vantage rows into single-line device matrix');
 ok($matrix[0]['status'] === 'degraded', 'matrix row inherits worst status across pollers');
 
+// 16. Packet size (-s), IPv4/IPv6 (-4/-6), Path Hash, SLA Report & Device Analytics
+$mtuArgv = MtrRunner::buildArgv('/usr/bin/mtr', '10.0.0.1', 'icmp', 10, 30, 443, false, 1472, '4');
+ok(in_array('-4', $mtuArgv, true) && in_array('-s', $mtuArgv, true) && in_array('1472', $mtuArgv, true), 'builds argv with -4 and -s 1472 packet size');
+
+$h1 = MtrRunner::computePathHash($analyzed['hops']);
+$h2 = MtrRunner::computePathHash($enriched['hops']);
+ok(strlen($h1) === 12 && $h1 !== $h2, 'computes distinct 12-char path hashes when hop IPs change');
+
+$sla = $store->buildSlaReport(30);
+ok(count($sla) === 2, 'builds SLA report rows per (device, vantage)');
+$localSla = array_values(array_filter($sla, static fn (array $r): bool => $r['vantage_id'] === 'local'))[0];
+ok($localSla['samples'] === 2 && $localSla['healthy_pct'] === 50.0 && $localSla['path_changes'] === 1 && $localSla['p95_rtt'] >= $localSla['avg_rtt'], 'computes SLA healthy%, P95/P99 RTT, and path change count');
+
+$analytics = $store->deviceAnalytics(104, 'local', 20);
+ok(count($analytics['vantage_traces']) === 2 && count($analytics['heatmap_runs']) === 2 && $analytics['path_changes'] === 1, 'builds device analytics for topology graph and hop heatmap');
+
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -359,6 +359,211 @@ final class SnapshotStore
     }
 
     /**
+     * Build device analytics payload for the Combined Multi-Vantage Topology Graph
+     * and the PingPlotter-style Hop x Time Heatmap.
+     *
+     * @return array{vantage_traces: array<int, array<string, mixed>>, heatmap_runs: array<int, array<string, mixed>>, path_changes: int}
+     */
+    public function deviceAnalytics(int $deviceId, ?string $activeVantageId = null, int $heatmapLimit = 20): array
+    {
+        $summaryRows = $this->listForDevice($deviceId, 80);
+        $latestByVantage = [];
+        $heatmapIds = [];
+
+        foreach ($summaryRows as $r) {
+            $vid = (string) ($r['vantage_id'] ?? 'local');
+            $id = (int) ($r['id'] ?? 0);
+            if (! isset($latestByVantage[$vid])) {
+                $latestByVantage[$vid] = $id;
+            }
+            if (($activeVantageId === null || $activeVantageId === '' || $vid === $activeVantageId) && count($heatmapIds) < $heatmapLimit) {
+                $heatmapIds[] = $id;
+            }
+        }
+
+        $vantageTraces = [];
+        foreach ($latestByVantage as $id) {
+            $full = $this->find($id);
+            if ($full !== null && is_array($full['payload']['hops'] ?? null)) {
+                $vantageTraces[] = [
+                    'snapshot_id' => $id,
+                    'vantage_id' => (string) ($full['vantage_id'] ?? 'local'),
+                    'vantage_name' => (string) ($full['vantage_name'] ?? 'Local Poller'),
+                    'status' => (string) ($full['status'] ?? 'healthy'),
+                    'avg_rtt' => (float) ($full['avg_rtt'] ?? 0.0),
+                    'end_to_end_loss' => (float) ($full['end_to_end_loss'] ?? 0.0),
+                    'captured_at' => (string) ($full['created_at'] ?? ''),
+                    'hops' => $full['payload']['hops'],
+                ];
+            }
+        }
+
+        $heatmapRuns = [];
+        $prevHash = null;
+        $pathChanges = 0;
+        // Chronological order (oldest -> newest) for heatmap & path-change counting
+        foreach (array_reverse($heatmapIds) as $id) {
+            $full = $this->find($id);
+            if ($full === null || ! is_array($full['payload']['hops'] ?? null)) {
+                continue;
+            }
+            $hops = $full['payload']['hops'];
+            $hash = (string) ($full['payload']['path_hash'] ?? MtrRunner::computePathHash($hops));
+            $changed = ($prevHash !== null && $hash !== $prevHash);
+            if ($changed) {
+                $pathChanges++;
+            }
+            $prevHash = $hash;
+
+            $heatmapRuns[] = [
+                'id' => $id,
+                'created_at' => (string) ($full['created_at'] ?? ''),
+                'status' => (string) ($full['status'] ?? 'healthy'),
+                'path_hash' => $hash,
+                'path_changed' => $changed,
+                'hops' => array_map(static fn (array $h): array => [
+                    'hop' => (int) ($h['hop'] ?? 0),
+                    'host' => (string) ($h['host'] ?? '???'),
+                    'ip' => (string) ($h['ip'] ?? ''),
+                    'avg' => (float) ($h['avg'] ?? 0.0),
+                    'loss' => (float) ($h['loss'] ?? 0.0),
+                    'is_timeout' => ! empty($h['is_timeout']),
+                ], $hops),
+            ];
+        }
+
+        return [
+            'vantage_traces' => $vantageTraces,
+            'heatmap_runs' => $heatmapRuns,
+            'path_changes' => $pathChanges,
+        ];
+    }
+
+    /**
+     * Build a 7d / 30d / 90d SLA & ISP Escalation report grouped by (device, vantage).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function buildSlaReport(int $days = 7, ?string $vantageId = null): array
+    {
+        $windowDays = max(1, min(365, $days));
+        $cutoff = gmdate('c', time() - ($windowDays * 86400));
+        $recent = $this->listRecent(200, null, null);
+
+        $buckets = [];
+        foreach (array_reverse($recent) as $r) {
+            if ((string) ($r['created_at'] ?? '') < $cutoff) {
+                continue;
+            }
+            $vid = (string) ($r['vantage_id'] ?? 'local');
+            if ($vantageId !== null && $vantageId !== '' && $vid !== $vantageId) {
+                continue;
+            }
+
+            $devId = $r['device_id'] ?? null;
+            $key = (($devId !== null && $devId !== '') ? 'dev:'.((int) $devId) : 'tgt:'.((string) ($r['target'] ?? ''))).'|v:'.$vid;
+
+            if (! isset($buckets[$key])) {
+                $buckets[$key] = [
+                    'device_id' => $devId !== null && $devId !== '' ? (int) $devId : null,
+                    'device_hostname' => (string) ($r['device_hostname'] ?? $r['target'] ?? ''),
+                    'target' => (string) ($r['target'] ?? ''),
+                    'vantage_id' => $vid,
+                    'vantage_name' => (string) ($r['vantage_name'] ?? $vid),
+                    'rtts' => [],
+                    'losses' => [],
+                    'healthy_count' => 0,
+                    'samples' => 0,
+                    'worst_status' => 'healthy',
+                    'path_changes' => 0,
+                    'prev_hash' => null,
+                    'last_captured' => (string) ($r['created_at'] ?? ''),
+                ];
+            }
+
+            $b = &$buckets[$key];
+            $b['samples']++;
+            $b['rtts'][] = (float) ($r['avg_rtt'] ?? 0.0);
+            $b['losses'][] = (float) ($r['end_to_end_loss'] ?? 0.0);
+            $st = (string) ($r['status'] ?? 'healthy');
+            if ($st === 'healthy') {
+                $b['healthy_count']++;
+            }
+            $rank = static fn (string $s): int => match ($s) {
+                'unreachable' => 4, 'degraded' => 3, 'warning' => 2, default => 1
+            };
+            if ($rank($st) > $rank($b['worst_status'])) {
+                $b['worst_status'] = $st;
+            }
+            $b['last_captured'] = (string) ($r['created_at'] ?? '');
+
+            // Path change detection via hydrated payload hash
+            $full = $this->find((int) ($r['id'] ?? 0));
+            if ($full !== null && is_array($full['payload']['hops'] ?? null)) {
+                $hash = (string) ($full['payload']['path_hash'] ?? MtrRunner::computePathHash($full['payload']['hops']));
+                if ($b['prev_hash'] !== null && $hash !== $b['prev_hash']) {
+                    $b['path_changes']++;
+                }
+                $b['prev_hash'] = $hash;
+            }
+            unset($b);
+        }
+
+        $report = [];
+        foreach ($buckets as $b) {
+            $rtts = $b['rtts'];
+            sort($rtts);
+            $n = count($rtts);
+            $avgRtt = $n > 0 ? round(array_sum($rtts) / $n, 2) : 0.0;
+            $p95 = self::percentile($rtts, 95);
+            $p99 = self::percentile($rtts, 99);
+            $avgLoss = $n > 0 ? round(array_sum($b['losses']) / $n, 2) : 0.0;
+            $maxLoss = $n > 0 ? round(max($b['losses']), 1) : 0.0;
+            $healthyPct = $b['samples'] > 0 ? round(($b['healthy_count'] / $b['samples']) * 100, 1) : 0.0;
+
+            $report[] = [
+                'device_id' => $b['device_id'],
+                'device_hostname' => $b['device_hostname'],
+                'target' => $b['target'],
+                'vantage_id' => $b['vantage_id'],
+                'vantage_name' => $b['vantage_name'],
+                'samples' => $b['samples'],
+                'healthy_pct' => $healthyPct,
+                'avg_rtt' => $avgRtt,
+                'p95_rtt' => $p95,
+                'p99_rtt' => $p99,
+                'avg_loss' => $avgLoss,
+                'max_loss' => $maxLoss,
+                'path_changes' => $b['path_changes'],
+                'worst_status' => $b['worst_status'],
+                'last_captured' => $b['last_captured'],
+            ];
+        }
+
+        // Sort worst SLA first
+        usort($report, static fn (array $a, array $b): int => ($a['healthy_pct'] <=> $b['healthy_pct'])
+            ?: ($b['avg_loss'] <=> $a['avg_loss'])
+            ?: ($b['p95_rtt'] <=> $a['p95_rtt']));
+
+        return $report;
+    }
+
+    /**
+     * @param array<int, float> $sorted
+     */
+    public static function percentile(array $sorted, float $p): float
+    {
+        $n = count($sorted);
+        if ($n === 0) {
+            return 0.0;
+        }
+        $idx = (int) ceil(($p / 100.0) * $n) - 1;
+        $idx = max(0, min($n - 1, $idx));
+
+        return round((float) $sorted[$idx], 2);
+    }
+
+    /**
      * Sort snapshot rows by health quality (worst_first / best_first) or metric.
      *
      * @param array<int, array<string, mixed>> $rows

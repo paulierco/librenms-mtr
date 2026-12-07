@@ -26,6 +26,10 @@ class ProbeTests(unittest.TestCase):
         argv = mtr_probe.build_mtr_argv("/usr/bin/mtr", "10.0.0.1", "tcp", 15, 25, 443, False)
         self.assertEqual(argv, ["/usr/bin/mtr", "--json", "-c", "15", "-m", "25", "-n", "-T", "-P", "443", "--", "10.0.0.1"])
 
+    def test_build_mtr_argv_mtu_and_ipv4(self):
+        argv = mtr_probe.build_mtr_argv("/usr/bin/mtr", "10.0.0.1", "icmp", 10, 30, 443, False, 1472, "4")
+        self.assertEqual(argv, ["/usr/bin/mtr", "--json", "-c", "10", "-m", "30", "-4", "-n", "-s", "1472", "--", "10.0.0.1"])
+
     def test_hmac_verification_and_replay_window(self):
         secret = "super-secret-key"
         body = b'{"target":"1.1.1.1"}'

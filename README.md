@@ -6,21 +6,30 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 
 ## Features
 
-- **Native Device Tab (`MTR`):** Inserted directly on every LibreNMS device page (before `Notes`). Pre-fills the device management IP and offers one-click **Quick Target** pills for all BGP peers (`bgpPeers`) configured on that device.
-- **Protocol Flexibility:** Run **ICMP**, **TCP** (with custom port, e.g. `443` or `22`), or **UDP** traces with configurable packet cycles (`3–50`), max hops (`5–64`), and DNS resolution toggle.
-- **LibreNMS & ASN Hop Enrichment:**
-  - Matches every hop IP against LibreNMS `devices` (`hostname`, `ip`), `ipv4_addresses`, and `ipv6_addresses` and renders clickable links directly to internal LibreNMS devices.
-  - Classifies RFC1918 / CGNAT (`100.64.0.0/10`) / ULA internal hops separately from public ISP transit hops.
-  - Enriches public ISP hops with cached ASN + organization metadata (via Team Cymru DNS).
-- **Real Packet Loss vs. Control-Plane Rate Limiting:** Automatically distinguishes benign intermediate routers rate-limiting ICMP TTL-exceeded (where downstream hops and the target see `0%` loss) from **real propagating packet loss**, pinning the exact origin hop (`loss_origin`).
-- **Zero-Migration Snapshot Store & Diffing:**
-  - Stores manual, alert-triggered, and pinned **Baseline** snapshots in a self-contained SQLite WAL database (`storage/app/librenms-mtr/snapshots.sqlite`) — no changes to your LibreNMS MySQL schema.
-  - Compare any two snapshots side-by-side (**Path Changed** badge, per-hop RTT delta, and loss delta).
-  - Export any snapshot to **CSV** or **JSON**; automatic retention pruning protects pinned baselines.
-- **Fleet Overview & Ad-Hoc Runner:** Global page under **Plugins → MTR — Path Diagnostics** showing fleet capture stats, recent alert-triggered and degraded traces, and an ad-hoc MTR runner.
-- **Alert-Triggered Snapshots & n8n / ServiceNow Webhook:** Stateless `POST /plugin/mtr/webhook/alert` endpoint that captures an MTR snapshot the moment an alert fires and returns both structured JSON and a formatted `text_summary` ready for ServiceNow/Jira Work Notes.
-- **Distributed Remote Poller Vantages (`probe/mtr-probe.py`):** Zero-dependency Python 3 agent with HMAC-SHA256 request signing and 60-second replay protection so you can trace paths from any distributed LibreNMS poller or branch Linux host.
-- **Security & Auditing:** Strict IP/hostname validation + `proc_open` argv execution (zero shell interpolation), per-user rate limiting, encrypted secrets in `plugins.settings`, LibreNMS RBAC (`Gate::authorize`), and automatic logging of every trace to the device **Eventlog**.
+### Native Device Tab (`MTR`)
+- **Multi-Location Execution & Per-Device Pinning:** Run MTR from the local poller, a specific remote poller, **★ All Enabled Locations (Parallel via `curl_multi`)**, or a custom subset pinned per device (`Locations` picker + `Pin for This Device`). Includes live `0% → 100%` progress indicators.
+- **Multi-Vantage Summary Strip:** Side-by-side status cards for every colocation/poller that has probed the device; click any location card to switch the path strip, charts, and hop table to that location.
+- **Interactive Hop Path Card & Inspector:** Color-coded hop strip (`LibreNMS Device`, `Internal / Private`, `ISP / Transit`, `Loss / Spike`) with clickable **Hop Inspector** showing Best/Avg/Worst/Jitter and direct **Open Device** / **MTR Tab** links.
+- **BGP Peer Quick-Targets & Protocol/MTU Controls:** Auto-populates the device management IP and BGP peers (`bgpPeers`), with selectors for **ICMP / TCP (custom port) / UDP**, packet cycles (`5–50`), **Packet Size (`64B / 1400B / 1472B`)** for WAN/VPN MTU diagnostics, and **IPv4 / IPv6** forcing.
+- **LibreNMS & ASN Hop Enrichment:** Matches hop IPs against LibreNMS `devices`, `ipv4_addresses`, and `ipv6_addresses` (clickable internal links), classifies RFC1918/CGNAT/ULA ranges, and enriches public ISP hops via cached Team Cymru ASN lookups.
+- **Real Loss vs. ICMP Rate-Limiting Detection:** Automatically distinguishes benign intermediate router ICMP TTL-exceeded rate limiting (`0%` target loss) from real propagating packet loss, pinning the exact origin hop (`loss_origin`).
+- **Four Built-In Zero-CDN SVG Visualizations:**
+  1. **Per-Hop Latency Range (`Best — ● Avg — Worst`)** whisker chart with click-to-inspect.
+  2. **Historical RTT & Packet Loss Trend** (Smokeping-style shaded Worst band + clickable snapshot points, filtered per location).
+  3. **Combined Multi-Vantage Path Topology** (ThousandEyes-style directed graph merging shared hops across all pollers).
+  4. **Hop × Time Latency & Loss Heatmap** (PingPlotter-style grid with automatic BGP/ISP **Path Change** detection).
+- **Exports & Snapshot Diffing:** One-click **Copy Work Note** (formatted for ServiceNow / Jira / Teams), high-DPI **PNG** report, landscape **PDF** report, **CSV**, **JSON**, **Pin/Unpin Baseline**, **Delete**, and side-by-side **Snapshot Compare** (path change + RTT/loss delta).
+
+### Fleet Path Overview & SLA Reporting
+- **Single-Line Device × Poller Matrix (Default):** Keeps each device on a single row with one dynamic column per poller showing color-coded RTT / Loss % / Jitter cells, sorted **Worst → Best** or **Best → Worst** (with **Per Location** and **All Captures** view toggles, Location/Status filters, live search, per-row **Run / Run All**, and **Run All Listed** with live percentage progress).
+- **SLA & ISP Escalation Report (`/plugin/mtr/sla`):** 24h / 7d / 30d / 90d aggregated report per `(Device, Location)` with `% Healthy`, `Avg / P95 / P99 RTT`, `Avg / Max Loss %`, `Path Changes`, **CSV export**, and **Print / PDF**.
+
+### Automation, Remote Pollers & In-UI Administration
+- **100% In-UI Settings (No `.env` Needed):** Accessible under **Overview → Plugins → LibreNMS-MTR Settings** and **Overview → Plugins → Plugin Admin → `mtr` → Settings** (native `SettingsHook`), with encrypted secrets in `plugins.settings` and live **Test Binary** / **Test Remote Poller** buttons.
+- **Scheduled / Automatic Captures:** Configure `Hourly`, `Every 6 Hours`, `Daily`, or `Weekly` captures directly in Settings using live LibreNMS **Device Group** and **Specific Device** dropdown pickers (`Auto`, `All Enabled Locations`, or `Selected Locations`), wired into LibreNMS's built-in Laravel scheduler — plus `php artisan mtr:capture` CLI support.
+- **Distributed Remote Pollers (`probe/mtr-probe.py`) & One-Click SSH Install:** Zero-dependency Python 3 agent with HMAC-SHA256 signing and 60s replay protection. Deploy via **One-Click Remote SSH Install** (auto-registers the poller, never stores SSH password) or the built-in offline/air-gapped **Install Guide**, with optional **LibreNMS Poller Group** auto-mapping.
+- **Alert-Triggered Snapshots & n8n / ServiceNow Webhook:** Stateless `POST /plugin/mtr/webhook/alert` returning enriched JSON + `text_summary` ready for ServiceNow Work Notes.
+- **Zero MySQL Migrations & Zero Extra PHP Extensions:** Uses SQLite WAL when `pdo_sqlite` is present and automatically falls back to an atomic `flock()`-protected JSON store (`storage/app/librenms-mtr/snapshots.json`) on standard MySQL-only LibreNMS servers.
 
 ---
 
@@ -55,7 +64,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 1.3.2
+./lnms plugin:add community/librenms-mtr 1.4.0
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```

@@ -13,6 +13,7 @@ use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class MtrOverviewController extends Controller
 {
@@ -149,5 +150,57 @@ final class MtrOverviewController extends Controller
         } catch (RuntimeException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         }
+    }
+
+    public function slaReport(Request $request, MtrDataService $service): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $days = in_array((int) $request->query('days', 7), [1, 7, 30, 90], true) ? (int) $request->query('days', 7) : 7;
+        $vantageFilter = trim((string) $request->query('vantage', '')) ?: null;
+        $settings = SettingsStore::all();
+
+        return view('mtr::overview.sla', [
+            'days' => $days,
+            'vantageFilter' => $vantageFilter,
+            'vantages' => $service->availableVantages($settings),
+            'rows' => $service->snapshotStore()->buildSlaReport($days, $vantageFilter),
+        ]);
+    }
+
+    public function exportSlaCsv(Request $request, MtrDataService $service): StreamedResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $days = in_array((int) $request->query('days', 7), [1, 7, 30, 90], true) ? (int) $request->query('days', 7) : 7;
+        $vantageFilter = trim((string) $request->query('vantage', '')) ?: null;
+        $rows = $service->snapshotStore()->buildSlaReport($days, $vantageFilter);
+
+        return response()->streamDownload(static function () use ($rows): void {
+            $out = fopen('php://output', 'w');
+            if ($out === false) {
+                return;
+            }
+            fputcsv($out, ['device', 'target', 'vantage_id', 'vantage_name', 'samples', 'healthy_pct', 'avg_rtt_ms', 'p95_rtt_ms', 'p99_rtt_ms', 'avg_loss_pct', 'max_loss_pct', 'path_changes', 'worst_status', 'last_captured']);
+            foreach ($rows as $r) {
+                fputcsv($out, [
+                    $r['device_hostname'],
+                    $r['target'],
+                    $r['vantage_id'],
+                    $r['vantage_name'],
+                    $r['samples'],
+                    $r['healthy_pct'],
+                    $r['avg_rtt'],
+                    $r['p95_rtt'],
+                    $r['p99_rtt'],
+                    $r['avg_loss'],
+                    $r['max_loss'],
+                    $r['path_changes'],
+                    $r['worst_status'],
+                    $r['last_captured'],
+                ]);
+            }
+            fclose($out);
+        }, "librenms-mtr-sla-{$days}d.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }

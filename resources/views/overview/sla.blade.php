@@ -1,0 +1,97 @@
+@extends('layouts.librenmsv1')
+
+@section('title', 'MTR SLA & ISP Escalation Report')
+
+@section('content')
+<div class="container-fluid" style="margin-top: 10px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+        <div>
+            <h3 style="margin: 0;"><i class="fa fa-bar-chart"></i> MTR — SLA &amp; ISP Escalation Report ({{ $days }} Days)</h3>
+            <small style="opacity: 0.75;">Aggregated availability, P95/P99 latency, packet loss, and BGP/ISP path-change counts per device and location.</small>
+        </div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <a href="{{ route('mtr_plugin.overview') }}" class="btn btn-default btn-sm"><i class="fa fa-arrow-left"></i> Fleet Overview</a>
+            <a href="{{ route('mtr_plugin.sla.export', ['days' => $days, 'vantage' => $vantageFilter]) }}" class="btn btn-default btn-sm"><i class="fa fa-download"></i> Export CSV</a>
+            <button type="button" onclick="window.print()" class="btn btn-default btn-sm"><i class="fa fa-file-pdf-o"></i> Print / PDF</button>
+        </div>
+    </div>
+
+    <div class="panel panel-default">
+        <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <div class="btn-group btn-group-xs">
+                @foreach ([1 => '24 Hours', 7 => '7 Days', 30 => '30 Days', 90 => '90 Days'] as $d => $label)
+                    <a href="{{ route('mtr_plugin.sla', ['days' => $d, 'vantage' => $vantageFilter]) }}" class="btn btn-default {{ (int) $days === $d ? 'active' : '' }}">{{ $label }}</a>
+                @endforeach
+            </div>
+            <form method="GET" action="{{ route('mtr_plugin.sla') }}" class="form-inline" style="margin: 0;">
+                <input type="hidden" name="days" value="{{ $days }}">
+                <select name="vantage" class="form-control input-sm" onchange="this.form.submit()">
+                    <option value="">All Locations</option>
+                    @foreach ($vantages as $v)
+                        <option value="{{ $v['id'] }}" {{ ($vantageFilter ?? '') === $v['id'] ? 'selected' : '' }}>{{ $v['name'] }}</option>
+                    @endforeach
+                </select>
+            </form>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-condensed table-hover" style="margin-bottom: 0;">
+                <thead>
+                    <tr>
+                        <th>Device</th>
+                        <th>Target</th>
+                        <th>Location</th>
+                        <th class="text-right">Samples</th>
+                        <th class="text-right">Healthy %</th>
+                        <th class="text-right">Avg RTT</th>
+                        <th class="text-right">P95 RTT</th>
+                        <th class="text-right">P99 RTT</th>
+                        <th class="text-right">Avg Loss</th>
+                        <th class="text-right">Max Loss</th>
+                        <th class="text-right">Path Changes</th>
+                        <th>Worst Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse ($rows as $r)
+                        @php
+                            $hp = (float) $r['healthy_pct'];
+                            $hpCls = $hp >= 99.0 ? 'label-success' : ($hp >= 95.0 ? 'label-warning' : 'label-danger');
+                            $ws = strtolower((string) $r['worst_status']);
+                            $wsCls = $ws === 'healthy' ? 'label-success' : ($ws === 'warning' ? 'label-warning' : 'label-danger');
+                        @endphp
+                        <tr>
+                            <td>
+                                @if (! empty($r['device_id']))
+                                    <a href="{{ route('device.mtr', ['device' => $r['device_id']]) }}"><strong>{{ $r['device_hostname'] }}</strong></a>
+                                @else
+                                    <strong>{{ $r['device_hostname'] }}</strong>
+                                @endif
+                            </td>
+                            <td style="font-family: monospace;">{{ $r['target'] }}</td>
+                            <td>{{ $r['vantage_name'] }}</td>
+                            <td class="text-right" style="font-family: monospace;">{{ $r['samples'] }}</td>
+                            <td class="text-right"><span class="label {{ $hpCls }}">{{ number_format($hp, 1) }}%</span></td>
+                            <td class="text-right" style="font-family: monospace;">{{ number_format((float) $r['avg_rtt'], 1) }} ms</td>
+                            <td class="text-right" style="font-family: monospace;"><strong>{{ number_format((float) $r['p95_rtt'], 1) }} ms</strong></td>
+                            <td class="text-right" style="font-family: monospace;">{{ number_format((float) $r['p99_rtt'], 1) }} ms</td>
+                            <td class="text-right" style="font-family: monospace; {{ $r['avg_loss'] > 0 ? 'color:#d9534f;font-weight:700;' : '' }}">{{ number_format((float) $r['avg_loss'], 2) }}%</td>
+                            <td class="text-right" style="font-family: monospace; {{ $r['max_loss'] > 0 ? 'color:#d9534f;font-weight:700;' : '' }}">{{ number_format((float) $r['max_loss'], 1) }}%</td>
+                            <td class="text-right">
+                                @if ((int) $r['path_changes'] > 0)
+                                    <span class="label label-warning">{{ $r['path_changes'] }}</span>
+                                @else
+                                    <span style="opacity: 0.6;">0</span>
+                                @endif
+                            </td>
+                            <td><span class="label {{ $wsCls }}">{{ strtoupper($ws) }}</span></td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="12" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots recorded in the last {{ $days }} day(s).</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+@endsection

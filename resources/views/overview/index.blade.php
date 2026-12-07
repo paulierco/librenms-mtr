@@ -18,6 +18,7 @@
             <small style="opacity: 0.75;">Compare and rank monitored paths from worst to best or best to worst across all remote pollers.</small>
         </div>
         <div style="display: flex; gap: 6px;">
+            <a href="{{ route('mtr_plugin.sla') }}" class="btn btn-default btn-sm"><i class="fa fa-bar-chart"></i> SLA Report</a>
             @if ($isAdmin)
                 <a href="{{ route('mtr_plugin.settings') }}" class="btn btn-default btn-sm"><i class="fa fa-cog"></i> Settings</a>
             @endif

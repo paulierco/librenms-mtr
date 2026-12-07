@@ -21,6 +21,12 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::get('/', [MtrOverviewController::class, 'index'])
         ->name('overview');
 
+    Route::get('/sla', [MtrOverviewController::class, 'slaReport'])
+        ->name('sla');
+
+    Route::get('/sla/export', [MtrOverviewController::class, 'exportSlaCsv'])
+        ->name('sla.export');
+
     Route::post('/run', [MtrOverviewController::class, 'runAdHoc'])
         ->name('run');
 
@@ -36,6 +42,10 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::get('/device/{device}/snapshots', [MtrDeviceController::class, 'snapshots'])
         ->whereNumber('device')
         ->name('device.snapshots');
+
+    Route::get('/device/{device}/analytics', [MtrDeviceController::class, 'analytics'])
+        ->whereNumber('device')
+        ->name('device.analytics');
 
     Route::get('/device/{device}/snapshots/{snapshotId}', [MtrDeviceController::class, 'showSnapshot'])
         ->whereNumber('device')

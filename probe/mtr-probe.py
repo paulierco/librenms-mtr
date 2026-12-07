@@ -73,6 +73,8 @@ def build_mtr_argv(
     max_hops: int = 30,
     port: int = 443,
     resolve_dns: bool = True,
+    packet_size: int | None = None,
+    ip_version: str = "auto",
 ) -> list[str]:
     clean_target = validate_target(target)
     proto = protocol.lower().strip() if isinstance(protocol, str) else "icmp"
@@ -85,7 +87,15 @@ def build_mtr_argv(
     tcp_port = max(1, min(65535, int(port)))
 
     argv = [binary, "--json", "-c", str(cycles), "-m", str(hops)]
+    ver = str(ip_version or "auto").strip().lower()
+    if ver == "4":
+        argv.append("-4")
+    elif ver == "6":
+        argv.append("-6")
     argv.append("-b" if resolve_dns else "-n")
+    if packet_size is not None:
+        psize = max(64, min(1500, int(packet_size)))
+        argv.extend(["-s", str(psize)])
     if proto == "tcp":
         argv.extend(["-T", "-P", str(tcp_port)])
     elif proto == "udp":
@@ -142,6 +152,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
         try:
             req = json.loads(body.decode("utf-8"))
             binary = os.environ.get("MTR_PROBE_BINARY", "/usr/bin/mtr")
+            psize_raw = req.get("packet_size")
             argv = build_mtr_argv(
                 binary=binary,
                 target=str(req.get("target", "")),
@@ -150,6 +161,8 @@ class ProbeHandler(BaseHTTPRequestHandler):
                 max_hops=int(req.get("max_hops", 30)),
                 port=int(req.get("port", 443)),
                 resolve_dns=bool(req.get("resolve_dns", True)),
+                packet_size=int(psize_raw) if psize_raw is not None and str(psize_raw).strip() != "" else None,
+                ip_version=str(req.get("ip_version", "auto")),
             )
             timeout = max(5, min(120, int(req.get("timeout", 30))))
         except (ValueError, TypeError, json.JSONDecodeError) as exc:

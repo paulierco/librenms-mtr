@@ -56,6 +56,10 @@ final class MtrRunner
         $tcpPort = SettingsStore::clampInt((int) ($options['port'] ?? $settings['default_tcp_port']), 1, 65535);
         $resolveDns = array_key_exists('resolve_dns', $options) ? (bool) $options['resolve_dns'] : (bool) $settings['resolve_dns'];
         $timeout = SettingsStore::clampInt((int) ($options['timeout'] ?? $settings['timeout']), 5, 120);
+        $packetSize = isset($options['packet_size']) && is_numeric($options['packet_size'])
+            ? SettingsStore::clampInt((int) $options['packet_size'], 64, 1500)
+            : null;
+        $ipVersion = self::normalizeIpVersion((string) ($options['ip_version'] ?? 'auto'));
         $vantageId = trim((string) ($options['vantage'] ?? 'local'));
 
         $startedAt = microtime(true);
@@ -72,6 +76,8 @@ final class MtrRunner
                 'max_hops' => $maxHops,
                 'port' => $tcpPort,
                 'resolve_dns' => $resolveDns,
+                'packet_size' => $packetSize,
+                'ip_version' => $ipVersion,
                 'timeout' => $timeout,
             ]);
             $vantageName = $vantage['name'];
@@ -86,7 +92,9 @@ final class MtrRunner
                 $maxHops,
                 $tcpPort,
                 $resolveDns,
-                $timeout
+                $timeout,
+                $packetSize,
+                $ipVersion
             );
         }
 
@@ -101,11 +109,14 @@ final class MtrRunner
             'vantage_name' => $vantageName,
             'protocol' => $protocol,
             'port' => $protocol === 'tcp' ? $tcpPort : null,
+            'packet_size' => $packetSize,
+            'ip_version' => $ipVersion,
             'count' => $count,
             'max_hops' => $maxHops,
             'resolve_dns' => $resolveDns,
             'duration_ms' => $durationMs,
             'source_host' => $parsed['src'],
+            'path_hash' => self::computePathHash($analysis['hops']),
             'hops' => $analysis['hops'],
             'summary' => $analysis['summary'],
             'captured_at' => gmdate('c'),
@@ -129,6 +140,10 @@ final class MtrRunner
         $tcpPort = SettingsStore::clampInt((int) ($options['port'] ?? $settings['default_tcp_port']), 1, 65535);
         $resolveDns = array_key_exists('resolve_dns', $options) ? (bool) $options['resolve_dns'] : (bool) $settings['resolve_dns'];
         $timeout = SettingsStore::clampInt((int) ($options['timeout'] ?? $settings['timeout']), 5, 120);
+        $packetSize = isset($options['packet_size']) && is_numeric($options['packet_size'])
+            ? SettingsStore::clampInt((int) $options['packet_size'], 64, 1500)
+            : null;
+        $ipVersion = self::normalizeIpVersion((string) ($options['ip_version'] ?? 'auto'));
 
         $uniqueIds = array_values(array_unique(array_filter(array_map('trim', $vantageIds))));
         if ($uniqueIds === []) {
@@ -147,6 +162,8 @@ final class MtrRunner
             'max_hops' => $maxHops,
             'port' => $tcpPort,
             'resolve_dns' => $resolveDns,
+            'packet_size' => $packetSize,
+            'ip_version' => $ipVersion,
             'timeout' => $timeout,
         ];
         $body = json_encode($payloadArr, JSON_UNESCAPED_SLASHES) ?: '{}';
@@ -246,11 +263,14 @@ final class MtrRunner
                         'vantage_name' => $vantage['name'],
                         'protocol' => $protocol,
                         'port' => $protocol === 'tcp' ? $tcpPort : null,
+                        'packet_size' => $packetSize,
+                        'ip_version' => $ipVersion,
                         'count' => $count,
                         'max_hops' => $maxHops,
                         'resolve_dns' => $resolveDns,
                         'duration_ms' => $durationMs,
                         'source_host' => $parsed['src'],
+                        'path_hash' => self::computePathHash($analysis['hops']),
                         'hops' => $analysis['hops'],
                         'summary' => $analysis['summary'],
                         'captured_at' => gmdate('c'),
@@ -569,6 +589,29 @@ final class MtrRunner
         ];
     }
 
+    public static function normalizeIpVersion(string $version): string
+    {
+        $clean = strtolower(trim($version));
+
+        return in_array($clean, ['4', '6'], true) ? $clean : 'auto';
+    }
+
+    /**
+     * Compute a deterministic short hash of the hop IP sequence to detect BGP/ISP reroutes.
+     *
+     * @param array<int, array<string, mixed>> $hops
+     */
+    public static function computePathHash(array $hops): string
+    {
+        $parts = [];
+        foreach ($hops as $h) {
+            $ip = trim((string) ($h['ip'] ?? ''));
+            $parts[] = $ip !== '' ? $ip : '???';
+        }
+
+        return substr(sha1(implode('|', $parts)), 0, 12);
+    }
+
     /**
      * Build the exact argv array for local `mtr` execution.
      *
@@ -581,7 +624,9 @@ final class MtrRunner
         int $count,
         int $maxHops,
         int $tcpPort,
-        bool $resolveDns
+        bool $resolveDns,
+        ?int $packetSize = null,
+        string $ipVersion = 'auto'
     ): array {
         $argv = [
             $binary,
@@ -590,11 +635,23 @@ final class MtrRunner
             '-m', (string) $maxHops,
         ];
 
+        $ver = self::normalizeIpVersion($ipVersion);
+        if ($ver === '4') {
+            $argv[] = '-4';
+        } elseif ($ver === '6') {
+            $argv[] = '-6';
+        }
+
         if ($resolveDns) {
             // Show both hostname and IP (e.g. "router.corp.net (10.0.0.1)")
             $argv[] = '-b';
         } else {
             $argv[] = '-n';
+        }
+
+        if ($packetSize !== null && $packetSize >= 64 && $packetSize <= 1500) {
+            $argv[] = '-s';
+            $argv[] = (string) $packetSize;
         }
 
         if ($protocol === 'tcp') {
@@ -693,13 +750,15 @@ final class MtrRunner
         int $maxHops,
         int $tcpPort,
         bool $resolveDns,
-        int $timeout
+        int $timeout,
+        ?int $packetSize = null,
+        string $ipVersion = 'auto'
     ): string {
         if (! is_file($binary) || ! is_executable($binary)) {
             throw new RuntimeException("MTR binary is not executable: {$binary}");
         }
 
-        $argv = self::buildArgv($binary, $target, $protocol, $count, $maxHops, $tcpPort, $resolveDns);
+        $argv = self::buildArgv($binary, $target, $protocol, $count, $maxHops, $tcpPort, $resolveDns, $packetSize, $ipVersion);
 
         return $this->runProcess($argv, $timeout);
     }

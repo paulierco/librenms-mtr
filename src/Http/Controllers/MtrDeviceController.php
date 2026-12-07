@@ -49,6 +49,8 @@ final class MtrDeviceController extends Controller
                 'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
                 'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
                 'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
+                'packet_size' => $request->filled('packet_size') ? (int) $request->input('packet_size') : null,
+                'ip_version' => (string) $request->input('ip_version', 'auto'),
                 'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
                 'note' => trim((string) $request->input('note', '')) ?: null,
             ];
@@ -101,6 +103,19 @@ final class MtrDeviceController extends Controller
             'ok' => true,
             'snapshots' => $service->snapshotStore()->listForDevice((int) $device->device_id, 50),
             'vantage_summaries' => $service->snapshotStore()->listLatestByVantageForDevice((int) $device->device_id),
+        ]);
+    }
+
+    public function analytics(Device $device, Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        Gate::authorize('view', $device);
+
+        $vantage = trim((string) $request->query('vantage', '')) ?: null;
+
+        return response()->json([
+            'ok' => true,
+            'analytics' => $service->snapshotStore()->deviceAnalytics((int) $device->device_id, $vantage, 20),
         ]);
     }
 

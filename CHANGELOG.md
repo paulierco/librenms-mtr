@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 — Combined Path Topology, Hop × Time Heatmap, SLA Report & MTU/IPv4/IPv6
+- Added **Combined Multi-Vantage Path Topology** SVG graph on the device MTR tab (merges shared hops across all pollers into one directed graph).
+- Added **Hop × Time Latency & Loss Heatmap** SVG with automatic **Route / Path-Change** detection (`path_hash`) and visual change indicators.
+- Added **SLA & ISP Escalation Report** (`/plugin/mtr/sla` + CSV download + Print/PDF) with 24h / 7d / 30d / 90d windows, `% Healthy`, `Avg / P95 / P99 RTT`, `Avg / Max Loss %`, and `Path Changes` per `(device, location)`.
+- Added **Packet Size (`64B` / `1400B` / `1472B` via `-s`)** for WAN/VPN MTU testing and **IPv4 / IPv6 (`-4` / `-6`)** selector in both local runner and `probe/mtr-probe.py`.
+- Updated `README.md` with the complete feature inventory from `v0.1.0` through `v1.4.0`.
+
 ## 1.3.2 — README Screenshots
 - Added screenshots of the Device `MTR` Tab, Fleet Path Matrix, and Settings UI to `docs/screenshots/` and embedded them in `README.md`.
 
