@@ -1,7 +1,16 @@
 @php
     $isEmbedded = ! empty($embedded);
     $vantagesList = $settings['vantages'] ?? [];
+    $groupsCatalog = $availableGroups ?? [];
+    $devicesCatalog = $availableDevices ?? [];
 @endphp
+
+<style>
+.mtr-chip-box { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; min-height: 24px; }
+.mtr-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 12px; font-size: 11px; background: rgba(51,122,183,0.16); color: #337ab7; border: 1px solid rgba(51,122,183,0.38); font-weight: 600; }
+.mtr-chip button { border: none; background: transparent; color: #d9534f; font-weight: 700; cursor: pointer; padding: 0 2px; line-height: 1; }
+.mtr-chip button:hover { color: #a94442; }
+</style>
 
 <div class="mtr-settings-wrap" id="mtr-settings-root"
      data-test-url="{{ route('mtr_plugin.settings.test') }}"
@@ -155,12 +164,34 @@
                 </div>
                 <div class="row">
                     <div class="col-sm-6 form-group" style="margin-bottom: 0;">
-                        <label>Target LibreNMS Device Groups <small style="font-weight: normal; opacity: 0.75;">(comma-separated names or IDs)</small></label>
-                        <input type="text" name="schedule_groups" class="form-control input-sm" placeholder="WAN, Core Routers" value="{{ $settings['schedule_groups'] ?? '' }}">
+                        <label>Target LibreNMS Device Groups</label>
+                        <div style="display: flex; gap: 6px;">
+                            <select id="mtr-group-picker" class="form-control input-sm" style="flex: 1;">
+                                <option value="">— Select a LibreNMS Device Group to add —</option>
+                                @foreach ($groupsCatalog as $g)
+                                    <option value="{{ $g['name'] }}">{{ $g['name'] }} (#{{ $g['id'] }})</option>
+                                @endforeach
+                            </select>
+                            <button type="button" id="mtr-group-add-btn" class="btn btn-default btn-sm"><i class="fa fa-plus"></i> Add</button>
+                        </div>
+                        <input type="hidden" id="mtr-schedule-groups" name="schedule_groups" value="{{ $settings['schedule_groups'] ?? '' }}">
+                        <div id="mtr-group-chips" class="mtr-chip-box"></div>
                     </div>
+
                     <div class="col-sm-6 form-group" style="margin-bottom: 0;">
-                        <label>Specific Devices <small style="font-weight: normal; opacity: 0.75;">(optional comma-separated hostnames or IDs)</small></label>
-                        <input type="text" name="schedule_devices" class="form-control input-sm" placeholder="core-rtr-01, 104" value="{{ $settings['schedule_devices'] ?? '' }}">
+                        <label>Specific Devices <small style="font-weight: normal; opacity: 0.75;">(optional)</small></label>
+                        <div style="display: flex; gap: 6px; margin-bottom: 4px;">
+                            <input type="text" id="mtr-device-filter" class="form-control input-sm" placeholder="Filter devices..." style="width: 135px;">
+                            <select id="mtr-device-picker" class="form-control input-sm" style="flex: 1;">
+                                <option value="">— Select a LibreNMS Device to add —</option>
+                                @foreach ($devicesCatalog as $d)
+                                    <option value="{{ $d['hostname'] }}">{{ $d['label'] }}</option>
+                                @endforeach
+                            </select>
+                            <button type="button" id="mtr-device-add-btn" class="btn btn-default btn-sm"><i class="fa fa-plus"></i> Add</button>
+                        </div>
+                        <input type="hidden" id="mtr-schedule-devices" name="schedule_devices" value="{{ $settings['schedule_devices'] ?? '' }}">
+                        <div id="mtr-device-chips" class="mtr-chip-box"></div>
                     </div>
                 </div>
             </div>
@@ -351,5 +382,70 @@
             reindexVantages();
         });
     }
+
+    // Multi-select chip picker helper for Device Groups & Specific Devices
+    function initChipPicker(selectId, addBtnId, hiddenId, chipsId, filterInputId) {
+        const sel = document.getElementById(selectId);
+        const btn = document.getElementById(addBtnId);
+        const hid = document.getElementById(hiddenId);
+        const box = document.getElementById(chipsId);
+        const flt = filterInputId ? document.getElementById(filterInputId) : null;
+        if (!sel || !hid || !box) return;
+
+        let items = (hid.value || '').split(',').map(s => s.trim()).filter(Boolean);
+        const allOptions = Array.from(sel.options).slice(1).map(o => ({ value: o.value, text: o.text }));
+
+        function sync() {
+            hid.value = items.join(', ');
+            if (!items.length) {
+                box.innerHTML = '<span style="font-size:11px;opacity:0.6;">None selected</span>';
+                return;
+            }
+            box.innerHTML = items.map((val, idx) =>
+                '<span class="mtr-chip"><span>' + val.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])) +
+                '</span><button type="button" data-rm-idx="' + idx + '" title="Remove">&times;</button></span>'
+            ).join('');
+        }
+
+        function addSelected() {
+            const v = (sel.value || '').trim();
+            if (v && !items.includes(v)) {
+                items.push(v);
+                sync();
+            }
+            sel.value = '';
+        }
+
+        if (btn) btn.addEventListener('click', addSelected);
+        sel.addEventListener('change', addSelected);
+        box.addEventListener('click', (e) => {
+            const rm = e.target.closest('button[data-rm-idx]');
+            if (!rm) return;
+            items.splice(Number(rm.dataset.rmIdx), 1);
+            sync();
+        });
+
+        if (flt) {
+            flt.addEventListener('input', () => {
+                const q = flt.value.trim().toLowerCase();
+                const placeholder = sel.options[0];
+                sel.innerHTML = '';
+                sel.appendChild(placeholder);
+                allOptions.forEach(opt => {
+                    if (!q || opt.text.toLowerCase().includes(q) || opt.value.toLowerCase().includes(q)) {
+                        const o = document.createElement('option');
+                        o.value = opt.value;
+                        o.text = opt.text;
+                        sel.appendChild(o);
+                    }
+                });
+            });
+        }
+
+        sync();
+    }
+
+    initChipPicker('mtr-group-picker', 'mtr-group-add-btn', 'mtr-schedule-groups', 'mtr-group-chips', null);
+    initChipPicker('mtr-device-picker', 'mtr-device-add-btn', 'mtr-schedule-devices', 'mtr-device-chips', 'mtr-device-filter');
 })();
 </script>

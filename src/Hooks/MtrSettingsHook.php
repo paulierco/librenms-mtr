@@ -29,6 +29,8 @@ final class MtrSettingsHook extends \App\Plugins\Hooks\SettingsHook
             'settings' => $all,
             'binaryCheck' => (new MtrRunner())->testLocalBinary((string) $all['mtr_binary']),
             'webhookUrl' => route('mtr_plugin.webhook.alert'),
+            'availableGroups' => SettingsStore::availableDeviceGroups(),
+            'availableDevices' => SettingsStore::availableDevices(),
             'embedded' => true,
         ];
     }

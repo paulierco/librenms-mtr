@@ -27,6 +27,8 @@ final class MtrSettingsController extends Controller
             'settings' => $settings,
             'binaryCheck' => $runner->testLocalBinary((string) $settings['mtr_binary']),
             'webhookUrl' => route('mtr_plugin.webhook.alert'),
+            'availableGroups' => SettingsStore::availableDeviceGroups(),
+            'availableDevices' => SettingsStore::availableDevices(),
             'embedded' => false,
         ]);
     }

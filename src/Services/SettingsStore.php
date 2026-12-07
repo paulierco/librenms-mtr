@@ -6,6 +6,7 @@ namespace LibreNMS\Plugins\Mtr\Services;
 
 use App\Models\Plugin;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Throwable;
 
@@ -397,6 +398,69 @@ final class SettingsStore
         }
 
         return false;
+    }
+
+    /**
+     * Fetch LibreNMS device groups for the Settings UI picker.
+     *
+     * @return array<int, array{id: int, name: string}>
+     */
+    public static function availableDeviceGroups(): array
+    {
+        if (! class_exists(DB::class)) {
+            return [];
+        }
+        try {
+            $rows = DB::table('device_groups')
+                ->orderBy('name')
+                ->get(['id', 'name']);
+
+            $out = [];
+            foreach ($rows as $r) {
+                $out[] = [
+                    'id' => (int) $r->id,
+                    'name' => (string) $r->name,
+                ];
+            }
+
+            return $out;
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Fetch active LibreNMS devices for the Settings UI picker.
+     *
+     * @return array<int, array{device_id: int, hostname: string, label: string}>
+     */
+    public static function availableDevices(int $limit = 1000): array
+    {
+        if (! class_exists(DB::class)) {
+            return [];
+        }
+        try {
+            $rows = DB::table('devices')
+                ->where('disabled', 0)
+                ->orderBy('hostname')
+                ->limit($limit)
+                ->get(['device_id', 'hostname', 'display']);
+
+            $out = [];
+            foreach ($rows as $r) {
+                $host = (string) $r->hostname;
+                $disp = trim((string) ($r->display ?? ''));
+                $out[] = [
+                    'device_id' => (int) $r->device_id,
+                    'hostname' => $host,
+                    'label' => ($disp !== '' && $disp !== $host) ? "{$disp} ({$host})" : $host,
+                ];
+            }
+
+            return $out;
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     private static function cfg(string $key, mixed $default): mixed

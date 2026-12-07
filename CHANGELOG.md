@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.0 — Device Group & Device Dropdown Pickers in Scheduled Captures
+- Replaced free-text inputs for **Target LibreNMS Device Groups** and **Specific Devices** in Settings with live dropdown pickers populated from LibreNMS `device_groups` and `devices` tables, complete with live device search filter and removable selection chips.
+
 ## 0.7.0 — Fleet Path Health Leaderboard (Worst → Best / Best → Worst)
 - Upgraded **Overview → Plugins → MTR — Path Diagnostics** into a sortable **Fleet Path Health Leaderboard** with **Latest per Device** vs **All Captures** modes.
 - Added **Worst → Best**, **Best → Worst**, Loss %, Avg RTT, Jitter, and Newest First sorting, clickable column headers, status filter, and live search.
