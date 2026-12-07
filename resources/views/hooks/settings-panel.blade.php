@@ -223,11 +223,40 @@
         </div>
 
         <div class="panel panel-default">
-            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center;">
+            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Remote Poller Vantages (<code>probe/mtr-probe.py</code>)</strong>
-                <button type="button" id="mtr-add-vantage-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add Remote Poller</button>
+                <div style="display: flex; gap: 6px;">
+                    <button type="button" id="mtr-toggle-probe-help" class="btn btn-xs btn-default"><i class="fa fa-book"></i> Install Guide</button>
+                    <button type="button" id="mtr-add-vantage-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add Remote Poller</button>
+                </div>
             </div>
             <div class="panel-body">
+                <div id="mtr-probe-help-box" style="display: none; margin-bottom: 12px; padding: 10px 12px; border: 1px solid rgba(128,128,128,0.28); border-radius: 5px; background: rgba(128,128,128,0.05); font-size: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <strong><i class="fa fa-terminal"></i> Deploy <code>mtr-probe.py</code> on a Remote LibreNMS Poller (Ubuntu / Debian)</strong>
+                        <button type="button" id="mtr-copy-probe-cmd" class="btn btn-xs btn-default"><i class="fa fa-clipboard"></i> Copy Commands</button>
+                    </div>
+                    <pre id="mtr-probe-install-cmd" style="margin: 0 0 8px 0; font-size: 11px; white-space: pre-wrap;"># 1. Install mtr-tiny (or: sudo dnf install -y mtr on RHEL/Rocky)
+sudo apt-get update && sudo apt-get install -y mtr-tiny
+
+# 2. Download probe agent & systemd service
+sudo mkdir -p /opt/librenms-mtr-probe
+sudo curl -fsSL https://raw.githubusercontent.com/paulierco/librenms-mtr/main/probe/mtr-probe.py -o /opt/librenms-mtr-probe/mtr-probe.py
+sudo curl -fsSL https://raw.githubusercontent.com/paulierco/librenms-mtr/main/deploy/librenms-mtr-probe.service -o /etc/systemd/system/librenms-mtr-probe.service
+
+# 3. Generate a shared HMAC secret and start the service (port 8765)
+SECRET=$(openssl rand -hex 32)
+echo "MTR_PROBE_SECRET=${SECRET}" | sudo tee /etc/default/librenms-mtr-probe > /dev/null
+sudo chmod 600 /etc/default/librenms-mtr-probe
+sudo systemctl daemon-reload && sudo systemctl enable --now librenms-mtr-probe
+
+# 4. Verify health & print the secret to paste below
+curl -s http://127.0.0.1:8765/health && echo ""
+echo "Shared secret to paste in LibreNMS: ${SECRET}"</pre>
+                    <small style="opacity: 0.85;">
+                        <strong>Next:</strong> Allow TCP port <code>8765</code> only from this LibreNMS server, click <strong>+ Add Remote Poller</strong> above, paste the URL (<code>http://&lt;poller-ip&gt;:8765</code>) and secret, set an optional <strong>Grp</strong> (LibreNMS Poller Group ID) for auto-selection, click <i class="fa fa-plug"></i> to test, then <strong>Save Settings</strong>.
+                    </small>
+                </div>
                 <p class="help-block" style="margin-top: 0;">Run <code>probe/mtr-probe.py</code> on each remote LibreNMS poller (port <code>8765</code>) and register it below. Set an optional <strong>Poller Grp</strong> ID to auto-select that poller for devices in that LibreNMS Poller Group.</p>
                 <div id="mtr-vantages-container">
                     @foreach ($vantagesList as $i => $v)
@@ -447,5 +476,28 @@
 
     initChipPicker('mtr-group-picker', 'mtr-group-add-btn', 'mtr-schedule-groups', 'mtr-group-chips', null);
     initChipPicker('mtr-device-picker', 'mtr-device-add-btn', 'mtr-schedule-devices', 'mtr-device-chips', 'mtr-device-filter');
+
+    const helpBtn = document.getElementById('mtr-toggle-probe-help');
+    const helpBox = document.getElementById('mtr-probe-help-box');
+    if (helpBtn && helpBox) {
+        helpBtn.addEventListener('click', () => {
+            helpBox.style.display = helpBox.style.display === 'none' ? 'block' : 'none';
+        });
+    }
+    const copyProbeBtn = document.getElementById('mtr-copy-probe-cmd');
+    const probePre = document.getElementById('mtr-probe-install-cmd');
+    if (copyProbeBtn && probePre) {
+        copyProbeBtn.addEventListener('click', async () => {
+            const txt = probePre.textContent || '';
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(txt);
+                }
+                const orig = copyProbeBtn.innerHTML;
+                copyProbeBtn.innerHTML = '<i class="fa fa-check"></i> Copied!';
+                setTimeout(() => { copyProbeBtn.innerHTML = orig; }, 1600);
+            } catch (e) {}
+        });
+    }
 })();
 </script>

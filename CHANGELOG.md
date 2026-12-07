@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.1 — In-UI Remote Poller Install Guide
+- Added a collapsible **Install Guide** with copy-paste deployment commands and a one-click **Copy Commands** button right inside the **Remote Poller Vantages** panel in Settings.
+
 ## 0.8.0 — Device Group & Device Dropdown Pickers in Scheduled Captures
 - Replaced free-text inputs for **Target LibreNMS Device Groups** and **Specific Devices** in Settings with live dropdown pickers populated from LibreNMS `device_groups` and `devices` tables, complete with live device search filter and removable selection chips.
 
