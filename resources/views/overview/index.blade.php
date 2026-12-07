@@ -3,11 +3,19 @@
 @section('title', 'MTR Path Diagnostics — Fleet Overview')
 
 @section('content')
+<style>
+.mtr-mcell { display: inline-flex; flex-direction: column; padding: 4px 8px; border-radius: 5px; border: 1px solid rgba(128,128,128,0.28); font-family: monospace; font-size: 11px; min-width: 112px; text-decoration: none; color: inherit; transition: border-color 0.15s; }
+.mtr-mcell:hover { text-decoration: none; border-color: #337ab7; color: inherit; }
+.mtr-mcell-ok { border-left: 3px solid #5cb85c; background: rgba(92,184,92,0.06); }
+.mtr-mcell-warn { border-left: 3px solid #f0ad4e; background: rgba(240,173,78,0.10); }
+.mtr-mcell-bad { border-left: 3px solid #d9534f; background: rgba(217,83,79,0.10); }
+</style>
+
 <div class="container-fluid" style="margin-top: 10px;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
         <div>
             <h3 style="margin: 0;"><i class="fa fa-random"></i> MTR — Fleet Path Overview</h3>
-            <small style="opacity: 0.75;">Compare and rank monitored paths from worst to best or best to worst across your network.</small>
+            <small style="opacity: 0.75;">Compare and rank monitored paths from worst to best or best to worst across all remote pollers.</small>
         </div>
         <div style="display: flex; gap: 6px;">
             @if ($isAdmin)
@@ -56,16 +64,21 @@
         </div>
     </div>
 
-    {{-- Fleet Path Health Leaderboard / History --}}
+    @php
+        $rowCount = $viewMode === 'matrix' ? count($matrixRows) : count($snapshots);
+    @endphp
+
+    {{-- Fleet Path Health Matrix / Ranking --}}
     <div class="panel panel-default">
         <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <strong><i class="fa fa-signal"></i> Path Health Ranking ({{ count($snapshots) }})</strong>
+                <strong><i class="fa fa-signal"></i> Path Health Ranking ({{ $rowCount }})</strong>
                 <div class="btn-group btn-group-xs">
-                    <a href="{{ route('mtr_plugin.overview', ['view' => 'devices', 'sort' => $sort, 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'devices' ? 'active' : '' }}">Latest per Device × Location</a>
+                    <a href="{{ route('mtr_plugin.overview', ['view' => 'matrix', 'sort' => $sort, 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'matrix' ? 'active' : '' }}">Device Matrix</a>
+                    <a href="{{ route('mtr_plugin.overview', ['view' => 'devices', 'sort' => $sort, 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'devices' ? 'active' : '' }}">Per Location</a>
                     <a href="{{ route('mtr_plugin.overview', ['view' => 'history', 'sort' => $sort, 'status' => $statusFilter, 'vantage' => $vantageFilter, 'trigger' => $triggerFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'history' ? 'active' : '' }}">All Captures</a>
                 </div>
-                @if (count($snapshots) > 0)
+                @if ($rowCount > 0)
                     <button type="button" id="fleet-run-all-btn" class="btn btn-xs btn-primary" title="Re-run MTR for every row currently listed"><i class="fa fa-refresh"></i> Run All Listed</button>
                 @endif
             </div>
@@ -75,7 +88,7 @@
                 @if ($triggerFilter)
                     <input type="hidden" name="trigger" value="{{ $triggerFilter }}">
                 @endif
-                <input type="text" name="q" class="form-control input-sm" placeholder="Filter device / IP..." value="{{ $search }}" style="width: 165px;">
+                <input type="text" name="q" class="form-control input-sm" placeholder="Filter device / IP..." value="{{ $search }}" style="width: 160px;">
                 <select name="vantage" class="form-control input-sm" onchange="this.form.submit()">
                     <option value="">All Locations</option>
                     @foreach ($vantages as $v)
@@ -104,91 +117,176 @@
         </div>
 
         <div class="table-responsive">
-            <table class="table table-condensed table-hover" style="margin-bottom: 0;">
-                <thead>
-                    <tr>
-                        <th>Status</th>
-                        <th>Device</th>
-                        <th>Target / Vantage</th>
-                        <th class="text-right">
-                            <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => $sort === 'loss_desc' ? 'loss_asc' : 'loss_desc', 'status' => $statusFilter, 'q' => $search]) }}">Loss %</a>
-                        </th>
-                        <th class="text-right">
-                            <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => $sort === 'rtt_desc' ? 'rtt_asc' : 'rtt_desc', 'status' => $statusFilter, 'q' => $search]) }}">Avg RTT</a>
-                        </th>
-                        <th class="text-right">
-                            <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => 'jitter_desc', 'status' => $statusFilter, 'q' => $search]) }}">Jitter</a>
-                        </th>
-                        <th class="text-right">Hops</th>
-                        <th>Trigger</th>
-                        <th>Captured (UTC)</th>
-                        <th>Diagnosis</th>
-                        <th class="text-right">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse ($snapshots as $s)
-                        @php
-                            $st = strtolower((string) ($s['status'] ?? 'healthy'));
-                            $stClass = $st === 'healthy' ? 'label-success' : ($st === 'warning' ? 'label-warning' : 'label-danger');
-                            $lossVal = (float) ($s['end_to_end_loss'] ?? 0.0);
-                            $rowRunUrl = ! empty($s['device_id'])
-                                ? route('mtr_plugin.device.run', ['device' => $s['device_id']])
-                                : route('mtr_plugin.run');
-                        @endphp
+            @if ($viewMode === 'matrix')
+                <table class="table table-condensed table-hover" style="margin-bottom: 0;">
+                    <thead>
                         <tr>
-                            <td><span class="label {{ $stClass }}">{{ strtoupper($st) }}</span></td>
-                            <td>
-                                @if (! empty($s['device_id']))
-                                    <a href="{{ route('device.mtr', ['device' => $s['device_id']]) }}"><strong>{{ $s['device_hostname'] }}</strong></a>
-                                @else
-                                    <span>{{ $s['device_hostname'] }}</span>
-                                @endif
-                            </td>
-                            <td style="font-family: monospace;">{{ $s['target'] }} <small style="opacity:0.7;">({{ $s['vantage_id'] }})</small></td>
-                            <td class="text-right" style="font-family: monospace; {{ $lossVal > 0 ? 'color:#d9534f;font-weight:700;' : 'color:#5cb85c;' }}">{{ number_format($lossVal, 1) }}%</td>
-                            <td class="text-right" style="font-family: monospace;"><strong>{{ number_format((float) $s['avg_rtt'], 1) }}</strong> ms</td>
-                            <td class="text-right" style="font-family: monospace;">{{ number_format((float) ($s['jitter'] ?? 0), 1) }} ms</td>
-                            <td class="text-right" style="font-family: monospace;">{{ (int) ($s['hop_count'] ?? 0) }}</td>
-                            <td>
-                                @if (($s['trigger_type'] ?? '') === 'alert')
-                                    <span class="label label-danger">Alert</span>
-                                @elseif (! empty($s['is_baseline']))
-                                    <span class="label label-primary">Baseline</span>
-                                @else
-                                    <span class="label label-default">Manual</span>
-                                @endif
-                            </td>
-                            <td style="font-family: monospace;">{{ substr((string) $s['created_at'], 0, 19) }}</td>
-                            <td>{{ $s['anomaly_reason'] }}</td>
-                            <td class="text-right" style="white-space: nowrap;">
-                                <button type="button"
-                                        class="btn btn-xs btn-default fleet-row-run"
-                                        data-url="{{ $rowRunUrl }}"
-                                        data-target="{{ $s['target'] }}"
-                                        data-vantage="{{ $s['vantage_id'] }}"
-                                        data-protocol="{{ $s['protocol'] ?? $defaultProtocol }}"
-                                        title="Re-run MTR from {{ $s['vantage_id'] }}">
-                                    <i class="fa fa-play"></i> Run
-                                </button>
-                                @if (! empty($s['device_id']) && count($vantages) > 1)
+                            <th>Status</th>
+                            <th>Device / Target</th>
+                            @foreach ($matrixColumns as $col)
+                                <th><i class="fa fa-map-marker" style="opacity: 0.7;"></i> {{ $col['name'] }}</th>
+                            @endforeach
+                            <th>Last Run (UTC)</th>
+                            <th class="text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse ($matrixRows as $m)
+                            @php
+                                $st = strtolower((string) ($m['status'] ?? 'healthy'));
+                                $stClass = $st === 'healthy' ? 'label-success' : ($st === 'warning' ? 'label-warning' : 'label-danger');
+                                $rowRunUrl = ! empty($m['device_id'])
+                                    ? route('mtr_plugin.device.run', ['device' => $m['device_id']])
+                                    : route('mtr_plugin.run');
+                                $devHref = ! empty($m['device_id']) ? route('device.mtr', ['device' => $m['device_id']]) : '#';
+                            @endphp
+                            <tr>
+                                <td style="vertical-align: middle;"><span class="label {{ $stClass }}">{{ strtoupper($st) }}</span></td>
+                                <td style="vertical-align: middle;">
+                                    @if (! empty($m['device_id']))
+                                        <a href="{{ $devHref }}"><strong>{{ $m['device_hostname'] }}</strong></a>
+                                    @else
+                                        <strong>{{ $m['device_hostname'] }}</strong>
+                                    @endif
+                                    <div style="font-family: monospace; font-size: 11px; opacity: 0.7;">{{ $m['target'] }}</div>
+                                </td>
+                                @foreach ($matrixColumns as $col)
+                                    @php
+                                        $cell = $m['cells'][$col['id']] ?? null;
+                                    @endphp
+                                    <td style="vertical-align: middle;">
+                                        @if ($cell !== null)
+                                            @php
+                                                $cst = strtolower((string) ($cell['status'] ?? 'healthy'));
+                                                $cCls = $cst === 'healthy' ? 'mtr-mcell-ok' : ($cst === 'warning' ? 'mtr-mcell-warn' : 'mtr-mcell-bad');
+                                                $cLoss = (float) ($cell['end_to_end_loss'] ?? 0.0);
+                                            @endphp
+                                            <a href="{{ $devHref }}" class="mtr-mcell {{ $cCls }}" title="{{ $cell['anomaly_reason'] ?? '' }} · Jitter {{ number_format((float) ($cell['jitter'] ?? 0), 1) }}ms · {{ $cell['hop_count'] ?? 0 }} hops · {{ substr((string) ($cell['created_at'] ?? ''), 0, 19) }}">
+                                                <div style="display: flex; justify-content: space-between; gap: 8px;">
+                                                    <strong>{{ number_format((float) ($cell['avg_rtt'] ?? 0), 1) }} ms</strong>
+                                                    <span style="{{ $cLoss > 0 ? 'color:#d9534f;font-weight:700;' : 'color:#5cb85c;' }}">{{ number_format($cLoss, 1) }}%</span>
+                                                </div>
+                                                <span style="font-size: 10px; opacity: 0.7;">±{{ number_format((float) ($cell['jitter'] ?? 0), 1) }}ms · {{ (int) ($cell['hop_count'] ?? 0) }}h</span>
+                                            </a>
+                                        @else
+                                            <button type="button"
+                                                    class="btn btn-xs btn-default fleet-row-run"
+                                                    style="opacity: 0.65;"
+                                                    data-url="{{ $rowRunUrl }}"
+                                                    data-target="{{ $m['target'] }}"
+                                                    data-vantage="{{ $col['id'] }}"
+                                                    data-protocol="{{ $m['protocol'] ?? $defaultProtocol }}"
+                                                    title="No trace yet from {{ $col['name'] }} — click to run">
+                                                <i class="fa fa-play"></i> —
+                                            </button>
+                                        @endif
+                                    </td>
+                                @endforeach
+                                <td style="vertical-align: middle; font-family: monospace; font-size: 11px;">{{ substr((string) $m['created_at'], 0, 19) }}</td>
+                                <td class="text-right" style="vertical-align: middle; white-space: nowrap;">
+                                    <button type="button"
+                                            class="btn btn-xs btn-default fleet-row-run fleet-matrix-run"
+                                            data-url="{{ $rowRunUrl }}"
+                                            data-target="{{ $m['target'] }}"
+                                            data-vantage="{{ ! empty($m['device_id']) && count($vantages) > 1 ? '__all__' : 'local' }}"
+                                            data-protocol="{{ $m['protocol'] ?? $defaultProtocol }}"
+                                            title="Run MTR from {{ count($vantages) > 1 ? 'all enabled locations in parallel' : 'local poller' }}">
+                                        <i class="fa fa-{{ count($vantages) > 1 ? 'globe' : 'play' }}"></i> {{ count($vantages) > 1 ? 'Run All' : 'Run' }}
+                                    </button>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="{{ count($matrixColumns) + 4 }}" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots match the current filter.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            @else
+                <table class="table table-condensed table-hover" style="margin-bottom: 0;">
+                    <thead>
+                        <tr>
+                            <th>Status</th>
+                            <th>Device</th>
+                            <th>Target / Vantage</th>
+                            <th class="text-right">
+                                <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => $sort === 'loss_desc' ? 'loss_asc' : 'loss_desc', 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}">Loss %</a>
+                            </th>
+                            <th class="text-right">
+                                <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => $sort === 'rtt_desc' ? 'rtt_asc' : 'rtt_desc', 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}">Avg RTT</a>
+                            </th>
+                            <th class="text-right">
+                                <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => 'jitter_desc', 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}">Jitter</a>
+                            </th>
+                            <th class="text-right">Hops</th>
+                            <th>Trigger</th>
+                            <th>Captured (UTC)</th>
+                            <th>Diagnosis</th>
+                            <th class="text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse ($snapshots as $s)
+                            @php
+                                $st = strtolower((string) ($s['status'] ?? 'healthy'));
+                                $stClass = $st === 'healthy' ? 'label-success' : ($st === 'warning' ? 'label-warning' : 'label-danger');
+                                $lossVal = (float) ($s['end_to_end_loss'] ?? 0.0);
+                                $rowRunUrl = ! empty($s['device_id'])
+                                    ? route('mtr_plugin.device.run', ['device' => $s['device_id']])
+                                    : route('mtr_plugin.run');
+                            @endphp
+                            <tr>
+                                <td><span class="label {{ $stClass }}">{{ strtoupper($st) }}</span></td>
+                                <td>
+                                    @if (! empty($s['device_id']))
+                                        <a href="{{ route('device.mtr', ['device' => $s['device_id']]) }}"><strong>{{ $s['device_hostname'] }}</strong></a>
+                                    @else
+                                        <span>{{ $s['device_hostname'] }}</span>
+                                    @endif
+                                </td>
+                                <td style="font-family: monospace;">{{ $s['target'] }} <small style="opacity:0.7;">({{ $s['vantage_id'] }})</small></td>
+                                <td class="text-right" style="font-family: monospace; {{ $lossVal > 0 ? 'color:#d9534f;font-weight:700;' : 'color:#5cb85c;' }}">{{ number_format($lossVal, 1) }}%</td>
+                                <td class="text-right" style="font-family: monospace;"><strong>{{ number_format((float) $s['avg_rtt'], 1) }}</strong> ms</td>
+                                <td class="text-right" style="font-family: monospace;">{{ number_format((float) ($s['jitter'] ?? 0), 1) }} ms</td>
+                                <td class="text-right" style="font-family: monospace;">{{ (int) ($s['hop_count'] ?? 0) }}</td>
+                                <td>
+                                    @if (($s['trigger_type'] ?? '') === 'alert')
+                                        <span class="label label-danger">Alert</span>
+                                    @elseif (! empty($s['is_baseline']))
+                                        <span class="label label-primary">Baseline</span>
+                                    @else
+                                        <span class="label label-default">Manual</span>
+                                    @endif
+                                </td>
+                                <td style="font-family: monospace;">{{ substr((string) $s['created_at'], 0, 19) }}</td>
+                                <td>{{ $s['anomaly_reason'] }}</td>
+                                <td class="text-right" style="white-space: nowrap;">
                                     <button type="button"
                                             class="btn btn-xs btn-default fleet-row-run"
                                             data-url="{{ $rowRunUrl }}"
                                             data-target="{{ $s['target'] }}"
-                                            data-vantage="__all__"
+                                            data-vantage="{{ $s['vantage_id'] }}"
                                             data-protocol="{{ $s['protocol'] ?? $defaultProtocol }}"
-                                            title="Re-run MTR from all enabled locations in parallel">
-                                        <i class="fa fa-globe"></i> All
+                                            title="Re-run MTR from {{ $s['vantage_id'] }}">
+                                        <i class="fa fa-play"></i> Run
                                     </button>
-                                @endif
-                            </td>
-                        </tr>
-                    @empty
-                        <tr><td colspan="11" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots match the current filter.</td></tr>
-                    @endforelse
-                </tbody>
-            </table>
+                                    @if (! empty($s['device_id']) && count($vantages) > 1)
+                                        <button type="button"
+                                                class="btn btn-xs btn-default fleet-row-run"
+                                                data-url="{{ $rowRunUrl }}"
+                                                data-target="{{ $s['target'] }}"
+                                                data-vantage="__all__"
+                                                data-protocol="{{ $s['protocol'] ?? $defaultProtocol }}"
+                                                title="Re-run MTR from all enabled locations in parallel">
+                                            <i class="fa fa-globe"></i> All
+                                        </button>
+                                    @endif
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="11" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots match the current filter.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            @endif
         </div>
     </div>
 </div>
@@ -272,12 +370,15 @@
     const runAllBtn = document.getElementById('fleet-run-all-btn');
     if (runAllBtn) {
         runAllBtn.addEventListener('click', async () => {
-            const singleBtns = Array.from(document.querySelectorAll('.fleet-row-run')).filter(b => b.dataset.vantage !== '__all__');
-            if (!singleBtns.length) return;
+            const matrixBtns = Array.from(document.querySelectorAll('.fleet-matrix-run'));
+            const targets = matrixBtns.length
+                ? matrixBtns
+                : Array.from(document.querySelectorAll('.fleet-row-run')).filter(b => b.dataset.vantage !== '__all__');
+            if (!targets.length) return;
             runAllBtn.disabled = true;
-            for (let i = 0; i < singleBtns.length; i++) {
-                runAllBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Running ' + (i + 1) + ' / ' + singleBtns.length + '...';
-                await triggerRowRun(singleBtns[i], false);
+            for (let i = 0; i < targets.length; i++) {
+                runAllBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Running ' + (i + 1) + ' / ' + targets.length + '...';
+                await triggerRowRun(targets[i], false);
             }
             window.location.reload();
         });

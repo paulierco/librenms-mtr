@@ -20,9 +20,9 @@ final class MtrOverviewController extends Controller
     {
         abort_unless(MtrServiceProvider::isEnabled(), 404);
 
-        $viewMode = strtolower(trim((string) $request->query('view', 'devices')));
-        if (! in_array($viewMode, ['devices', 'history'], true)) {
-            $viewMode = 'devices';
+        $viewMode = strtolower(trim((string) $request->query('view', 'matrix')));
+        if (! in_array($viewMode, ['matrix', 'devices', 'history'], true)) {
+            $viewMode = 'matrix';
         }
 
         $sort = strtolower(trim((string) $request->query('sort', 'worst_first')));
@@ -37,38 +37,83 @@ final class MtrOverviewController extends Controller
         $search = trim((string) $request->query('q', ''));
         $settings = SettingsStore::all();
         $store = $service->snapshotStore();
+        $vantages = $service->availableVantages($settings);
 
-        if ($viewMode === 'devices' && $triggerFilter === null) {
+        if ($triggerFilter !== null) {
+            $viewMode = 'history';
+        }
+
+        $matrixRows = [];
+        $matrixColumns = [];
+        $rows = [];
+
+        if ($viewMode === 'matrix') {
+            $rawLatest = $store->listLatestPerDevice(500, null, $vantageFilter);
+            $matrixRows = SnapshotStore::buildDeviceMatrix($rawLatest);
+
+            if ($statusFilter !== null && in_array($statusFilter, ['healthy', 'warning', 'degraded', 'unreachable'], true)) {
+                $matrixRows = array_values(array_filter($matrixRows, static fn (array $m): bool => ($m['status'] ?? '') === $statusFilter));
+            }
+            if ($search !== '') {
+                $needle = strtolower($search);
+                $matrixRows = array_values(array_filter($matrixRows, static function (array $m) use ($needle): bool {
+                    return str_contains(strtolower($m['device_hostname'].' '.$m['target'].' '.$m['anomaly_reason']), $needle);
+                }));
+            }
+
+            $matrixRows = SnapshotStore::sortRows($matrixRows, $sort);
+
+            // Build dynamic poller columns (all enabled vantages + any historical vantage present in cells)
+            $colMap = [];
+            foreach ($vantages as $v) {
+                if ($vantageFilter !== null && $v['id'] !== $vantageFilter) {
+                    continue;
+                }
+                $colMap[$v['id']] = $v['name'];
+            }
+            foreach ($matrixRows as $m) {
+                foreach ($m['cells'] as $vid => $cell) {
+                    if (! isset($colMap[$vid])) {
+                        $colMap[$vid] = (string) ($cell['vantage_name'] ?? $vid);
+                    }
+                }
+            }
+            foreach ($colMap as $vid => $vname) {
+                $matrixColumns[] = ['id' => (string) $vid, 'name' => (string) $vname];
+            }
+        } elseif ($viewMode === 'devices') {
             $rows = $store->listLatestPerDevice(200, $statusFilter, $vantageFilter);
         } else {
-            $viewMode = 'history';
             $rows = $store->listRecent(200, $triggerFilter, $statusFilter);
             if ($vantageFilter !== null) {
                 $rows = array_values(array_filter($rows, static fn (array $r): bool => (string) ($r['vantage_id'] ?? '') === $vantageFilter));
             }
         }
 
-        if ($search !== '') {
-            $needle = strtolower($search);
-            $rows = array_values(array_filter($rows, static function (array $r) use ($needle): bool {
-                $haystack = strtolower(implode(' ', [
-                    (string) ($r['device_hostname'] ?? ''),
-                    (string) ($r['target'] ?? ''),
-                    (string) ($r['vantage_id'] ?? ''),
-                    (string) ($r['vantage_name'] ?? ''),
-                    (string) ($r['anomaly_reason'] ?? ''),
-                ]));
+        if ($viewMode !== 'matrix') {
+            if ($search !== '') {
+                $needle = strtolower($search);
+                $rows = array_values(array_filter($rows, static function (array $r) use ($needle): bool {
+                    $haystack = strtolower(implode(' ', [
+                        (string) ($r['device_hostname'] ?? ''),
+                        (string) ($r['target'] ?? ''),
+                        (string) ($r['vantage_id'] ?? ''),
+                        (string) ($r['vantage_name'] ?? ''),
+                        (string) ($r['anomaly_reason'] ?? ''),
+                    ]));
 
-                return str_contains($haystack, $needle);
-            }));
+                    return str_contains($haystack, $needle);
+                }));
+            }
+            $rows = SnapshotStore::sortRows($rows, $sort);
         }
-
-        $rows = SnapshotStore::sortRows($rows, $sort);
 
         return view('mtr::overview.index', [
             'stats' => $store->stats(),
             'snapshots' => $rows,
-            'vantages' => $service->availableVantages($settings),
+            'matrixRows' => $matrixRows,
+            'matrixColumns' => $matrixColumns,
+            'vantages' => $vantages,
             'viewMode' => $viewMode,
             'sort' => $sort,
             'triggerFilter' => $triggerFilter,

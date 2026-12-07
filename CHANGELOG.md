@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0 — Single-Line Device × Poller Matrix View
+- Added **Device Matrix** as the default Fleet Overview layout: keeps each device on a **single row** with one dynamic column per remote poller (`Local Poller`, `Poller2`, `Frankfurt`, `Hong Kong`, etc.), showing color-coded RTT / Loss % / Jitter cells and sorting by worst status across all pollers.
+- Preserved **Per Location** and **All Captures** views as one-click toggles.
+
 ## 1.2.0 — Manual Re-Run Controls on Fleet Path Ranking
 - Added per-row **Run** (and **All** locations when multiple vantages exist) buttons directly in the Fleet Overview **Path Health Ranking** table.
 - Added a **Run All Listed** button in the leaderboard header to re-run MTR across all visible rows with live progress and auto-refresh.

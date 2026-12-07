@@ -297,6 +297,68 @@ final class SnapshotStore
     }
 
     /**
+     * Pivot latest (device x vantage) snapshots into a single-row-per-device Matrix
+     * with one cell per vantage and worst-case aggregate metrics for Worst->Best sorting.
+     *
+     * @param array<int, array<string, mixed>> $perDeviceVantageRows
+     * @return array<int, array<string, mixed>>
+     */
+    public static function buildDeviceMatrix(array $perDeviceVantageRows): array
+    {
+        $rank = static fn (string $st): int => match ($st) {
+            'unreachable' => 4,
+            'degraded' => 3,
+            'warning' => 2,
+            default => 1,
+        };
+
+        $byDevice = [];
+        foreach ($perDeviceVantageRows as $r) {
+            $devId = $r['device_id'] ?? null;
+            $key = ($devId !== null && $devId !== '')
+                ? 'dev:'.((int) $devId)
+                : 'tgt:'.((string) ($r['target'] ?? ''));
+
+            if (! isset($byDevice[$key])) {
+                $byDevice[$key] = [
+                    'id' => (int) ($r['id'] ?? 0),
+                    'device_id' => $devId !== null && $devId !== '' ? (int) $devId : null,
+                    'device_hostname' => (string) ($r['device_hostname'] ?? $r['target'] ?? ''),
+                    'target' => (string) ($r['target'] ?? ''),
+                    'protocol' => (string) ($r['protocol'] ?? 'icmp'),
+                    'status' => (string) ($r['status'] ?? 'healthy'),
+                    'end_to_end_loss' => (float) ($r['end_to_end_loss'] ?? 0.0),
+                    'avg_rtt' => (float) ($r['avg_rtt'] ?? 0.0),
+                    'jitter' => (float) ($r['jitter'] ?? 0.0),
+                    'created_at' => (string) ($r['created_at'] ?? ''),
+                    'anomaly_reason' => (string) ($r['anomaly_reason'] ?? ''),
+                    'cells' => [],
+                ];
+            }
+
+            $vid = (string) ($r['vantage_id'] ?? 'local');
+            $byDevice[$key]['cells'][$vid] = $r;
+
+            // Track worst status & peak metrics across pollers for accurate Worst->Best sorting
+            $cur = &$byDevice[$key];
+            if ($rank((string) ($r['status'] ?? 'healthy')) > $rank($cur['status'])) {
+                $cur['status'] = (string) ($r['status'] ?? 'healthy');
+                $cur['anomaly_reason'] = (string) ($r['anomaly_reason'] ?? '');
+            }
+            $cur['end_to_end_loss'] = max($cur['end_to_end_loss'], (float) ($r['end_to_end_loss'] ?? 0.0));
+            $cur['avg_rtt'] = max($cur['avg_rtt'], (float) ($r['avg_rtt'] ?? 0.0));
+            $cur['jitter'] = max($cur['jitter'], (float) ($r['jitter'] ?? 0.0));
+            if ((int) ($r['id'] ?? 0) > $cur['id']) {
+                $cur['id'] = (int) ($r['id'] ?? 0);
+                $cur['created_at'] = (string) ($r['created_at'] ?? '');
+            }
+            unset($cur);
+        }
+
+        return array_values($byDevice);
+    }
+
+    /**
      * Sort snapshot rows by health quality (worst_first / best_first) or metric.
      *
      * @param array<int, array<string, mixed>> $rows

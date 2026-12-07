@@ -227,4 +227,9 @@ ok($badUserThrew, 'rejects unsafe SSH username');
 $remScript = RemoteProbeInstaller::buildRemoteScript('#!/usr/bin/env python3', '[Unit]', 'testsecret123', 8765, true, 'pw');
 ok(str_contains($remScript, 'MTR_PROBE_INSTALL_OK') && str_contains($remScript, 'sudo -S') && str_contains($remScript, 'testsecret123'), 'builds remote SSH install script with base64 payloads and sudo');
 
+// 15. Device Matrix pivot (single line per device, one column per poller)
+$matrix = SnapshotStore::buildDeviceMatrix($perDevVantage);
+ok(count($matrix) === 1 && count($matrix[0]['cells']) === 2 && isset($matrix[0]['cells']['local'], $matrix[0]['cells']['hkg-01']), 'pivots multi-vantage rows into single-line device matrix');
+ok($matrix[0]['status'] === 'degraded', 'matrix row inherits worst status across pollers');
+
 echo "\nAll {$passed} unit assertions passed.\n";
