@@ -195,4 +195,8 @@ ok([$best[0]['id'], $best[1]['id'], $best[2]['id'], $best[3]['id']] === [1, 4, 3
 $latestOnly = $store->listLatestPerDevice();
 ok(count($latestOnly) === 1 && (int) $latestOnly[0]['id'] === $idB, 'deduplicates to latest snapshot per device');
 
+// 12. Self-contained offline probe install script
+$script = SettingsStore::probeInstallScript();
+ok(str_contains($script, 'MTR_PROBE_EOF') && str_contains($script, 'verify_signature') && str_contains($script, 'CAP_NET_RAW') && ! str_contains($script, 'raw.githubusercontent.com'), 'builds self-contained offline probe install script without GitHub curl');
+
 echo "\nAll {$passed} unit assertions passed.\n";

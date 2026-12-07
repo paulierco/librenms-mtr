@@ -463,6 +463,47 @@ final class SettingsStore
         }
     }
 
+    /**
+     * Build a self-contained, air-gapped install script for remote pollers
+     * embedding the exact local `probe/mtr-probe.py` and systemd unit (no GitHub access needed).
+     */
+    public static function probeInstallScript(): string
+    {
+        $pkgRoot = dirname(__DIR__, 2);
+        $probePy = is_file($pkgRoot.'/probe/mtr-probe.py')
+            ? rtrim((string) file_get_contents($pkgRoot.'/probe/mtr-probe.py'))
+            : '# probe/mtr-probe.py not found in package';
+        $serviceUnit = is_file($pkgRoot.'/deploy/librenms-mtr-probe.service')
+            ? rtrim((string) file_get_contents($pkgRoot.'/deploy/librenms-mtr-probe.service'))
+            : '# deploy/librenms-mtr-probe.service not found in package';
+
+        return <<<BASH
+# 1. Install mtr-tiny (or: sudo dnf install -y mtr on RHEL/Rocky)
+sudo apt-get update && sudo apt-get install -y mtr-tiny
+
+# 2. Write probe agent & systemd service (offline / air-gapped, no GitHub needed)
+sudo mkdir -p /opt/librenms-mtr-probe
+cat <<'MTR_PROBE_EOF' | sudo tee /opt/librenms-mtr-probe/mtr-probe.py > /dev/null
+{$probePy}
+MTR_PROBE_EOF
+sudo chmod 755 /opt/librenms-mtr-probe/mtr-probe.py
+
+cat <<'MTR_SVC_EOF' | sudo tee /etc/systemd/system/librenms-mtr-probe.service > /dev/null
+{$serviceUnit}
+MTR_SVC_EOF
+
+# 3. Generate a shared HMAC secret and start the service (port 8765)
+SECRET=$(openssl rand -hex 32)
+echo "MTR_PROBE_SECRET=\${SECRET}" | sudo tee /etc/default/librenms-mtr-probe > /dev/null
+sudo chmod 600 /etc/default/librenms-mtr-probe
+sudo systemctl daemon-reload && sudo systemctl enable --now librenms-mtr-probe
+
+# 4. Verify health & print the secret to paste below
+curl -s http://127.0.0.1:8765/health && echo ""
+echo "Shared secret to paste in LibreNMS: \${SECRET}"
+BASH;
+    }
+
     private static function cfg(string $key, mixed $default): mixed
     {
         if (function_exists('config')) {

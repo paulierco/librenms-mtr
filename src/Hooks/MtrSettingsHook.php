@@ -31,6 +31,7 @@ final class MtrSettingsHook extends \App\Plugins\Hooks\SettingsHook
             'webhookUrl' => route('mtr_plugin.webhook.alert'),
             'availableGroups' => SettingsStore::availableDeviceGroups(),
             'availableDevices' => SettingsStore::availableDevices(),
+            'probeInstallScript' => SettingsStore::probeInstallScript(),
             'embedded' => true,
         ];
     }

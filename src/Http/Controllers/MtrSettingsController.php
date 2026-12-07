@@ -29,6 +29,7 @@ final class MtrSettingsController extends Controller
             'webhookUrl' => route('mtr_plugin.webhook.alert'),
             'availableGroups' => SettingsStore::availableDeviceGroups(),
             'availableDevices' => SettingsStore::availableDevices(),
+            'probeInstallScript' => SettingsStore::probeInstallScript(),
             'embedded' => false,
         ]);
     }

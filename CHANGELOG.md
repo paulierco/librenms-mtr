@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.2 — Offline / Air-Gapped Remote Poller Install Script
+- Replaced `curl` GitHub downloads in the Settings UI Install Guide with a self-contained inline `cat <<'EOF'` script embedding the exact installed `probe/mtr-probe.py` and `deploy/librenms-mtr-probe.service` files (zero internet access required on remote pollers).
+
 ## 0.8.1 — In-UI Remote Poller Install Guide
 - Added a collapsible **Install Guide** with copy-paste deployment commands and a one-click **Copy Commands** button right inside the **Remote Poller Vantages** panel in Settings.
 
