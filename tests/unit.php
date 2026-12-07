@@ -143,6 +143,8 @@ ok(strlen($sig) === 64 && ctype_xdigit($sig), 'produces SHA-256 hex HMAC signatu
 // 8. SettingsStore sanitization
 ok(SettingsStore::sanitizeBinary('/usr/bin/mtr') === '/usr/bin/mtr', 'accepts valid binary path');
 ok(SettingsStore::sanitizeBinary('../bad/mtr') === '/usr/bin/mtr', 'rejects path traversal in binary path');
+ok(SettingsStore::sanitizeDbPath('/opt/librenms/storage/app/mtr.sqlite') === '/opt/librenms/storage/app/mtr.sqlite', 'accepts valid sqlite db path');
+ok(SettingsStore::sanitizeDbPath('../etc/passwd') === '', 'rejects path traversal in sqlite db path');
 ok(SettingsStore::normalizeProtocol('TCP') === 'tcp', 'normalizes protocol');
 ok(SettingsStore::normalizeProtocol('bogus') === 'icmp', 'falls back invalid protocol to icmp');
 

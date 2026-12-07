@@ -1,0 +1,241 @@
+@php
+    $isEmbedded = ! empty($embedded);
+    $vantagesList = $settings['vantages'] ?? [];
+    if ($vantagesList === []) {
+        $vantagesList[] = ['id' => '', 'name' => '', 'url' => '', 'secret' => '', 'verify_ssl' => true, 'enabled' => true];
+    }
+@endphp
+
+<div class="mtr-settings-wrap" id="mtr-settings-root"
+     data-test-url="{{ route('mtr_plugin.settings.test') }}"
+     data-csrf="{{ csrf_token() }}"
+     style="max-width: 1020px;">
+
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+        <div>
+            <h3 style="margin: 0;"><i class="fa fa-random"></i> LibreNMS-MTR Settings</h3>
+            <small style="opacity: 0.78;">
+                All settings are stored directly in LibreNMS (<code>plugins.settings</code>, with secrets encrypted at rest) and override <code>.env</code> without editing files or running <code>config:clear</code>.
+                @if (! empty($settings['has_db_settings']))
+                    <span class="label label-info" style="margin-left: 4px;">Database overrides active</span>
+                @else
+                    <span class="label label-default" style="margin-left: 4px;">Using defaults / .env</span>
+                @endif
+            </small>
+        </div>
+        <div style="display: flex; gap: 6px;">
+            <a href="{{ route('mtr_plugin.overview') }}" class="btn btn-default btn-sm"><i class="fa fa-globe"></i> Fleet Overview</a>
+        </div>
+    </div>
+
+    @if (session('mtr_status'))
+        <div class="alert alert-success">{{ session('mtr_status') }}</div>
+    @endif
+    @if (session('mtr_error'))
+        <div class="alert alert-danger">{{ session('mtr_error') }}</div>
+    @endif
+
+    <form method="POST" action="{{ route('mtr_plugin.settings.save') }}">
+        @csrf
+
+        <div class="panel panel-default">
+            <div class="panel-heading"><strong>General, Local MTR Binary &amp; Probe Defaults</strong></div>
+            <div class="panel-body">
+                <div class="row">
+                    <div class="col-sm-6 form-group">
+                        <label>MTR Binary Path</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" id="mtr-binary-input" name="mtr_binary" class="form-control" value="{{ $settings['mtr_binary'] }}">
+                            <span class="input-group-btn">
+                                <button type="button" id="mtr-test-bin-btn" class="btn btn-default"><i class="fa fa-stethoscope"></i> Test Binary</button>
+                            </span>
+                        </div>
+                        <p class="help-block" id="mtr-bin-status" style="margin-bottom: 0;">
+                            @if ($binaryCheck['ok'])
+                                <span class="text-success"><i class="fa fa-check"></i> {{ $binaryCheck['version'] }}</span>
+                            @else
+                                <span class="text-danger"><i class="fa fa-times"></i> {{ $binaryCheck['error'] ?? 'Not executable' }}</span>
+                            @endif
+                        </p>
+                    </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Default Protocol</label>
+                        <select name="default_protocol" class="form-control input-sm">
+                            <option value="icmp" {{ $settings['default_protocol'] === 'icmp' ? 'selected' : '' }}>ICMP</option>
+                            <option value="tcp" {{ $settings['default_protocol'] === 'tcp' ? 'selected' : '' }}>TCP</option>
+                            <option value="udp" {{ $settings['default_protocol'] === 'udp' ? 'selected' : '' }}>UDP</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Default TCP Port</label>
+                        <input type="number" name="default_tcp_port" min="1" max="65535" class="form-control input-sm" value="{{ $settings['default_tcp_port'] }}">
+                    </div>
+                </div>
+
+                <div class="row">
+                    <div class="col-sm-3 form-group">
+                        <label>Default Cycles (3–50)</label>
+                        <input type="number" name="default_count" min="3" max="50" class="form-control input-sm" value="{{ $settings['default_count'] }}">
+                    </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Max Hops (5–64)</label>
+                        <input type="number" name="max_hops" min="5" max="64" class="form-control input-sm" value="{{ $settings['max_hops'] }}">
+                    </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Timeout (seconds)</label>
+                        <input type="number" name="timeout" min="5" max="120" class="form-control input-sm" value="{{ $settings['timeout'] }}">
+                    </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Rate Limit / User / Min</label>
+                        <input type="number" name="rate_limit_per_minute" min="1" max="120" class="form-control input-sm" value="{{ $settings['rate_limit_per_minute'] }}">
+                    </div>
+                </div>
+
+                <div class="row">
+                    <div class="col-sm-12 form-group" style="margin-bottom: 0;">
+                        <label class="checkbox-inline"><input type="checkbox" name="device_tab" value="1" {{ ! empty($settings['device_tab']) ? 'checked' : '' }}> Show MTR tab on device pages</label>
+                        <label class="checkbox-inline"><input type="checkbox" name="allow_custom_targets" value="1" {{ ! empty($settings['allow_custom_targets']) ? 'checked' : '' }}> Allow custom targets for non-admins</label>
+                        <label class="checkbox-inline"><input type="checkbox" name="resolve_dns" value="1" {{ ! empty($settings['resolve_dns']) ? 'checked' : '' }}> Resolve reverse DNS</label>
+                        <label class="checkbox-inline"><input type="checkbox" name="enrich_librenms" value="1" {{ ! empty($settings['enrich_librenms']) ? 'checked' : '' }}> Enrich LibreNMS inventory</label>
+                        <label class="checkbox-inline"><input type="checkbox" name="enrich_asn" value="1" {{ ! empty($settings['enrich_asn']) ? 'checked' : '' }}> Enrich public ISP ASN</label>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
+            <div class="panel-heading"><strong>Snapshot Storage &amp; Retention</strong></div>
+            <div class="panel-body">
+                <div class="row">
+                    <div class="col-sm-6 form-group" style="margin-bottom: 0;">
+                        <label>SQLite Snapshot DB Path <small style="font-weight: normal; opacity: 0.75;">(leave blank for default <code>storage/app/librenms-mtr/snapshots.sqlite</code>)</small></label>
+                        <input type="text" name="snapshot_db" class="form-control input-sm" style="font-family: monospace;" placeholder="/opt/librenms/storage/app/librenms-mtr/snapshots.sqlite" value="{{ $settings['snapshot_db'] ?? '' }}">
+                    </div>
+                    <div class="col-sm-3 form-group" style="margin-bottom: 0;">
+                        <label>Retention (Days)</label>
+                        <input type="number" name="snapshot_retention_days" min="1" max="365" class="form-control input-sm" value="{{ $settings['snapshot_retention_days'] }}">
+                    </div>
+                    <div class="col-sm-3 form-group" style="margin-bottom: 0;">
+                        <label>Max Snapshots / Device</label>
+                        <input type="number" name="snapshot_max_per_device" min="10" max="1000" class="form-control input-sm" value="{{ $settings['snapshot_max_per_device'] }}">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
+            <div class="panel-heading"><strong>Alert Transport / n8n Webhook (Auto-Capture on Alert)</strong></div>
+            <div class="panel-body">
+                <div class="form-group">
+                    <label>Webhook Endpoint (POST)</label>
+                    <input type="text" class="form-control input-sm" style="font-family: monospace;" value="{{ $webhookUrl }}" readonly>
+                    <p class="help-block" style="margin-bottom: 0;">Send <code>X-Mtr-Webhook-Secret: &lt;secret&gt;</code> (or Bearer token) with JSON <code>{"device_id": 104, "rule": "High Latency", "vantage": "local"}</code>.</p>
+                </div>
+                <div class="row">
+                    <div class="col-sm-8 form-group" style="margin-bottom: 0;">
+                        <label>Webhook Secret @if (! empty($settings['has_db_webhook_secret'])) <span class="label label-success">Stored Encrypted</span> @endif</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" id="mtr-webhook-secret" name="webhook_secret" class="form-control" style="font-family: monospace;" placeholder="Leave blank to keep existing secret">
+                            <span class="input-group-btn">
+                                <button type="button" id="mtr-gen-secret-btn" class="btn btn-default"><i class="fa fa-key"></i> Generate</button>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4 form-group" style="padding-top: 24px; margin-bottom: 0;">
+                        <label class="checkbox-inline"><input type="checkbox" name="clear_webhook_secret" value="1"> Clear stored secret</label>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
+            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center;">
+                <strong>Remote Poller Vantages (<code>probe/mtr-probe.py</code>)</strong>
+                <button type="button" id="mtr-add-vantage-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add Remote Poller</button>
+            </div>
+            <div class="panel-body">
+                <p class="help-block" style="margin-top: 0;">Run <code>probe/mtr-probe.py</code> on each remote LibreNMS poller (port <code>8765</code>) and register it below to select it from the <strong>Source Vantage</strong> dropdown.</p>
+                <div id="mtr-vantages-container">
+                    @foreach ($vantagesList as $i => $v)
+                        <div class="row mtr-vantage-row" style="margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(128,128,128,0.15);">
+                            <div class="col-sm-2"><input type="text" name="vantage_id[{{ $i }}]" class="form-control input-sm" placeholder="id (e.g. lon-01)" value="{{ $v['id'] ?? '' }}"></div>
+                            <div class="col-sm-3"><input type="text" name="vantage_name[{{ $i }}]" class="form-control input-sm" placeholder="Display Name" value="{{ $v['name'] ?? '' }}"></div>
+                            <div class="col-sm-3"><input type="text" name="vantage_url[{{ $i }}]" class="form-control input-sm" placeholder="http://10.42.0.5:8765" value="{{ $v['url'] ?? '' }}"></div>
+                            <div class="col-sm-2"><input type="password" name="vantage_secret[{{ $i }}]" class="form-control input-sm" placeholder="Shared secret"></div>
+                            <div class="col-sm-2" style="padding-top: 5px;">
+                                <label class="checkbox-inline"><input type="checkbox" name="vantage_enabled[{{ $i }}]" value="1" {{ ! empty($v['enabled']) ? 'checked' : '' }}> On</label>
+                                <label class="checkbox-inline"><input type="checkbox" name="vantage_verify_ssl[{{ $i }}]" value="1" {{ ! empty($v['verify_ssl']) ? 'checked' : '' }}> SSL</label>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary"><i class="fa fa-save"></i> Save Settings</button>
+    </form>
+</div>
+
+<script>
+(function () {
+    const root = document.getElementById('mtr-settings-root');
+    if (!root) return;
+
+    const testBtn = document.getElementById('mtr-test-bin-btn');
+    const binInput = document.getElementById('mtr-binary-input');
+    const binStatus = document.getElementById('mtr-bin-status');
+    if (testBtn) {
+        testBtn.addEventListener('click', async () => {
+            testBtn.disabled = true;
+            binStatus.textContent = 'Testing...';
+            try {
+                const res = await fetch(root.dataset.testUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': root.dataset.csrf },
+                    body: JSON.stringify({ mtr_binary: binInput.value })
+                });
+                const data = await res.json();
+                if (data.ok && data.local) {
+                    binStatus.innerHTML = '<span class="text-success"><i class="fa fa-check"></i> ' + String(data.local.version || 'OK') + '</span>';
+                } else {
+                    binStatus.innerHTML = '<span class="text-danger"><i class="fa fa-times"></i> ' + String((data.local && data.local.error) || 'Failed') + '</span>';
+                }
+            } catch (e) {
+                binStatus.innerHTML = '<span class="text-danger">Test request failed</span>';
+            } finally {
+                testBtn.disabled = false;
+            }
+        });
+    }
+
+    const genBtn = document.getElementById('mtr-gen-secret-btn');
+    const secretInput = document.getElementById('mtr-webhook-secret');
+    if (genBtn && secretInput) {
+        genBtn.addEventListener('click', () => {
+            const arr = new Uint8Array(24);
+            window.crypto.getRandomValues(arr);
+            secretInput.value = Array.from(arr, b => b.toString(16).padStart(2, '0')).join('');
+        });
+    }
+
+    const addBtn = document.getElementById('mtr-add-vantage-btn');
+    const container = document.getElementById('mtr-vantages-container');
+    if (addBtn && container) {
+        addBtn.addEventListener('click', () => {
+            const idx = container.querySelectorAll('.mtr-vantage-row').length;
+            const row = document.createElement('div');
+            row.className = 'row mtr-vantage-row';
+            row.style.cssText = 'margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid rgba(128,128,128,0.15);';
+            row.innerHTML =
+                '<div class="col-sm-2"><input type="text" name="vantage_id[' + idx + ']" class="form-control input-sm" placeholder="id (e.g. lon-01)"></div>' +
+                '<div class="col-sm-3"><input type="text" name="vantage_name[' + idx + ']" class="form-control input-sm" placeholder="Display Name"></div>' +
+                '<div class="col-sm-3"><input type="text" name="vantage_url[' + idx + ']" class="form-control input-sm" placeholder="http://10.42.0.5:8765"></div>' +
+                '<div class="col-sm-2"><input type="password" name="vantage_secret[' + idx + ']" class="form-control input-sm" placeholder="Shared secret"></div>' +
+                '<div class="col-sm-2" style="padding-top:5px;">' +
+                '<label class="checkbox-inline"><input type="checkbox" name="vantage_enabled[' + idx + ']" value="1" checked> On</label> ' +
+                '<label class="checkbox-inline"><input type="checkbox" name="vantage_verify_ssl[' + idx + ']" value="1" checked> SSL</label></div>';
+            container.appendChild(row);
+        });
+    }
+})();
+</script>

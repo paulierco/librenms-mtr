@@ -159,27 +159,34 @@ The JSON response includes `snapshot_id`, `summary`, enriched `hops[]`, and `tex
 
 ---
 
-## Configuration Reference
+## Configuration (Direct in LibreNMS Web UI)
 
-Settings saved in **Plugins → MTR — Path Diagnostics → Settings** are stored in LibreNMS's `plugins.settings` JSON column and override `.env` defaults:
+**No `.env` edits are required.** Every option can be configured directly inside the LibreNMS web UI in either of two places:
 
-| `.env` Key | Default | Description |
-| :--- | :--- | :--- |
-| `MTR_PLUGIN_DEVICE_TAB` | `true` | Show the `MTR` tab on device pages |
-| `MTR_PLUGIN_BINARY` | `/usr/bin/mtr` | Path to local `mtr` binary |
-| `MTR_PLUGIN_DEFAULT_COUNT` | `10` | Default packet cycles (`3–50`) |
-| `MTR_PLUGIN_DEFAULT_PROTOCOL` | `icmp` | Default protocol (`icmp`, `tcp`, `udp`) |
-| `MTR_PLUGIN_DEFAULT_TCP_PORT` | `443` | Default TCP probe port |
-| `MTR_PLUGIN_MAX_HOPS` | `30` | Max TTL hops (`5–64`) |
-| `MTR_PLUGIN_TIMEOUT` | `30` | Execution timeout in seconds (`5–120`) |
-| `MTR_PLUGIN_RATE_LIMIT` | `15` | Max MTR runs per user per minute |
-| `MTR_PLUGIN_ALLOW_CUSTOM_TARGETS` | `true` | Allow non-admin users to type custom targets on device tab |
-| `MTR_PLUGIN_RESOLVE_DNS` | `true` | Resolve reverse DNS (`mtr -b` vs `mtr -n`) |
-| `MTR_PLUGIN_ENRICH_LIBRENMS` | `true` | Match hop IPs to LibreNMS devices/interfaces |
-| `MTR_PLUGIN_ENRICH_ASN` | `true` | Lookup public IP ASNs via Team Cymru DNS |
-| `MTR_PLUGIN_RETENTION_DAYS` | `30` | Days to retain non-baseline snapshots |
-| `MTR_PLUGIN_MAX_PER_DEVICE` | `100` | Max non-baseline snapshots kept per device |
-| `MTR_PLUGIN_WEBHOOK_SECRET` | `""` | Shared secret for `POST /plugin/mtr/webhook/alert` |
+- **Overview → Plugins → LibreNMS-MTR Settings**
+- **Overview → Plugins → Plugin Admin → `mtr` → Settings** (native LibreNMS `SettingsHook`)
+
+Settings are saved directly to LibreNMS's `plugins.settings` column (with remote probe and webhook secrets encrypted at rest via Laravel `Crypt`), take effect immediately without `config:clear`, and override `.env` defaults:
+
+| UI Setting | `.env` Fallback (optional) | Default | Description |
+| :--- | :--- | :--- | :--- |
+| Show MTR tab on device pages | `MTR_PLUGIN_DEVICE_TAB` | `true` | Toggle the `MTR` tab on device pages |
+| MTR Binary Path (+ Test button) | `MTR_PLUGIN_BINARY` | `/usr/bin/mtr` | Path to local `mtr` binary |
+| Default Cycles | `MTR_PLUGIN_DEFAULT_COUNT` | `10` | Default packet cycles (`3–50`) |
+| Default Protocol | `MTR_PLUGIN_DEFAULT_PROTOCOL` | `icmp` | Default protocol (`icmp`, `tcp`, `udp`) |
+| Default TCP Port | `MTR_PLUGIN_DEFAULT_TCP_PORT` | `443` | Default TCP probe port |
+| Max Hops | `MTR_PLUGIN_MAX_HOPS` | `30` | Max TTL hops (`5–64`) |
+| Timeout (seconds) | `MTR_PLUGIN_TIMEOUT` | `30` | Execution timeout (`5–120`) |
+| Rate Limit / User / Min | `MTR_PLUGIN_RATE_LIMIT` | `15` | Max MTR runs per user per minute |
+| Allow custom targets | `MTR_PLUGIN_ALLOW_CUSTOM_TARGETS` | `true` | Allow non-admins to enter custom targets |
+| Resolve reverse DNS | `MTR_PLUGIN_RESOLVE_DNS` | `true` | Resolve reverse DNS (`mtr -b` vs `mtr -n`) |
+| Enrich LibreNMS inventory | `MTR_PLUGIN_ENRICH_LIBRENMS` | `true` | Match hop IPs to LibreNMS devices/interfaces |
+| Enrich public ISP ASN | `MTR_PLUGIN_ENRICH_ASN` | `true` | Lookup public IP ASNs via Team Cymru DNS |
+| SQLite Snapshot DB Path | `MTR_PLUGIN_SNAPSHOT_DB` | `storage/app/librenms-mtr/snapshots.sqlite` | Custom SQLite snapshot database path |
+| Retention (Days) | `MTR_PLUGIN_RETENTION_DAYS` | `30` | Days to retain non-baseline snapshots |
+| Max Snapshots / Device | `MTR_PLUGIN_MAX_PER_DEVICE` | `100` | Max non-baseline snapshots kept per device |
+| Webhook Secret (+ Generator) | `MTR_PLUGIN_WEBHOOK_SECRET` | `""` | Shared secret for `POST /plugin/mtr/webhook/alert` |
+| Remote Poller Vantages | — | `[]` | Dynamic list of remote `mtr-probe.py` pollers |
 
 ---
 

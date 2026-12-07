@@ -33,6 +33,7 @@ final class SettingsStore
 
         $k = self::CONFIG_KEY;
         $defaults = [
+            'device_tab' => (bool) self::cfg($k.'.device_tab', true),
             'mtr_binary' => self::sanitizeBinary((string) self::cfg($k.'.mtr_binary', '/usr/bin/mtr')),
             'default_count' => self::clampInt((int) self::cfg($k.'.default_count', 10), 3, 50),
             'default_protocol' => self::normalizeProtocol((string) self::cfg($k.'.default_protocol', 'icmp')),
@@ -44,11 +45,12 @@ final class SettingsStore
             'resolve_dns' => (bool) self::cfg($k.'.resolve_dns', true),
             'enrich_librenms' => (bool) self::cfg($k.'.enrich_librenms', true),
             'enrich_asn' => (bool) self::cfg($k.'.enrich_asn', true),
-            'snapshot_db' => trim((string) self::cfg($k.'.snapshot_db', '')),
+            'snapshot_db' => self::sanitizeDbPath((string) self::cfg($k.'.snapshot_db', '')),
             'snapshot_retention_days' => self::clampInt((int) self::cfg($k.'.snapshot_retention_days', 30), 1, 365),
             'snapshot_max_per_device' => self::clampInt((int) self::cfg($k.'.snapshot_max_per_device', 100), 10, 1000),
             'webhook_secret' => trim((string) self::cfg($k.'.webhook_secret', '')),
             'has_db_webhook_secret' => false,
+            'has_db_settings' => false,
             'vantages' => self::sanitizeVantages((array) self::cfg($k.'.vantages', [])),
         ];
 
@@ -56,9 +58,13 @@ final class SettingsStore
         if ($stored === []) {
             return self::$memo = $defaults;
         }
+        $defaults['has_db_settings'] = true;
 
         if (isset($stored['mtr_binary']) && is_string($stored['mtr_binary'])) {
             $defaults['mtr_binary'] = self::sanitizeBinary($stored['mtr_binary']);
+        }
+        if (isset($stored['snapshot_db']) && is_string($stored['snapshot_db'])) {
+            $defaults['snapshot_db'] = self::sanitizeDbPath($stored['snapshot_db']);
         }
         if (isset($stored['default_count']) && is_numeric($stored['default_count'])) {
             $defaults['default_count'] = self::clampInt((int) $stored['default_count'], 3, 50);
@@ -84,7 +90,7 @@ final class SettingsStore
         if (isset($stored['snapshot_max_per_device']) && is_numeric($stored['snapshot_max_per_device'])) {
             $defaults['snapshot_max_per_device'] = self::clampInt((int) $stored['snapshot_max_per_device'], 10, 1000);
         }
-        foreach (['allow_custom_targets', 'resolve_dns', 'enrich_librenms', 'enrich_asn'] as $boolKey) {
+        foreach (['device_tab', 'allow_custom_targets', 'resolve_dns', 'enrich_librenms', 'enrich_asn'] as $boolKey) {
             if (array_key_exists($boolKey, $stored)) {
                 $defaults[$boolKey] = (bool) $stored[$boolKey];
             }
@@ -128,7 +134,9 @@ final class SettingsStore
             $existing = is_array($plugin->settings) ? $plugin->settings : [];
             $next = $existing;
 
+            $next['device_tab'] = ! array_key_exists('device_tab', $input) || ! empty($input['device_tab']);
             $next['mtr_binary'] = self::sanitizeBinary((string) ($input['mtr_binary'] ?? '/usr/bin/mtr'));
+            $next['snapshot_db'] = self::sanitizeDbPath((string) ($input['snapshot_db'] ?? ''));
             $next['default_count'] = self::clampInt((int) ($input['default_count'] ?? 10), 3, 50);
             $next['default_protocol'] = self::normalizeProtocol((string) ($input['default_protocol'] ?? 'icmp'));
             $next['default_tcp_port'] = self::clampInt((int) ($input['default_tcp_port'] ?? 443), 1, 65535);
@@ -186,6 +194,16 @@ final class SettingsStore
         $clean = trim($path);
         if ($clean === '' || ! preg_match('#^/[A-Za-z0-9_./-]{1,200}$#', $clean) || str_contains($clean, '..')) {
             return '/usr/bin/mtr';
+        }
+
+        return $clean;
+    }
+
+    public static function sanitizeDbPath(string $path): string
+    {
+        $clean = trim($path);
+        if ($clean === '' || ! preg_match('#^/[A-Za-z0-9_./-]{1,240}$#', $clean) || str_contains($clean, '..')) {
+            return '';
         }
 
         return $clean;

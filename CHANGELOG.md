@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 — Native In-UI Plugin Settings
+- Added native LibreNMS `SettingsHook` (`MtrSettingsHook`) so all settings render directly inside **Overview → Plugins → Plugin Admin → `mtr` → Settings**.
+- Added dedicated **Overview → Plugins → LibreNMS-MTR Settings** menu entry (`MtrSettingsMenu`).
+- Exposed all `.env` options (`device_tab`, `snapshot_db`, binary path, timeouts, enrichment toggles, retention, webhook secret, and dynamic Remote Poller Vantages) directly in the LibreNMS UI with live **Test Binary**, **Generate Secret**, and **+ Add Remote Poller** controls.
+
 ## 0.1.1 — Documentation & Remote Poller Guide
 - Expanded `README.md` with complete feature reference, step-by-step remote poller (`mtr-probe.py`) setup & architecture diagram, n8n/ServiceNow webhook parameters, `.env` configuration reference, and routes/permissions table.
 

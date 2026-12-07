@@ -8,6 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
@@ -18,7 +19,7 @@ final class MtrSettingsController extends Controller
     public function show(Request $request, MtrRunner $runner): View
     {
         abort_unless(MtrServiceProvider::isEnabled(), 404);
-        abort_unless((bool) ($request->user()?->isAdmin() ?? false), 403);
+        $this->authorizeAdmin($request);
 
         $settings = SettingsStore::all(true);
 
@@ -26,13 +27,14 @@ final class MtrSettingsController extends Controller
             'settings' => $settings,
             'binaryCheck' => $runner->testLocalBinary((string) $settings['mtr_binary']),
             'webhookUrl' => route('mtr_plugin.webhook.alert'),
+            'embedded' => false,
         ]);
     }
 
     public function save(Request $request): RedirectResponse
     {
         abort_unless(MtrServiceProvider::isEnabled(), 404);
-        abort_unless((bool) ($request->user()?->isAdmin() ?? false), 403);
+        $this->authorizeAdmin($request);
 
         $vantages = [];
         $names = (array) $request->input('vantage_name', []);
@@ -59,7 +61,9 @@ final class MtrSettingsController extends Controller
         }
 
         $saved = SettingsStore::save([
+            'device_tab' => $request->boolean('device_tab'),
             'mtr_binary' => (string) $request->input('mtr_binary', '/usr/bin/mtr'),
+            'snapshot_db' => (string) $request->input('snapshot_db', ''),
             'default_count' => (int) $request->input('default_count', 10),
             'default_protocol' => (string) $request->input('default_protocol', 'icmp'),
             'default_tcp_port' => (int) $request->input('default_tcp_port', 443),
@@ -78,14 +82,14 @@ final class MtrSettingsController extends Controller
         ]);
 
         return redirect()
-            ->route('mtr_plugin.settings')
-            ->with($saved ? 'mtr_status' : 'mtr_error', $saved ? 'MTR settings saved.' : 'Failed to save settings (ensure plugin is enabled in LibreNMS).');
+            ->back()
+            ->with($saved ? 'mtr_status' : 'mtr_error', $saved ? 'MTR settings saved to LibreNMS database.' : 'Failed to save settings (ensure plugin "mtr" is enabled in LibreNMS).');
     }
 
     public function test(Request $request, MtrRunner $runner): JsonResponse
     {
         abort_unless(MtrServiceProvider::isEnabled(), 404);
-        abort_unless((bool) ($request->user()?->isAdmin() ?? false), 403);
+        $this->authorizeAdmin($request);
 
         $binary = (string) $request->input('mtr_binary', SettingsStore::get('mtr_binary', '/usr/bin/mtr'));
         $local = $runner->testLocalBinary($binary);
@@ -94,5 +98,13 @@ final class MtrSettingsController extends Controller
             'ok' => $local['ok'],
             'local' => $local,
         ], $local['ok'] ? 200 : 422);
+    }
+
+    private function authorizeAdmin(Request $request): void
+    {
+        $user = $request->user();
+        $allowed = ($user !== null && ($user->isAdmin() || Gate::forUser($user)->allows('plugin.admin')))
+            || Gate::allows('plugin.admin');
+        abort_unless($allowed, 403);
     }
 }

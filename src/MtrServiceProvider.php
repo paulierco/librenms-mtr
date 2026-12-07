@@ -7,8 +7,12 @@ namespace LibreNMS\Plugins\Mtr;
 use App\View\Components\Device\PageTabs;
 use Illuminate\Support\ServiceProvider;
 use LibreNMS\Interfaces\Plugins\Hooks\MenuEntryHook;
+use LibreNMS\Interfaces\Plugins\Hooks\SettingsHook;
 use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
 use LibreNMS\Plugins\Mtr\Hooks\MtrMenu;
+use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsHook;
+use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsMenu;
+use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Tabs\MtrTab;
 
 final class MtrServiceProvider extends ServiceProvider
@@ -29,12 +33,17 @@ final class MtrServiceProvider extends ServiceProvider
         $this->app['view']->addLocation(__DIR__.'/../resources/views');
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
 
-        if (config(self::CONFIG_KEY.'.device_tab', true) && class_exists(PageTabs::class) && $plugins->pluginEnabled(self::NAME)) {
+        if ((bool) SettingsStore::get('device_tab', true) && class_exists(PageTabs::class) && $plugins->pluginEnabled(self::NAME)) {
             self::registerDeviceTab();
         }
 
         if (class_exists(\App\Plugins\Hooks\MenuEntryHook::class) && interface_exists(MenuEntryHook::class)) {
             $plugins->publishHook(self::NAME, MenuEntryHook::class, MtrMenu::class);
+            $plugins->publishHook(self::NAME, MenuEntryHook::class, MtrSettingsMenu::class);
+        }
+
+        if (class_exists(\App\Plugins\Hooks\SettingsHook::class) && interface_exists(SettingsHook::class)) {
+            $plugins->publishHook(self::NAME, SettingsHook::class, MtrSettingsHook::class);
         }
     }
 

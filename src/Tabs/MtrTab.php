@@ -10,13 +10,14 @@ use Illuminate\Support\Facades\Gate;
 use LibreNMS\Interfaces\UI\DeviceTab;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
+use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 
 final class MtrTab implements DeviceTab
 {
     public function visible(Device $device): bool
     {
         return MtrServiceProvider::isEnabled()
-            && (bool) config(MtrServiceProvider::CONFIG_KEY.'.device_tab', true)
+            && (bool) SettingsStore::get('device_tab', true)
             && Gate::allows('view', $device);
     }
 
