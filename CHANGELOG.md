@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 — Fleet Path Health Leaderboard (Worst → Best / Best → Worst)
+- Upgraded **Overview → Plugins → MTR — Path Diagnostics** into a sortable **Fleet Path Health Leaderboard** with **Latest per Device** vs **All Captures** modes.
+- Added **Worst → Best**, **Best → Worst**, Loss %, Avg RTT, Jitter, and Newest First sorting, clickable column headers, status filter, and live search.
+
 ## 0.6.0 — Scheduled Captures (Artisan Command + In-UI Scheduler)
 - Added `php artisan mtr:capture` Artisan command supporting `--group`, `--device`, `--poller-group`, `--protocol`, `--count`, `--vantage`, `--baseline`, `--limit`, and `--from-settings`.
 - Added **Scheduled / Automatic Captures** settings directly in the LibreNMS UI (`Overview -> Plugins -> LibreNMS-MTR Settings`) wired into LibreNMS's built-in Laravel scheduler (`hourly`, `every_six_hours`, `daily`, `weekly`) with zero manual crontab edits required.

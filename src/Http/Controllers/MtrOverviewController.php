@@ -11,6 +11,7 @@ use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
+use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 use RuntimeException;
 
 final class MtrOverviewController extends Controller
@@ -19,16 +20,56 @@ final class MtrOverviewController extends Controller
     {
         abort_unless(MtrServiceProvider::isEnabled(), 404);
 
+        $viewMode = strtolower(trim((string) $request->query('view', 'devices')));
+        if (! in_array($viewMode, ['devices', 'history'], true)) {
+            $viewMode = 'devices';
+        }
+
+        $sort = strtolower(trim((string) $request->query('sort', 'worst_first')));
+        $allowedSorts = ['worst_first', 'best_first', 'loss_desc', 'loss_asc', 'rtt_desc', 'rtt_asc', 'jitter_desc', 'newest'];
+        if (! in_array($sort, $allowedSorts, true)) {
+            $sort = 'worst_first';
+        }
+
         $triggerFilter = trim((string) $request->query('trigger', '')) ?: null;
         $statusFilter = trim((string) $request->query('status', '')) ?: null;
+        $search = trim((string) $request->query('q', ''));
         $settings = SettingsStore::all();
+        $store = $service->snapshotStore();
+
+        if ($viewMode === 'devices' && $triggerFilter === null) {
+            $rows = $store->listLatestPerDevice(200, $statusFilter);
+        } else {
+            $viewMode = 'history';
+            $rows = $store->listRecent(200, $triggerFilter, $statusFilter);
+        }
+
+        if ($search !== '') {
+            $needle = strtolower($search);
+            $rows = array_values(array_filter($rows, static function (array $r) use ($needle): bool {
+                $haystack = strtolower(implode(' ', [
+                    (string) ($r['device_hostname'] ?? ''),
+                    (string) ($r['target'] ?? ''),
+                    (string) ($r['vantage_id'] ?? ''),
+                    (string) ($r['vantage_name'] ?? ''),
+                    (string) ($r['anomaly_reason'] ?? ''),
+                ]));
+
+                return str_contains($haystack, $needle);
+            }));
+        }
+
+        $rows = SnapshotStore::sortRows($rows, $sort);
 
         return view('mtr::overview.index', [
-            'stats' => $service->snapshotStore()->stats(),
-            'snapshots' => $service->snapshotStore()->listRecent(50, $triggerFilter, $statusFilter),
+            'stats' => $store->stats(),
+            'snapshots' => $rows,
             'vantages' => $service->availableVantages($settings),
+            'viewMode' => $viewMode,
+            'sort' => $sort,
             'triggerFilter' => $triggerFilter,
             'statusFilter' => $statusFilter,
+            'search' => $search,
             'defaultProtocol' => (string) $settings['default_protocol'],
             'defaultCount' => (int) $settings['default_count'],
             'defaultTcpPort' => (int) $settings['default_tcp_port'],

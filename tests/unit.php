@@ -180,4 +180,19 @@ ok(SettingsStore::normalizeFrequency('invalid') === 'daily', 'falls back invalid
 ok(SettingsStore::sanitizeTime('06:30') === '06:30', 'accepts valid HH:MM schedule time');
 ok(SettingsStore::sanitizeTime('99:99') === '06:00', 'rejects invalid schedule time');
 
+// 11. Fleet Overview sorting (worst_first vs best_first) & latest-per-device deduplication
+$unsorted = [
+    ['id' => 1, 'device_id' => 10, 'status' => 'healthy', 'end_to_end_loss' => 0.0, 'avg_rtt' => 5.0, 'jitter' => 0.5],
+    ['id' => 2, 'device_id' => 11, 'status' => 'unreachable', 'end_to_end_loss' => 100.0, 'avg_rtt' => 0.0, 'jitter' => 0.0],
+    ['id' => 3, 'device_id' => 12, 'status' => 'degraded', 'end_to_end_loss' => 15.0, 'avg_rtt' => 45.0, 'jitter' => 10.0],
+    ['id' => 4, 'device_id' => 13, 'status' => 'healthy', 'end_to_end_loss' => 0.0, 'avg_rtt' => 28.0, 'jitter' => 2.0],
+];
+$worst = SnapshotStore::sortRows($unsorted, 'worst_first');
+ok([$worst[0]['id'], $worst[1]['id'], $worst[2]['id'], $worst[3]['id']] === [2, 3, 4, 1], 'sorts worst_first accurately');
+$best = SnapshotStore::sortRows($unsorted, 'best_first');
+ok([$best[0]['id'], $best[1]['id'], $best[2]['id'], $best[3]['id']] === [1, 4, 3, 2], 'sorts best_first accurately');
+
+$latestOnly = $store->listLatestPerDevice();
+ok(count($latestOnly) === 1 && (int) $latestOnly[0]['id'] === $idB, 'deduplicates to latest snapshot per device');
+
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -1,12 +1,15 @@
 @extends('layouts.librenmsv1')
 
-@section('title', 'MTR Path Diagnostics')
+@section('title', 'MTR Path Diagnostics — Fleet Overview')
 
 @section('content')
 <div class="container-fluid" style="margin-top: 10px;">
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
-        <h3 style="margin: 0;"><i class="fa fa-random"></i> MTR — Fleet Path Diagnostics</h3>
         <div>
+            <h3 style="margin: 0;"><i class="fa fa-random"></i> MTR — Fleet Path Overview</h3>
+            <small style="opacity: 0.75;">Compare and rank monitored paths from worst to best or best to worst across your network.</small>
+        </div>
+        <div style="display: flex; gap: 6px;">
             @if ($isAdmin)
                 <a href="{{ route('mtr_plugin.settings') }}" class="btn btn-default btn-sm"><i class="fa fa-cog"></i> Settings</a>
             @endif
@@ -53,45 +56,87 @@
         </div>
     </div>
 
-    {{-- Recent Fleet Snapshots --}}
+    {{-- Fleet Path Health Leaderboard / History --}}
     <div class="panel panel-default">
-        <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-            <strong><i class="fa fa-history"></i> Recent Fleet Snapshots</strong>
-            <div class="btn-group btn-group-xs">
-                <a href="{{ route('mtr_plugin.overview') }}" class="btn btn-default {{ $triggerFilter === null && $statusFilter === null ? 'active' : '' }}">All</a>
-                <a href="{{ route('mtr_plugin.overview', ['trigger' => 'alert']) }}" class="btn btn-default {{ $triggerFilter === 'alert' ? 'active' : '' }}">Alert-Triggered</a>
-                <a href="{{ route('mtr_plugin.overview', ['status' => 'degraded']) }}" class="btn btn-default {{ $statusFilter === 'degraded' ? 'active' : '' }}">Degraded</a>
-                <a href="{{ route('mtr_plugin.overview', ['trigger' => 'baseline']) }}" class="btn btn-default {{ $triggerFilter === 'baseline' ? 'active' : '' }}">Baselines</a>
+        <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <strong><i class="fa fa-signal"></i> Path Health Ranking ({{ count($snapshots) }})</strong>
+                <div class="btn-group btn-group-xs">
+                    <a href="{{ route('mtr_plugin.overview', ['view' => 'devices', 'sort' => $sort, 'status' => $statusFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'devices' ? 'active' : '' }}">Latest per Device</a>
+                    <a href="{{ route('mtr_plugin.overview', ['view' => 'history', 'sort' => $sort, 'status' => $statusFilter, 'trigger' => $triggerFilter, 'q' => $search]) }}" class="btn btn-default {{ $viewMode === 'history' ? 'active' : '' }}">All Captures</a>
+                </div>
             </div>
+
+            <form method="GET" action="{{ route('mtr_plugin.overview') }}" class="form-inline" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0;">
+                <input type="hidden" name="view" value="{{ $viewMode }}">
+                @if ($triggerFilter)
+                    <input type="hidden" name="trigger" value="{{ $triggerFilter }}">
+                @endif
+                <input type="text" name="q" class="form-control input-sm" placeholder="Filter device / IP..." value="{{ $search }}" style="width: 165px;">
+                <select name="status" class="form-control input-sm" onchange="this.form.submit()">
+                    <option value="">All Statuses</option>
+                    <option value="unreachable" {{ $statusFilter === 'unreachable' ? 'selected' : '' }}>Unreachable</option>
+                    <option value="degraded" {{ $statusFilter === 'degraded' ? 'selected' : '' }}>Degraded</option>
+                    <option value="warning" {{ $statusFilter === 'warning' ? 'selected' : '' }}>Warning</option>
+                    <option value="healthy" {{ $statusFilter === 'healthy' ? 'selected' : '' }}>Healthy</option>
+                </select>
+                <select name="sort" class="form-control input-sm" onchange="this.form.submit()" title="Sort order">
+                    <option value="worst_first" {{ $sort === 'worst_first' ? 'selected' : '' }}>Sort: Worst → Best</option>
+                    <option value="best_first" {{ $sort === 'best_first' ? 'selected' : '' }}>Sort: Best → Worst</option>
+                    <option value="loss_desc" {{ $sort === 'loss_desc' ? 'selected' : '' }}>Highest Loss %</option>
+                    <option value="loss_asc" {{ $sort === 'loss_asc' ? 'selected' : '' }}>Lowest Loss %</option>
+                    <option value="rtt_desc" {{ $sort === 'rtt_desc' ? 'selected' : '' }}>Highest Avg RTT</option>
+                    <option value="rtt_asc" {{ $sort === 'rtt_asc' ? 'selected' : '' }}>Lowest Avg RTT</option>
+                    <option value="jitter_desc" {{ $sort === 'jitter_desc' ? 'selected' : '' }}>Highest Jitter</option>
+                    <option value="newest" {{ $sort === 'newest' ? 'selected' : '' }}>Newest First</option>
+                </select>
+                <button type="submit" class="btn btn-default btn-sm"><i class="fa fa-search"></i></button>
+            </form>
         </div>
+
         <div class="table-responsive">
             <table class="table table-condensed table-hover" style="margin-bottom: 0;">
                 <thead>
                     <tr>
-                        <th>ID</th>
-                        <th>Captured (UTC)</th>
+                        <th>Status</th>
                         <th>Device</th>
                         <th>Target / Vantage</th>
+                        <th class="text-right">
+                            <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => $sort === 'loss_desc' ? 'loss_asc' : 'loss_desc', 'status' => $statusFilter, 'q' => $search]) }}">Loss %</a>
+                        </th>
+                        <th class="text-right">
+                            <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => $sort === 'rtt_desc' ? 'rtt_asc' : 'rtt_desc', 'status' => $statusFilter, 'q' => $search]) }}">Avg RTT</a>
+                        </th>
+                        <th class="text-right">
+                            <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => 'jitter_desc', 'status' => $statusFilter, 'q' => $search]) }}">Jitter</a>
+                        </th>
+                        <th class="text-right">Hops</th>
                         <th>Trigger</th>
-                        <th>Status</th>
-                        <th class="text-right">Loss %</th>
-                        <th class="text-right">Avg RTT</th>
+                        <th>Captured (UTC)</th>
                         <th>Diagnosis</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse ($snapshots as $s)
+                        @php
+                            $st = strtolower((string) ($s['status'] ?? 'healthy'));
+                            $stClass = $st === 'healthy' ? 'label-success' : ($st === 'warning' ? 'label-warning' : 'label-danger');
+                            $lossVal = (float) ($s['end_to_end_loss'] ?? 0.0);
+                        @endphp
                         <tr>
-                            <td style="font-family: monospace;">#{{ $s['id'] }}</td>
-                            <td style="font-family: monospace;">{{ substr((string) $s['created_at'], 0, 19) }}</td>
+                            <td><span class="label {{ $stClass }}">{{ strtoupper($st) }}</span></td>
                             <td>
                                 @if (! empty($s['device_id']))
-                                    <a href="{{ route('device.mtr', ['device' => $s['device_id']]) }}">{{ $s['device_hostname'] }}</a>
+                                    <a href="{{ route('device.mtr', ['device' => $s['device_id']]) }}"><strong>{{ $s['device_hostname'] }}</strong></a>
                                 @else
                                     <span>{{ $s['device_hostname'] }}</span>
                                 @endif
                             </td>
                             <td style="font-family: monospace;">{{ $s['target'] }} <small style="opacity:0.7;">({{ $s['vantage_id'] }})</small></td>
+                            <td class="text-right" style="font-family: monospace; {{ $lossVal > 0 ? 'color:#d9534f;font-weight:700;' : 'color:#5cb85c;' }}">{{ number_format($lossVal, 1) }}%</td>
+                            <td class="text-right" style="font-family: monospace;"><strong>{{ number_format((float) $s['avg_rtt'], 1) }}</strong> ms</td>
+                            <td class="text-right" style="font-family: monospace;">{{ number_format((float) ($s['jitter'] ?? 0), 1) }} ms</td>
+                            <td class="text-right" style="font-family: monospace;">{{ (int) ($s['hop_count'] ?? 0) }}</td>
                             <td>
                                 @if (($s['trigger_type'] ?? '') === 'alert')
                                     <span class="label label-danger">Alert</span>
@@ -101,13 +146,11 @@
                                     <span class="label label-default">Manual</span>
                                 @endif
                             </td>
-                            <td>{{ strtoupper((string) $s['status']) }}</td>
-                            <td class="text-right" style="font-family: monospace;">{{ number_format((float) $s['end_to_end_loss'], 1) }}%</td>
-                            <td class="text-right" style="font-family: monospace;">{{ number_format((float) $s['avg_rtt'], 1) }} ms</td>
+                            <td style="font-family: monospace;">{{ substr((string) $s['created_at'], 0, 19) }}</td>
                             <td>{{ $s['anomaly_reason'] }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="9" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots recorded yet.</td></tr>
+                        <tr><td colspan="10" class="text-center" style="padding: 18px; opacity: 0.7;">No MTR snapshots match the current filter.</td></tr>
                     @endforelse
                 </tbody>
             </table>

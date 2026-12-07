@@ -243,6 +243,88 @@ final class SnapshotStore
     }
 
     /**
+     * Return the latest snapshot per device (or target for ad-hoc runs) for the Fleet Leaderboard.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listLatestPerDevice(int $limit = 200, ?string $status = null): array
+    {
+        $all = $this->listRecent(500, null, null);
+        $latestByKey = [];
+
+        foreach ($all as $row) {
+            $devId = $row['device_id'] ?? null;
+            $key = ($devId !== null && $devId !== '')
+                ? 'dev:'.((int) $devId)
+                : 'tgt:'.((string) ($row['target'] ?? ''));
+
+            // listRecent() is ordered newest-first, so first occurrence wins.
+            if (! isset($latestByKey[$key])) {
+                $latestByKey[$key] = $row;
+            }
+        }
+
+        $rows = array_values($latestByKey);
+        if ($status !== null && in_array($status, ['healthy', 'warning', 'degraded', 'unreachable'], true)) {
+            $rows = array_values(array_filter($rows, static fn (array $r): bool => ($r['status'] ?? '') === $status));
+        }
+
+        return array_slice($rows, 0, max(1, min(500, $limit)));
+    }
+
+    /**
+     * Sort snapshot rows by health quality (worst_first / best_first) or metric.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<int, array<string, mixed>>
+     */
+    public static function sortRows(array $rows, string $sort = 'worst_first'): array
+    {
+        $severityRank = static function (array $r): int {
+            return match ((string) ($r['status'] ?? 'healthy')) {
+                'unreachable' => 4,
+                'degraded' => 3,
+                'warning' => 2,
+                default => 1,
+            };
+        };
+
+        usort($rows, static function (array $a, array $b) use ($sort, $severityRank): int {
+            $sevA = $severityRank($a);
+            $sevB = $severityRank($b);
+            $lossA = (float) ($a['end_to_end_loss'] ?? 0.0);
+            $lossB = (float) ($b['end_to_end_loss'] ?? 0.0);
+            $rttA = (float) ($a['avg_rtt'] ?? 0.0);
+            $rttB = (float) ($b['avg_rtt'] ?? 0.0);
+            $jitA = (float) ($a['jitter'] ?? 0.0);
+            $jitB = (float) ($b['jitter'] ?? 0.0);
+            $idA = (int) ($a['id'] ?? 0);
+            $idB = (int) ($b['id'] ?? 0);
+
+            return match ($sort) {
+                'best_first' => ($sevA <=> $sevB)
+                    ?: ($lossA <=> $lossB)
+                    ?: ($rttA <=> $rttB)
+                    ?: ($jitA <=> $jitB)
+                    ?: ($idB <=> $idA),
+                'loss_desc' => ($lossB <=> $lossA) ?: ($rttB <=> $rttA) ?: ($idB <=> $idA),
+                'loss_asc' => ($lossA <=> $lossB) ?: ($rttA <=> $rttB) ?: ($idB <=> $idA),
+                'rtt_desc' => ($rttB <=> $rttA) ?: ($lossB <=> $lossA) ?: ($idB <=> $idA),
+                'rtt_asc' => ($rttA <=> $rttB) ?: ($lossA <=> $lossB) ?: ($idB <=> $idA),
+                'jitter_desc' => ($jitB <=> $jitA) ?: ($rttB <=> $rttA) ?: ($idB <=> $idA),
+                'newest' => ($idB <=> $idA),
+                default => ($sevB <=> $sevA) // worst_first
+                    ?: ($lossB <=> $lossA)
+                    ?: ($rttB <=> $rttA)
+                    ?: ($jitB <=> $jitA)
+                    ?: ($idB <=> $idA),
+            };
+        });
+
+        return $rows;
+    }
+
+    /**
      * Fetch a single snapshot with its decoded full trace payload.
      *
      * @return array<string, mixed>|null
