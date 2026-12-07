@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Mtr\Hooks;
 
 use App\Models\User;
-use Illuminate\Support\Facades\Gate;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
+use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 
 final class MtrSettingsMenu extends \App\Plugins\Hooks\MenuEntryHook
 {
@@ -14,13 +14,7 @@ final class MtrSettingsMenu extends \App\Plugins\Hooks\MenuEntryHook
 
     public function authorize(User $user): bool
     {
-        if (! MtrServiceProvider::isEnabled()) {
-            return false;
-        }
-
-        return $user->exists
-            ? (Gate::forUser($user)->allows('plugin.admin') || (bool) $user->isAdmin())
-            : (bool) (auth()->user()?->isAdmin() ?? false);
+        return MtrServiceProvider::isEnabled() && SettingsStore::isAdminUser($user);
     }
 
     public function data(): array

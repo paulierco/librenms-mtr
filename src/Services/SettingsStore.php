@@ -6,6 +6,7 @@ namespace LibreNMS\Plugins\Mtr\Services;
 
 use App\Models\Plugin;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Gate;
 use Throwable;
 
 /**
@@ -304,6 +305,45 @@ final class SettingsStore
     public static function clampInt(int $value, int $min, int $max): int
     {
         return max($min, min($max, $value));
+    }
+
+    /**
+     * Safe LibreNMS admin / plugin.admin check compatible with LibreNMS 25.x & 26.x
+     * (App\Models\User does not define isAdmin()).
+     */
+    public static function isAdminUser(?object $user = null): bool
+    {
+        try {
+            if ($user !== null && property_exists($user, 'exists') && $user->exists) {
+                if (class_exists(Gate::class) && Gate::forUser($user)->allows('plugin.admin')) {
+                    return true;
+                }
+                if (method_exists($user, 'hasRole') && $user->hasRole('admin')) {
+                    return true;
+                }
+                if (method_exists($user, 'can') && ($user->can('plugin.admin') || $user->can('global-admin'))) {
+                    return true;
+                }
+
+                return false;
+            }
+
+            if (class_exists(Gate::class) && Gate::allows('plugin.admin')) {
+                return true;
+            }
+            if ($user !== null) {
+                if (method_exists($user, 'hasRole') && $user->hasRole('admin')) {
+                    return true;
+                }
+                if (method_exists($user, 'can') && ($user->can('plugin.admin') || $user->can('global-admin'))) {
+                    return true;
+                }
+            }
+        } catch (Throwable) {
+            return false;
+        }
+
+        return false;
     }
 
     private static function cfg(string $key, mixed $default): mixed

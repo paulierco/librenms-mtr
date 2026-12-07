@@ -33,7 +33,7 @@ final class MtrOverviewController extends Controller
             'defaultCount' => (int) $settings['default_count'],
             'defaultTcpPort' => (int) $settings['default_tcp_port'],
             'binaryCheck' => $service->runner()->testLocalBinary((string) $settings['mtr_binary']),
-            'isAdmin' => (bool) ($request->user()?->isAdmin() ?? false),
+            'isAdmin' => SettingsStore::isAdminUser($request->user()),
         ]);
     }
 

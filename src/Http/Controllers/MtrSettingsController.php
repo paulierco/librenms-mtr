@@ -102,9 +102,6 @@ final class MtrSettingsController extends Controller
 
     private function authorizeAdmin(Request $request): void
     {
-        $user = $request->user();
-        $allowed = ($user !== null && ($user->isAdmin() || Gate::forUser($user)->allows('plugin.admin')))
-            || Gate::allows('plugin.admin');
-        abort_unless($allowed, 403);
+        abort_unless(SettingsStore::isAdminUser($request->user()), 403);
     }
 }

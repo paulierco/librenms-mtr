@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.2 — Fix LibreNMS 26.x Admin Authorization Check
+- Replaced undefined `User::isAdmin()` calls with `SettingsStore::isAdminUser()` using LibreNMS Gates (`plugin.admin`), `hasRole('admin')`, and `can('global-admin')`.
+
 ## 0.2.1 — Fix Installation Docs for LibreNMS `lnms plugin:add`
 - Updated `README.md` installation instructions to use `composer config --global` + `./lnms plugin:add` (avoiding LibreNMS's `ComposerHelper::preUpdate` block on `composer update`).
 

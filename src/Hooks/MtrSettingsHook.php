@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Mtr\Hooks;
 
 use App\Models\User;
-use Illuminate\Support\Facades\Gate;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 
@@ -18,9 +17,7 @@ final class MtrSettingsHook extends \App\Plugins\Hooks\SettingsHook
 
     public function authorize(User $user): bool
     {
-        return $user->exists
-            ? (Gate::forUser($user)->allows('plugin.admin') || (bool) $user->isAdmin())
-            : (Gate::allows('plugin.admin') || (bool) (auth()->user()?->isAdmin() ?? false));
+        return SettingsStore::isAdminUser($user);
     }
 
     /** @return array<string, mixed> */
