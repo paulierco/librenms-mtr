@@ -250,7 +250,6 @@ final class MtrRunner
                 $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $err = curl_error($ch);
                 curl_multi_remove_handle($mh, $ch);
-                curl_close($ch);
 
                 if ($err !== '' || $code < 200 || $code >= 300) {
                     $results[$vid] = [
@@ -374,7 +373,6 @@ final class MtrRunner
         $resp = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err = curl_error($ch);
-        curl_close($ch);
 
         if ($resp === false || $code < 200 || $code >= 300) {
             return [
@@ -413,7 +411,6 @@ final class MtrRunner
         ]);
         $vResp = curl_exec($vch);
         $vCode = (int) curl_getinfo($vch, CURLINFO_HTTP_CODE);
-        curl_close($vch);
 
         if ($vCode === 200) {
             return ['ok' => true, 'health' => true, 'hmac_verified' => true, 'message' => 'Connected · HMAC verified'];
@@ -568,7 +565,7 @@ final class MtrRunner
         $status = 'healthy';
         $anomalyHop = null;
         $anomalyReason = 'Path healthy with 0% end-to-end packet loss.';
-        $lossDegraded = ($degradedLossPct !== null && $degradedLossPct > 0) ? $degradedLossPct : 1.0;
+        $lossDegraded = ($degradedLossPct !== null && $degradedLossPct > 0) ? $degradedLossPct : 5.0;
         $targetAvg = (float) ($targetHop['avg'] ?? 0.0);
 
         if ($targetLoss >= 100.0) {
@@ -583,18 +580,16 @@ final class MtrRunner
             $anomalyReason = $firstRealLossHop !== null
                 ? sprintf('%.1f%% end-to-end loss originating at Hop #%d.', $targetLoss, $firstRealLossHop)
                 : sprintf('%.1f%% end-to-end packet loss.', $targetLoss);
-        } elseif ($targetLoss >= 1.0) {
+        } elseif ($targetLoss > 0.0) {
             $status = 'warning';
             $anomalyHop = $firstRealLossHop;
-            $anomalyReason = sprintf('%.1f%% end-to-end loss (below %.1f%% degraded threshold).', $targetLoss, $lossDegraded);
+            $anomalyReason = $firstRealLossHop !== null
+                ? sprintf('%.1f%% end-to-end packet loss starting at Hop #%d.', $targetLoss, $firstRealLossHop)
+                : sprintf('%.1f%% end-to-end packet loss.', $targetLoss);
         } elseif ($warnRttMs !== null && $warnRttMs > 0 && $targetAvg >= $warnRttMs) {
             $status = 'warning';
             $anomalyHop = (int) $targetHop['hop'];
             $anomalyReason = sprintf('0%% loss, but target RTT %.1f ms exceeds %.1f ms threshold.', $targetAvg, $warnRttMs);
-        } elseif ($maxDeltaMs >= 25.0 && $maxDeltaHop !== null) {
-            $status = 'warning';
-            $anomalyHop = $maxDeltaHop;
-            $anomalyReason = sprintf('0%% loss, but +%.1f ms latency jump at Hop #%d.', $maxDeltaMs, $maxDeltaHop);
         }
 
         return [
@@ -909,7 +904,6 @@ final class MtrRunner
         $response = curl_exec($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = curl_error($ch);
-        curl_close($ch);
 
         if ($response === false) {
             throw new RuntimeException("Remote vantage '{$vantage['name']}' unreachable: {$curlErr}");

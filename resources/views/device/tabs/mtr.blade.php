@@ -871,10 +871,11 @@
         const maxHops = Math.max(...heatmapRuns.map(r => (r.hops || []).length), 1);
         const maxRtt = Math.max(...heatmapRuns.flatMap(r => (r.hops || []).map(h => Number(h.avg || 0))), 20);
         const cellW = 24, cellH = 20, padL = 46, padT = 16, padB = 22;
-        const W = Math.max(360, padL + heatmapRuns.length * cellW + 14);
+        const gridW = heatmapRuns.length * cellW;
+        const W = Math.max(320, padL + gridW + 14);
         const H = padT + maxHops * cellH + padB;
 
-        let svg = '<svg class="mtr-chart-svg" style="min-width:' + W + 'px;" viewBox="0 0 ' + W + ' ' + H + '">';
+        let svg = '<svg class="mtr-chart-svg" style="max-width:' + Math.max(W, 460) + 'px;" viewBox="0 0 ' + W + ' ' + H + '">';
         for (let hi = 0; hi < maxHops; hi++) {
             const y = padT + hi * cellH;
             svg += '<text x="' + (padL - 6) + '" y="' + (y + 14) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.75" font-family="monospace">#' + (hi + 1) + '</text>';
@@ -906,8 +907,15 @@
             }
         });
 
-        svg += '<text x="' + padL + '" y="' + (H - 5) + '" font-size="9.5" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(heatmapRuns[0].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
-        svg += '<text x="' + (padL + heatmapRuns.length * cellW - 2) + '" y="' + (H - 5) + '" text-anchor="end" font-size="9.5" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(heatmapRuns[heatmapRuns.length - 1].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+        const firstTs = String(heatmapRuns[0].created_at || '').slice(5, 16).replace('T', ' ');
+        const lastTs = String(heatmapRuns[heatmapRuns.length - 1].created_at || '').slice(5, 16).replace('T', ' ');
+        if (gridW >= 165) {
+            svg += '<text x="' + padL + '" y="' + (H - 5) + '" font-size="9.5" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(firstTs) + '</text>';
+            svg += '<text x="' + (padL + gridW - 2) + '" y="' + (H - 5) + '" text-anchor="end" font-size="9.5" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(lastTs) + '</text>';
+        } else {
+            const rangeLbl = firstTs === lastTs ? firstTs : (firstTs + ' → ' + lastTs.slice(6));
+            svg += '<text x="' + padL + '" y="' + (H - 5) + '" font-size="9.5" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(rangeLbl) + '</text>';
+        }
         svg += '</svg>';
         wrap.innerHTML = svg;
     }

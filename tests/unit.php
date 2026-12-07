@@ -352,4 +352,17 @@ ok($customRttCheck['summary']['status'] === 'warning', 'flags warning when targe
 
 ok(! empty($extAnalytics2['ecmp_hops']) && (int) $extAnalytics2['ecmp_hops'][0]['path_count'] >= 2, 'detects ECMP multi-path hops across consecutive traces');
 
+// 26. Zero-loss WAN latency jump stays HEALTHY; >0% loss (<5%) is WARNING
+$wanHealthy = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'core-zt', 'ip' => '192.168.195.197', 'loss' => 0.0, 'snt' => 10, 'last' => 33.7, 'avg' => 33.7, 'best' => 32.0, 'wrst' => 35.0, 'stdev' => 0.7, 'is_timeout' => false],
+    ['hop' => 2, 'host' => 'sw', 'ip' => '192.168.4.12', 'loss' => 0.0, 'snt' => 10, 'last' => 34.1, 'avg' => 34.1, 'best' => 33.0, 'wrst' => 36.0, 'stdev' => 0.8, 'is_timeout' => false],
+]);
+ok($wanHealthy['summary']['status'] === 'healthy', 'keeps 0% loss path healthy even with +33ms Hop #1 WAN RTT');
+
+$minorLoss = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'core-zt', 'ip' => '192.168.195.197', 'loss' => 0.0, 'snt' => 50, 'last' => 25.0, 'avg' => 25.0, 'best' => 24.0, 'wrst' => 26.0, 'stdev' => 0.5, 'is_timeout' => false],
+    ['hop' => 2, 'host' => 'sw', 'ip' => '192.168.4.12', 'loss' => 2.0, 'snt' => 50, 'last' => 26.0, 'avg' => 26.0, 'best' => 25.0, 'wrst' => 27.0, 'stdev' => 0.5, 'is_timeout' => false],
+]);
+ok($minorLoss['summary']['status'] === 'warning', 'marks >0% and <5% end-to-end loss as warning');
+
 echo "\nAll {$passed} unit assertions passed.\n";

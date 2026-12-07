@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0 — Run Schedule Now, PHP 8.5 Cleanliness, Overview Loss % & Heatmap Fix
+- **Run Schedule Now Button:** Added a **▶ Run Now** button in Settings → **Scheduled / Automatic Captures** (`POST /plugin/mtr/settings/run-schedule`) to immediately trigger your saved Device Groups / Specific Devices / External Targets capture in the background without using CLI.
+- **No More False-Positive Hop #1 Latency Warnings:** Removed the noisy `0% loss, but +25ms latency jump` warning so 0%-loss WAN paths stay `HEALTHY` (unless an explicit custom `Warn RTT` threshold is configured); `WARNING` now triggers when end-to-end packet loss is `> 0%` (and `< 5%` degraded threshold).
+- **Packet Loss % on Device Overview Topology Card:** Added a green `0.0% loss` (or red `X.X% loss`) pill in the card header plus inline `· 0%` (green) / `· X%` (red) loss badges inside every topology node box.
+- **Fixed Hop × Time Heatmap Timestamp Overlap:** Prevented X-axis timestamps from colliding on top of each other when only 2–6 captures exist, showing a clean `MM-DD HH:MM → HH:MM` range instead.
+- **PHP 8.5 Compatibility:** Removed deprecated `curl_close()` no-op calls in `MtrRunner.php` so `php artisan mtr:capture` runs cleanly with zero deprecation warnings on PHP 8.5.
+
 ## 2.1.1 — Last Capture Timestamp on Device Overview Topology Card
 - Added the most recent capture date & time (`YYYY-MM-DD HH:MM:SS UTC`) on the top right of the **Combined Multi-Vantage Path Topology** card on the Device Overview page.
 

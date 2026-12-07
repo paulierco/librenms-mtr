@@ -235,6 +235,44 @@ final class MtrSettingsController extends Controller
         ], $res['ok'] ? 200 : 422);
     }
 
+    public function runSchedule(Request $request): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        $this->authorizeAdmin($request);
+
+        $settings = SettingsStore::all(true);
+        $hasTargets = trim((string) ($settings['schedule_groups'] ?? '')) !== ''
+            || trim((string) ($settings['schedule_devices'] ?? '')) !== ''
+            || ! empty($settings['external_targets']);
+
+        if (! $hasTargets) {
+            return response()->json([
+                'ok' => false,
+                'error' => 'Save at least one Target Device Group, Specific Device, or External Target first.',
+            ], 422);
+        }
+
+        $artisan = base_path('artisan');
+        $phpBin = PHP_BINARY ?: '/usr/bin/php';
+        $logDir = storage_path('app/librenms-mtr');
+        if (! is_dir($logDir)) {
+            @mkdir($logDir, 0775, true);
+        }
+        $logFile = $logDir.'/last-schedule.log';
+        $cmd = sprintf(
+            'nohup %s %s mtr:capture --from-settings > %s 2>&1 &',
+            escapeshellarg($phpBin),
+            escapeshellarg($artisan),
+            escapeshellarg($logFile)
+        );
+        @exec($cmd);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Scheduled capture started in background (using your saved Groups / Devices / External Targets). Refresh Fleet Overview in a moment to watch results arrive.',
+        ]);
+    }
+
     private function authorizeAdmin(Request $request): void
     {
         abort_unless(SettingsStore::isAdminUser($request->user()), 403);

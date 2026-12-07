@@ -17,6 +17,7 @@
      data-test-url="{{ route('mtr_plugin.settings.test') }}"
      data-test-vantage-url="{{ route('mtr_plugin.settings.test_vantage') }}"
      data-install-vantage-url="{{ route('mtr_plugin.settings.install_vantage') }}"
+     data-run-schedule-url="{{ route('mtr_plugin.settings.run_schedule') }}"
      data-csrf="{{ csrf_token() }}"
      style="max-width: 1080px;">
 
@@ -152,7 +153,15 @@
         </div>
 
         <div class="panel panel-default">
-            <div class="panel-heading"><strong>Scheduled / Automatic Captures (LibreNMS Scheduler &amp; CLI)</strong></div>
+            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                <strong>Scheduled / Automatic Captures (LibreNMS Scheduler &amp; CLI)</strong>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <span id="mtr-run-sched-status" style="font-size: 11px;"></span>
+                    <button type="button" id="mtr-run-sched-now" class="btn btn-xs btn-primary" title="Immediately trigger the saved Scheduled Capture in the background">
+                        <i class="fa fa-play"></i> Run Now
+                    </button>
+                </div>
+            </div>
             <div class="panel-body">
                 <p class="help-block" style="margin-top: 0;">Automatically capture periodic baselines or checks via LibreNMS's built-in scheduler (<code>lnms schedule:run</code> — no manual crontab needed). You can also run manually via <code>php artisan mtr:capture --group="WAN" --baseline</code>.</p>
                 <div class="row">
@@ -731,6 +740,37 @@
                 '<div class="col-sm-1 text-right" style="padding-top:3px;"><button type="button" class="btn btn-xs btn-danger mtr-remove-gt" title="Remove rule"><i class="fa fa-trash"></i></button></div>';
             gtContainer.appendChild(row);
             reindexGt();
+        });
+    }
+
+    const runSchedBtn = document.getElementById('mtr-run-sched-now');
+    const runSchedStatus = document.getElementById('mtr-run-sched-status');
+    if (runSchedBtn && runSchedStatus) {
+        runSchedBtn.addEventListener('click', async () => {
+            runSchedBtn.disabled = true;
+            runSchedBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Starting...';
+            runSchedStatus.textContent = '';
+            try {
+                const res = await fetch(root.dataset.runScheduleUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': root.dataset.csrf },
+                    body: '{}'
+                });
+                const data = await res.json();
+                if (res.ok && data.ok) {
+                    runSchedStatus.style.color = '#3c763d';
+                    runSchedStatus.textContent = '✓ ' + (data.message || 'Started in background.');
+                } else {
+                    runSchedStatus.style.color = '#a94442';
+                    runSchedStatus.textContent = '✗ ' + (data.error || ('HTTP ' + res.status));
+                }
+            } catch (e) {
+                runSchedStatus.style.color = '#a94442';
+                runSchedStatus.textContent = '✗ Request failed';
+            } finally {
+                runSchedBtn.disabled = false;
+                runSchedBtn.innerHTML = '<i class="fa fa-play"></i> Run Now';
+            }
         });
     }
 
