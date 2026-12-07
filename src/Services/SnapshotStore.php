@@ -9,15 +9,18 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Zero-migration SQLite snapshot store for manual, alert-triggered, and baseline MTR captures.
- * Defaults to `storage/app/librenms-mtr/snapshots.sqlite` (no LibreNMS MySQL schema changes needed).
+ * Zero-migration snapshot store for manual, alert-triggered, and baseline MTR captures.
+ * Uses SQLite WAL when `pdo_sqlite` is installed, and automatically falls back to a
+ * flock()-protected JSON file store (`storage/app/librenms-mtr/snapshots.json`) on
+ * standard LibreNMS servers that only have `pdo_mysql` installed.
  */
 final class SnapshotStore
 {
     private ?PDO $pdo = null;
     private string $dbPath;
+    private string $driver;
 
-    public function __construct(?string $dbPath = null)
+    public function __construct(?string $dbPath = null, ?string $forceDriver = null)
     {
         $configured = $dbPath ?? (string) SettingsStore::get('snapshot_db', '');
         if ($configured === '') {
@@ -27,6 +30,24 @@ final class SnapshotStore
             $configured = rtrim($base, '/').'/snapshots.sqlite';
         }
         $this->dbPath = $configured;
+
+        if ($forceDriver === 'json') {
+            $this->driver = 'json';
+        } elseif ($forceDriver === 'sqlite') {
+            $this->driver = 'sqlite';
+        } else {
+            $this->driver = self::hasSqliteDriver() ? 'sqlite' : 'json';
+        }
+    }
+
+    public static function hasSqliteDriver(): bool
+    {
+        return class_exists(PDO::class) && in_array('sqlite', PDO::getAvailableDrivers(), true);
+    }
+
+    public function activeDriver(): string
+    {
+        return $this->driver;
     }
 
     /**
@@ -43,10 +64,41 @@ final class SnapshotStore
         ?string $alertRule = null,
         ?string $note = null
     ): int {
-        $pdo = $this->connect();
         $summary = is_array($trace['summary'] ?? null) ? $trace['summary'] : [];
         $trigger = in_array($triggerType, ['manual', 'alert', 'baseline'], true) ? $triggerType : 'manual';
 
+        $record = [
+            'device_id' => $deviceId,
+            'device_hostname' => $deviceHostname,
+            'target' => (string) ($trace['target'] ?? ''),
+            'vantage_id' => (string) ($trace['vantage_id'] ?? 'local'),
+            'vantage_name' => (string) ($trace['vantage_name'] ?? 'Local Poller'),
+            'protocol' => (string) ($trace['protocol'] ?? 'icmp'),
+            'port' => isset($trace['port']) ? (int) $trace['port'] : null,
+            'count' => (int) ($trace['count'] ?? 10),
+            'status' => (string) ($summary['status'] ?? 'healthy'),
+            'end_to_end_loss' => (float) ($summary['end_to_end_loss'] ?? 0.0),
+            'avg_rtt' => (float) ($summary['avg_rtt'] ?? 0.0),
+            'worst_rtt' => (float) ($summary['worst_rtt'] ?? 0.0),
+            'jitter' => (float) ($summary['jitter'] ?? 0.0),
+            'hop_count' => (int) ($summary['hop_count'] ?? 0),
+            'internal_hops' => (int) ($trace['internal_count'] ?? 0),
+            'isp_hops' => (int) ($trace['isp_count'] ?? 0),
+            'anomaly_hop' => isset($summary['anomaly_hop']) ? (int) $summary['anomaly_hop'] : null,
+            'anomaly_reason' => (string) ($summary['anomaly_reason'] ?? ''),
+            'trigger_type' => $trigger,
+            'is_baseline' => $trigger === 'baseline' ? 1 : 0,
+            'alert_rule' => $alertRule,
+            'triggered_by' => $triggeredBy,
+            'note' => $note,
+            'created_at' => (string) ($trace['captured_at'] ?? gmdate('c')),
+        ];
+
+        if ($this->driver === 'json') {
+            return $this->jsonSave($record, $trace);
+        }
+
+        $pdo = $this->connect();
         $stmt = $pdo->prepare(
             'INSERT INTO mtr_snapshots (
                 device_id, device_hostname, target, vantage_id, vantage_name,
@@ -62,31 +114,31 @@ final class SnapshotStore
         );
 
         $stmt->execute([
-            ':device_id' => $deviceId,
-            ':device_hostname' => $deviceHostname,
-            ':target' => (string) ($trace['target'] ?? ''),
-            ':vantage_id' => (string) ($trace['vantage_id'] ?? 'local'),
-            ':vantage_name' => (string) ($trace['vantage_name'] ?? 'Local Poller'),
-            ':protocol' => (string) ($trace['protocol'] ?? 'icmp'),
-            ':port' => isset($trace['port']) ? (int) $trace['port'] : null,
-            ':count' => (int) ($trace['count'] ?? 10),
-            ':status' => (string) ($summary['status'] ?? 'healthy'),
-            ':loss' => (float) ($summary['end_to_end_loss'] ?? 0.0),
-            ':avg_rtt' => (float) ($summary['avg_rtt'] ?? 0.0),
-            ':worst_rtt' => (float) ($summary['worst_rtt'] ?? 0.0),
-            ':jitter' => (float) ($summary['jitter'] ?? 0.0),
-            ':hop_count' => (int) ($summary['hop_count'] ?? 0),
-            ':internal_hops' => (int) ($trace['internal_count'] ?? 0),
-            ':isp_hops' => (int) ($trace['isp_count'] ?? 0),
-            ':anomaly_hop' => isset($summary['anomaly_hop']) ? (int) $summary['anomaly_hop'] : null,
-            ':anomaly_reason' => (string) ($summary['anomaly_reason'] ?? ''),
-            ':trigger_type' => $trigger,
-            ':is_baseline' => $trigger === 'baseline' ? 1 : 0,
-            ':alert_rule' => $alertRule,
-            ':triggered_by' => $triggeredBy,
-            ':note' => $note,
+            ':device_id' => $record['device_id'],
+            ':device_hostname' => $record['device_hostname'],
+            ':target' => $record['target'],
+            ':vantage_id' => $record['vantage_id'],
+            ':vantage_name' => $record['vantage_name'],
+            ':protocol' => $record['protocol'],
+            ':port' => $record['port'],
+            ':count' => $record['count'],
+            ':status' => $record['status'],
+            ':loss' => $record['end_to_end_loss'],
+            ':avg_rtt' => $record['avg_rtt'],
+            ':worst_rtt' => $record['worst_rtt'],
+            ':jitter' => $record['jitter'],
+            ':hop_count' => $record['hop_count'],
+            ':internal_hops' => $record['internal_hops'],
+            ':isp_hops' => $record['isp_hops'],
+            ':anomaly_hop' => $record['anomaly_hop'],
+            ':anomaly_reason' => $record['anomaly_reason'],
+            ':trigger_type' => $record['trigger_type'],
+            ':is_baseline' => $record['is_baseline'],
+            ':alert_rule' => $record['alert_rule'],
+            ':triggered_by' => $record['triggered_by'],
+            ':note' => $record['note'],
             ':payload_json' => json_encode($trace, JSON_UNESCAPED_SLASHES) ?: '{}',
-            ':created_at' => (string) ($trace['captured_at'] ?? gmdate('c')),
+            ':created_at' => $record['created_at'],
         ]);
 
         $id = (int) $pdo->lastInsertId();
@@ -96,12 +148,24 @@ final class SnapshotStore
     }
 
     /**
-     * List snapshots for a specific device (most recent first, baselines flagged).
+     * List snapshots for a specific device (most recent first).
      *
      * @return array<int, array<string, mixed>>
      */
     public function listForDevice(int $deviceId, int $limit = 30): array
     {
+        $lim = max(1, min(200, $limit));
+        if ($this->driver === 'json') {
+            $data = $this->jsonRead();
+            $rows = array_values(array_filter(
+                $data['rows'],
+                static fn (array $r): bool => (int) ($r['device_id'] ?? 0) === $deviceId
+            ));
+            usort($rows, static fn (array $a, array $b): int => (int) $b['id'] <=> (int) $a['id']);
+
+            return array_map(static fn (array $r): array => self::stripPayload($r), array_slice($rows, 0, $lim));
+        }
+
         $pdo = $this->connect();
         $stmt = $pdo->prepare(
             'SELECT id, device_id, device_hostname, target, vantage_id, vantage_name,
@@ -114,7 +178,7 @@ final class SnapshotStore
              LIMIT :limit'
         );
         $stmt->bindValue(':device_id', $deviceId, PDO::PARAM_INT);
-        $stmt->bindValue(':limit', max(1, min(200, $limit)), PDO::PARAM_INT);
+        $stmt->bindValue(':limit', $lim, PDO::PARAM_INT);
         $stmt->execute();
 
         return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -127,6 +191,24 @@ final class SnapshotStore
      */
     public function listRecent(int $limit = 50, ?string $triggerType = null, ?string $status = null): array
     {
+        $lim = max(1, min(200, $limit));
+        if ($this->driver === 'json') {
+            $data = $this->jsonRead();
+            $rows = array_values(array_filter($data['rows'], static function (array $r) use ($triggerType, $status): bool {
+                if ($triggerType !== null && in_array($triggerType, ['manual', 'alert', 'baseline'], true) && ($r['trigger_type'] ?? '') !== $triggerType) {
+                    return false;
+                }
+                if ($status !== null && in_array($status, ['healthy', 'warning', 'degraded', 'unreachable'], true) && ($r['status'] ?? '') !== $status) {
+                    return false;
+                }
+
+                return true;
+            }));
+            usort($rows, static fn (array $a, array $b): int => (int) $b['id'] <=> (int) $a['id']);
+
+            return array_map(static fn (array $r): array => self::stripPayload($r), array_slice($rows, 0, $lim));
+        }
+
         $pdo = $this->connect();
         $where = [];
         $params = [];
@@ -154,7 +236,7 @@ final class SnapshotStore
         foreach ($params as $k => $v) {
             $stmt->bindValue($k, $v, PDO::PARAM_STR);
         }
-        $stmt->bindValue(':limit', max(1, min(200, $limit)), PDO::PARAM_INT);
+        $stmt->bindValue(':limit', $lim, PDO::PARAM_INT);
         $stmt->execute();
 
         return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -167,6 +249,17 @@ final class SnapshotStore
      */
     public function find(int $id): ?array
     {
+        if ($this->driver === 'json') {
+            $data = $this->jsonRead();
+            foreach ($data['rows'] as $row) {
+                if ((int) ($row['id'] ?? 0) === $id) {
+                    return $row;
+                }
+            }
+
+            return null;
+        }
+
         $pdo = $this->connect();
         $stmt = $pdo->prepare('SELECT * FROM mtr_snapshots WHERE id = :id LIMIT 1');
         $stmt->execute([':id' => $id]);
@@ -183,6 +276,23 @@ final class SnapshotStore
 
     public function setBaseline(int $id, bool $isBaseline, ?int $deviceId = null): bool
     {
+        if ($this->driver === 'json') {
+            return $this->jsonMutate(static function (array &$data) use ($id, $isBaseline, $deviceId): bool {
+                foreach ($data['rows'] as &$row) {
+                    if ((int) ($row['id'] ?? 0) === $id && ($deviceId === null || (int) ($row['device_id'] ?? 0) === $deviceId)) {
+                        $row['is_baseline'] = $isBaseline ? 1 : 0;
+                        if ($isBaseline) {
+                            $row['trigger_type'] = 'baseline';
+                        }
+
+                        return true;
+                    }
+                }
+
+                return false;
+            });
+        }
+
         $pdo = $this->connect();
         $sql = 'UPDATE mtr_snapshots SET is_baseline = :b, trigger_type = CASE WHEN :b2 = 1 THEN \'baseline\' ELSE trigger_type END WHERE id = :id';
         $params = [':b' => $isBaseline ? 1 : 0, ':b2' => $isBaseline ? 1 : 0, ':id' => $id];
@@ -198,6 +308,18 @@ final class SnapshotStore
 
     public function delete(int $id, ?int $deviceId = null): bool
     {
+        if ($this->driver === 'json') {
+            return $this->jsonMutate(static function (array &$data) use ($id, $deviceId): bool {
+                $before = count($data['rows']);
+                $data['rows'] = array_values(array_filter(
+                    $data['rows'],
+                    static fn (array $r): bool => ! ((int) ($r['id'] ?? 0) === $id && ($deviceId === null || (int) ($r['device_id'] ?? 0) === $deviceId))
+                ));
+
+                return count($data['rows']) < $before;
+            });
+        }
+
         $pdo = $this->connect();
         $sql = 'DELETE FROM mtr_snapshots WHERE id = :id';
         $params = [':id' => $id];
@@ -277,6 +399,32 @@ final class SnapshotStore
      */
     public function stats(): array
     {
+        if ($this->driver === 'json') {
+            $data = $this->jsonRead();
+            $total = count($data['rows']);
+            $alerts = 0;
+            $baselines = 0;
+            $degraded = 0;
+            foreach ($data['rows'] as $r) {
+                if (($r['trigger_type'] ?? '') === 'alert') {
+                    $alerts++;
+                }
+                if (! empty($r['is_baseline'])) {
+                    $baselines++;
+                }
+                if (in_array((string) ($r['status'] ?? ''), ['degraded', 'unreachable'], true)) {
+                    $degraded++;
+                }
+            }
+
+            return [
+                'total' => $total,
+                'alert_captures' => $alerts,
+                'baselines' => $baselines,
+                'degraded' => $degraded,
+            ];
+        }
+
         $pdo = $this->connect();
         $row = $pdo->query(
             "SELECT
@@ -300,6 +448,10 @@ final class SnapshotStore
      */
     public function prune(?int $deviceId = null): void
     {
+        if ($this->driver === 'json') {
+            return; // Pruned atomically during jsonSave().
+        }
+
         try {
             $pdo = $this->connect();
             $retentionDays = SettingsStore::clampInt((int) SettingsStore::get('snapshot_retention_days', 30), 1, 365);
@@ -327,6 +479,147 @@ final class SnapshotStore
         } catch (Throwable) {
             // Non-fatal
         }
+    }
+
+    private function jsonFilePath(): string
+    {
+        if ($this->dbPath === ':memory:') {
+            return sys_get_temp_dir().'/librenms-mtr-mem-'.getmypid().'.json';
+        }
+        if (str_ends_with($this->dbPath, '.sqlite')) {
+            return substr($this->dbPath, 0, -7).'.json';
+        }
+        if (str_ends_with($this->dbPath, '.json')) {
+            return $this->dbPath;
+        }
+
+        return $this->dbPath.'.json';
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @param array<string, mixed> $trace
+     */
+    private function jsonSave(array $record, array $trace): int
+    {
+        $newId = 0;
+        $retentionDays = SettingsStore::clampInt((int) SettingsStore::get('snapshot_retention_days', 30), 1, 365);
+        $maxPerDevice = SettingsStore::clampInt((int) SettingsStore::get('snapshot_max_per_device', 100), 10, 1000);
+        $cutoff = gmdate('c', time() - ($retentionDays * 86400));
+
+        $this->jsonMutate(static function (array &$data) use ($record, $trace, &$newId, $cutoff, $maxPerDevice): bool {
+            $newId = ((int) ($data['next_id'] ?? 1));
+            $data['next_id'] = $newId + 1;
+            $record['id'] = $newId;
+            $record['payload'] = $trace;
+            $data['rows'][] = $record;
+
+            // Prune expired non-baselines
+            $data['rows'] = array_values(array_filter(
+                $data['rows'],
+                static fn (array $r): bool => ! empty($r['is_baseline']) || (string) ($r['created_at'] ?? '') >= $cutoff
+            ));
+
+            // Cap per device (non-baselines)
+            $devId = $record['device_id'];
+            if ($devId !== null) {
+                $devNonBaseIds = [];
+                foreach ($data['rows'] as $r) {
+                    if ((int) ($r['device_id'] ?? 0) === (int) $devId && empty($r['is_baseline'])) {
+                        $devNonBaseIds[] = (int) $r['id'];
+                    }
+                }
+                if (count($devNonBaseIds) > $maxPerDevice) {
+                    rsort($devNonBaseIds);
+                    $keep = array_flip(array_slice($devNonBaseIds, 0, $maxPerDevice));
+                    $data['rows'] = array_values(array_filter(
+                        $data['rows'],
+                        static fn (array $r): bool => (int) ($r['device_id'] ?? 0) !== (int) $devId
+                            || ! empty($r['is_baseline'])
+                            || isset($keep[(int) $r['id']])
+                    ));
+                }
+            }
+
+            return true;
+        });
+
+        return $newId;
+    }
+
+    /** @return array{next_id: int, rows: array<int, array<string, mixed>>} */
+    private function jsonRead(): array
+    {
+        $path = $this->jsonFilePath();
+        if (! is_file($path)) {
+            return ['next_id' => 1, 'rows' => []];
+        }
+        $fp = @fopen($path, 'rb');
+        if ($fp === false) {
+            return ['next_id' => 1, 'rows' => []];
+        }
+        flock($fp, LOCK_SH);
+        $raw = stream_get_contents($fp);
+        flock($fp, LOCK_UN);
+        fclose($fp);
+
+        $decoded = json_decode((string) $raw, true);
+        if (! is_array($decoded) || ! isset($decoded['rows']) || ! is_array($decoded['rows'])) {
+            return ['next_id' => 1, 'rows' => []];
+        }
+
+        return [
+            'next_id' => max(1, (int) ($decoded['next_id'] ?? (count($decoded['rows']) + 1))),
+            'rows' => $decoded['rows'],
+        ];
+    }
+
+    /**
+     * @param callable(array<string, mixed>&): bool $fn
+     */
+    private function jsonMutate(callable $fn): bool
+    {
+        $path = $this->jsonFilePath();
+        $dir = dirname($path);
+        if (! is_dir($dir) && ! @mkdir($dir, 0775, true) && ! is_dir($dir)) {
+            throw new RuntimeException("Unable to create MTR snapshot directory: {$dir}");
+        }
+
+        $fp = @fopen($path, 'c+b');
+        if ($fp === false) {
+            throw new RuntimeException("Unable to open MTR snapshot store: {$path}");
+        }
+
+        flock($fp, LOCK_EX);
+        rewind($fp);
+        $raw = stream_get_contents($fp);
+        $decoded = json_decode((string) $raw, true);
+        $data = (is_array($decoded) && isset($decoded['rows']) && is_array($decoded['rows']))
+            ? ['next_id' => max(1, (int) ($decoded['next_id'] ?? 1)), 'rows' => $decoded['rows']]
+            : ['next_id' => 1, 'rows' => []];
+
+        $changed = $fn($data);
+        if ($changed) {
+            rewind($fp);
+            ftruncate($fp, 0);
+            fwrite($fp, json_encode($data, JSON_UNESCAPED_SLASHES) ?: '{"next_id":1,"rows":[]}');
+            fflush($fp);
+        }
+        flock($fp, LOCK_UN);
+        fclose($fp);
+
+        return $changed;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function stripPayload(array $row): array
+    {
+        unset($row['payload'], $row['payload_json']);
+
+        return $row;
     }
 
     private function connect(): PDO

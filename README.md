@@ -26,7 +26,7 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 
 ## Requirements
 
-- LibreNMS 25.x / 26.x (`PHP >= 8.2`, `pdo_sqlite`, `curl`)
+- LibreNMS 25.x / 26.x (`PHP >= 8.2`, `curl`; uses SQLite if `pdo_sqlite` is installed, or automatically falls back to a JSON file store with zero extra PHP extensions)
 - `mtr` >= 0.92 with `--json` support on the LibreNMS host (and on any remote pollers running the probe agent):
   ```bash
   sudo apt install mtr-tiny   # Debian / Ubuntu
@@ -42,7 +42,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 0.2.3
+./lnms plugin:add community/librenms-mtr 0.2.4
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```

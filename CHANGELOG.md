@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.4 — Zero-Extension JSON Snapshot Store Fallback
+- Added an automatic `flock()`-protected JSON file fallback (`storage/app/librenms-mtr/snapshots.json`) in `SnapshotStore` when `pdo_sqlite` is not installed on the LibreNMS server.
+
 ## 0.2.3 — Remove Remote Poller Button in Settings
 - Added a per-row delete button (`fa-trash`) for Remote Poller Vantages in Settings with automatic input index re-alignment and an empty-state message when no remote pollers are configured.
 

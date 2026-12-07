@@ -133,6 +133,19 @@ ok($diff['end_to_end_rtt_delta_ms'] > 30.0, 'computes end-to-end RTT delta');
 $stats = $store->stats();
 ok($stats['total'] === 2 && $stats['alert_captures'] === 1 && $stats['baselines'] === 1, 'computes fleet stats');
 
+// 6b. SnapshotStore JSON fallback driver (for LibreNMS servers without pdo_sqlite)
+$tmpJson = sys_get_temp_dir().'/librenms-mtr-unit-'.uniqid('', true).'.json';
+$jsonStore = new SnapshotStore($tmpJson, 'json');
+$jIdA = $jsonStore->save(104, 'branch-lon-01', $traceA, 'baseline', 'admin');
+$jIdB = $jsonStore->save(104, 'branch-lon-01', $traceB, 'alert', 'webhook', 'High Latency');
+ok($jIdA === 1 && $jIdB === 2, 'JSON fallback saves snapshots with auto-increment IDs');
+$jList = $jsonStore->listForDevice(104);
+ok(count($jList) === 2 && (int) $jList[0]['id'] === $jIdB, 'JSON fallback lists snapshots newest first');
+$jStats = $jsonStore->stats();
+ok($jStats['total'] === 2 && $jStats['alert_captures'] === 1 && $jStats['baselines'] === 1 && $jStats['degraded'] === 1, 'JSON fallback computes fleet stats');
+ok($jsonStore->delete($jIdB, 104) === true && count($jsonStore->listForDevice(104)) === 1, 'JSON fallback deletes snapshots');
+@unlink($tmpJson);
+
 // 7. Work-note formatting & HMAC signing
 $note = MtrRunner::formatWorkNote($traceB, 'High Latency');
 ok(str_contains($note, 'High Latency') && str_contains($note, '15.0%'), 'formats ServiceNow work note summary');
