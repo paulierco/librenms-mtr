@@ -342,7 +342,7 @@
     const allVantageIds = @json(array_map(static fn (array $v): string => (string) $v['id'], $vantages));
     const defaultCount = {{ (int) $defaultCount }};
 
-    async function triggerRowRun(btnEl, reloadAfter) {
+    async function triggerRowRun(btnEl, reloadAfter, onProgress) {
         const orig = btnEl.innerHTML;
         btnEl.disabled = true;
 
@@ -358,6 +358,7 @@
             const donePct = Math.floor((completed / total) * 100);
             const pct = completed >= total ? 100 : Math.max(donePct, Math.min(95, Math.round(donePct + (timePct / total))));
             btnEl.innerHTML = '<i class="fa fa-spinner fa-spin"></i> ' + pct + '%';
+            if (typeof onProgress === 'function') onProgress(pct);
         };
 
         updatePct();
@@ -386,6 +387,7 @@
             clearInterval(timer);
             if (!anyOk) throw new Error('All pollers failed');
             btnEl.innerHTML = '<i class="fa fa-check text-success"></i> 100%';
+            if (typeof onProgress === 'function') onProgress(100);
             if (reloadAfter) {
                 setTimeout(() => window.location.reload(), 250);
                 return;
@@ -398,7 +400,7 @@
     }
 
     document.querySelectorAll('.fleet-row-run').forEach(b => {
-        b.addEventListener('click', () => triggerRowRun(b, true));
+        b.addEventListener('click', () => triggerRowRun(b, true, null));
     });
 
     const runAllBtn = document.getElementById('fleet-run-all-btn');
@@ -411,9 +413,10 @@
             if (!targets.length) return;
             runAllBtn.disabled = true;
             for (let i = 0; i < targets.length; i++) {
-                const pct = Math.round((i / targets.length) * 100);
-                runAllBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> ' + pct + '% (' + (i + 1) + '/' + targets.length + ')';
-                await triggerRowRun(targets[i], false);
+                await triggerRowRun(targets[i], false, (rowPct) => {
+                    const overall = Math.min(99, Math.round(((i * 100 + rowPct) / (targets.length * 100)) * 100));
+                    runAllBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> ' + overall + '% (' + (i + 1) + '/' + targets.length + ')';
+                });
             }
             runAllBtn.innerHTML = '<i class="fa fa-check"></i> 100%';
             setTimeout(() => window.location.reload(), 250);

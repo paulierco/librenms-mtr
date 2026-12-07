@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.1 — Smooth Overall Progress on Run All Listed
+- Wired per-row progress callbacks into the Fleet Overview **Run All Listed** button so the total percentage updates smoothly alongside the active row (e.g., `46% (1/1)` instead of staying at `0%` until row completion).
+
 ## 1.6.0 — External / SaaS Synthetic Targets & LibreNMS Dashboard Widget
 - Added **External / SaaS / Cloud Targets** in Settings (non-LibreNMS IPs or hostnames like `outlook.office365.com`, `1.1.1.1`, SaaS/ISP endpoints) — automatically shown in the **Fleet Matrix**, included in **Scheduled Captures** (`--external` / `--from-settings`), and tracked in the **SLA Report**.
 - Added native LibreNMS Dashboard Widget **`MTR Worst Paths`** (`POST /ajax/dash/mtr-worst-paths`), auto-discovered under Dashboard → Add Widgets.
