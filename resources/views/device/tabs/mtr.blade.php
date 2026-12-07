@@ -40,6 +40,10 @@
 .mtr-snap-list { max-height: 280px; overflow-y: auto; }
 .mtr-row-selected { background: rgba(51,122,183,0.09) !important; }
 .mtr-diff-changed { background: rgba(240,173,78,0.14); }
+.mtr-charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.mtr-chart-card { border: 1px solid rgba(128,128,128,0.25); border-radius: 6px; padding: 12px 14px; background: rgba(128,128,128,0.02); min-width: 0; }
+.mtr-chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; }
+.mtr-chart-svg { width: 100%; height: auto; display: block; overflow: visible; }
 </style>
 
 <div class="mtr-wrap" id="mtr-device-app"
@@ -160,6 +164,24 @@
         <div class="mtr-inspector" id="mtr-hop-inspector" style="display: none;"></div>
     </div>
 
+    {{-- MTR Graphs: Per-Hop Range Whiskers + Historical RTT & Loss Trend --}}
+    <div class="mtr-charts-grid" id="mtr-charts-grid" style="display: none;">
+        <div class="mtr-chart-card">
+            <div class="mtr-chart-head">
+                <strong><i class="fa fa-sliders"></i> Per-Hop Latency Range (Best — ● Avg — Worst)</strong>
+                <small style="opacity: 0.7;">Click a hop to inspect</small>
+            </div>
+            <div id="mtr-hop-chart"></div>
+        </div>
+        <div class="mtr-chart-card">
+            <div class="mtr-chart-head">
+                <strong><i class="fa fa-area-chart"></i> Historical RTT &amp; Packet Loss Trend</strong>
+                <small style="opacity: 0.7;">Click a point to load snapshot</small>
+            </div>
+            <div id="mtr-history-chart"></div>
+        </div>
+    </div>
+
     {{-- Detailed MTR Table --}}
     <div class="panel panel-default" id="mtr-result-panel" style="display: none;">
         <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
@@ -275,7 +297,143 @@
         if (!currentTrace || !Array.isArray(currentTrace.hops) || !currentTrace.hops[idx]) return;
         selectedHopIdx = idx;
         renderPathAndInspector();
+        renderHopRangeChart();
         renderTable();
+    }
+
+    function renderHopRangeChart() {
+        const wrap = document.getElementById('mtr-hop-chart');
+        if (!wrap || !currentTrace || !Array.isArray(currentTrace.hops)) return;
+        const hops = currentTrace.hops;
+        const maxMs = Math.max(...hops.map(h => Number(h.wrst || h.avg || 0)), 5) * 1.08;
+        const W = 520, padL = 110, padR = 46, padT = 10, padB = 22, rowH = 26;
+        const H = Math.max(120, padT + hops.length * rowH + padB);
+        const plotW = W - padL - padR;
+
+        let svg = '<svg class="mtr-chart-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+        // Vertical grid lines
+        [0, 0.25, 0.5, 0.75, 1].forEach(frac => {
+            const x = padL + plotW * frac;
+            const val = (maxMs * frac).toFixed(maxMs >= 20 ? 0 : 1);
+            svg += '<line x1="' + x.toFixed(1) + '" y1="' + padT + '" x2="' + x.toFixed(1) + '" y2="' + (H - padB) + '" stroke="rgba(128,128,128,0.2)" stroke-dasharray="2,3" />';
+            svg += '<text x="' + x.toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + val + 'ms</text>';
+        });
+
+        hops.forEach((h, i) => {
+            const y = padT + i * rowH + rowH / 2;
+            const col = hopColor(h);
+            const isSel = i === selectedHopIdx;
+            const label = '#' + h.hop + ' ' + String(h.host || '???').slice(0, 13);
+
+            svg += '<g class="mtr-svg-hop" data-hop-idx="' + i + '" style="cursor:pointer;">';
+            svg += '<title>Hop #' + esc(h.hop) + ' ' + esc(h.host) + ' — Best: ' + Number(h.best || 0).toFixed(1) + 'ms | Avg: ' + Number(h.avg || 0).toFixed(1) + 'ms | Worst: ' + Number(h.wrst || 0).toFixed(1) + 'ms | StDev: ' + Number(h.stdev || 0).toFixed(1) + 'ms | Loss: ' + Number(h.loss || 0).toFixed(1) + '%</title>';
+            if (isSel) {
+                svg += '<rect x="0" y="' + (y - rowH / 2 + 1) + '" width="' + W + '" height="' + (rowH - 2) + '" rx="3" fill="rgba(51,122,183,0.12)" />';
+            }
+            svg += '<text x="' + (padL - 8) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="10.5" fill="currentColor" opacity="' + (isSel ? '1' : '0.82') + '" font-family="monospace" font-weight="' + (isSel ? '700' : '400') + '">' + esc(label) + '</text>';
+
+            if (!h.is_timeout && Number(h.wrst || h.avg || 0) > 0) {
+                const xBest = padL + (Number(h.best || 0) / maxMs) * plotW;
+                const xAvg = padL + (Number(h.avg || 0) / maxMs) * plotW;
+                const xWrst = padL + (Number(h.wrst || 0) / maxMs) * plotW;
+
+                // Range line (Best -> Worst)
+                svg += '<line x1="' + xBest.toFixed(1) + '" y1="' + y + '" x2="' + xWrst.toFixed(1) + '" y2="' + y + '" stroke="' + col + '" stroke-width="3" stroke-linecap="round" opacity="0.5" />';
+                // End caps
+                svg += '<line x1="' + xBest.toFixed(1) + '" y1="' + (y - 4) + '" x2="' + xBest.toFixed(1) + '" y2="' + (y + 4) + '" stroke="' + col + '" stroke-width="1.5" />';
+                svg += '<line x1="' + xWrst.toFixed(1) + '" y1="' + (y - 4) + '" x2="' + xWrst.toFixed(1) + '" y2="' + (y + 4) + '" stroke="' + col + '" stroke-width="1.5" />';
+                // Avg dot
+                svg += '<circle cx="' + xAvg.toFixed(1) + '" cy="' + y + '" r="' + (isSel ? '5' : '4') + '" fill="' + col + '" stroke="#fff" stroke-width="1" />';
+                svg += '<text x="' + (W - 4) + '" y="' + (y + 3.5) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.75" font-family="monospace">' + Number(h.avg || 0).toFixed(1) + '</text>';
+            } else {
+                svg += '<text x="' + (padL + 6) + '" y="' + (y + 3.5) + '" font-size="10" fill="currentColor" opacity="0.5" font-family="monospace">timeout</text>';
+            }
+            svg += '</g>';
+        });
+        svg += '</svg>';
+        wrap.innerHTML = svg;
+        wrap.querySelectorAll('.mtr-svg-hop[data-hop-idx]').forEach(el => {
+            el.addEventListener('click', () => selectHop(Number(el.dataset.hopIdx)));
+        });
+    }
+
+    function renderHistoryChart() {
+        const wrap = document.getElementById('mtr-history-chart');
+        if (!wrap) return;
+        const pts = (currentSnapshots || []).slice(0, 30).reverse();
+        if (!pts.length) {
+            wrap.innerHTML = '<div style="padding:28px;text-align:center;opacity:0.65;font-size:12px;">No snapshots yet.</div>';
+            return;
+        }
+
+        const W = 520, H = 175, padL = 44, padR = 16, padT = 16, padB = 26;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        const maxRtt = Math.max(...pts.map(p => Math.max(Number(p.worst_rtt || 0), Number(p.avg_rtt || 0))), 10) * 1.15;
+
+        const xAt = (i) => pts.length === 1 ? (padL + plotW / 2) : (padL + (i / (pts.length - 1)) * plotW);
+        const yAt = (ms) => padT + plotH * (1 - Math.min(1, Number(ms || 0) / maxRtt));
+
+        let svg = '<svg class="mtr-chart-svg" viewBox="0 0 ' + W + ' ' + H + '">';
+        // Horizontal grid
+        [0, 0.5, 1].forEach(frac => {
+            const y = padT + plotH * (1 - frac);
+            const val = (maxRtt * frac).toFixed(maxRtt >= 20 ? 0 : 1);
+            svg += '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="rgba(128,128,128,0.2)" stroke-dasharray="2,3" />';
+            svg += '<text x="' + (padL - 6) + '" y="' + (y + 3.5).toFixed(1) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + val + 'ms</text>';
+        });
+
+        // Loss bars (red bars at bottom proportional to loss %)
+        pts.forEach((p, i) => {
+            const loss = Number(p.end_to_end_loss || 0);
+            if (loss > 0) {
+                const bh = Math.max(4, (Math.min(100, loss) / 100) * plotH * 0.5);
+                const x = xAt(i);
+                svg += '<rect x="' + (x - 4).toFixed(1) + '" y="' + (padT + plotH - bh).toFixed(1) + '" width="8" height="' + bh.toFixed(1) + '" fill="rgba(217,83,79,0.55)" rx="1" />';
+            }
+        });
+
+        if (pts.length >= 2) {
+            // Smoke area between Avg RTT and Worst RTT
+            let poly = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.worst_rtt || p.avg_rtt).toFixed(1)).join(' ');
+            poly += ' ' + pts.slice().reverse().map((p, ri) => xAt(pts.length - 1 - ri).toFixed(1) + ',' + yAt(p.avg_rtt).toFixed(1)).join(' ');
+            svg += '<polygon points="' + poly + '" fill="rgba(51,122,183,0.16)" />';
+
+            // Worst RTT dashed line
+            const wrstPts = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.worst_rtt || p.avg_rtt).toFixed(1)).join(' ');
+            svg += '<polyline fill="none" stroke="rgba(51,122,183,0.45)" stroke-width="1.2" stroke-dasharray="4,3" points="' + wrstPts + '" />';
+
+            // Avg RTT solid line
+            const avgPts = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.avg_rtt).toFixed(1)).join(' ');
+            svg += '<polyline fill="none" stroke="#337ab7" stroke-width="2" points="' + avgPts + '" />';
+        }
+
+        // Clickable points
+        pts.forEach((p, i) => {
+            const x = xAt(i), y = yAt(p.avg_rtt);
+            const active = currentSnapshotId && Number(currentSnapshotId) === Number(p.id);
+            const col = Number(p.end_to_end_loss || 0) > 0 ? '#d9534f' : (Number(p.is_baseline) === 1 ? '#5cb85c' : '#337ab7');
+            svg += '<circle class="mtr-hist-pt" data-snap-id="' + esc(p.id) + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (active ? '5.5' : '3.8') + '" fill="' + col + '" stroke="' + (active ? '#fff' : 'none') + '" stroke-width="1.5" style="cursor:pointer;">' +
+                '<title>#' + esc(p.id) + ' (' + esc(String(p.created_at || '').slice(0, 16)) + ') — Avg: ' + Number(p.avg_rtt || 0).toFixed(1) + 'ms | Worst: ' + Number(p.worst_rtt || 0).toFixed(1) + 'ms | Loss: ' + Number(p.end_to_end_loss || 0).toFixed(1) + '%</title></circle>';
+        });
+
+        // X axis first & last timestamps
+        svg += '<text x="' + padL + '" y="' + (H - 6) + '" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(pts[0].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+        if (pts.length > 1) {
+            svg += '<text x="' + (W - padR) + '" y="' + (H - 6) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(pts[pts.length - 1].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+        }
+        svg += '</svg>';
+
+        wrap.innerHTML = svg + (pts.length < 2 ? '<div style="font-size:11px;opacity:0.65;text-align:center;margin-top:2px;">Run more traces or enable Scheduled Captures to build the historical trend.</div>' : '');
+        wrap.querySelectorAll('.mtr-hist-pt[data-snap-id]').forEach(el => {
+            el.addEventListener('click', async () => {
+                const res = await fetch(snapshotsUrl + '/' + el.dataset.snapId, { headers: { 'Accept': 'application/json' } });
+                const data = await res.json();
+                if (data.ok && data.snapshot) {
+                    renderTrace(data.snapshot.payload, data.snapshot.id);
+                }
+            });
+        });
     }
 
     function renderPathAndInspector() {
@@ -389,6 +547,7 @@
         document.getElementById('mtr-error-box').style.display = 'none';
         document.getElementById('mtr-kpis').style.display = 'grid';
         document.getElementById('mtr-path-card').style.display = 'block';
+        document.getElementById('mtr-charts-grid').style.display = 'grid';
         document.getElementById('mtr-result-panel').style.display = 'block';
 
         const pill = document.getElementById('mtr-status-pill');
@@ -423,8 +582,10 @@
         }
 
         renderPathAndInspector();
+        renderHopRangeChart();
         renderTable();
         renderSnapshotsTable(currentSnapshots);
+        renderHistoryChart();
     }
 
     function populateDiffSelects(list) {
@@ -498,7 +659,10 @@
     async function refreshSnapshots() {
         const res = await fetch(snapshotsUrl, { headers: { 'Accept': 'application/json' } });
         const data = await res.json();
-        if (data.ok) renderSnapshotsTable(data.snapshots || []);
+        if (data.ok) {
+            renderSnapshotsTable(data.snapshots || []);
+            renderHistoryChart();
+        }
     }
 
     async function executeRun(asBaseline) {

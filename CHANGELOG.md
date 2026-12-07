@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0 — Per-Hop Latency Range & Historical Trend Charts
+- Added a pure-SVG **Per-Hop Latency Range (`Best — ● Avg — Worst`)** whisker chart on the device MTR tab with hover tooltips and click-to-inspect hop selection.
+- Added a Smokeping-style **Historical RTT & Packet Loss Trend** chart plotting Avg RTT, Worst RTT shaded band, and Loss % bars across saved snapshots — clicking any point loads that snapshot.
+
 ## 0.8.2 — Offline / Air-Gapped Remote Poller Install Script
 - Replaced `curl` GitHub downloads in the Settings UI Install Guide with a self-contained inline `cat <<'EOF'` script embedding the exact installed `probe/mtr-probe.py` and `deploy/librenms-mtr-probe.service` files (zero internet access required on remote pollers).
 
