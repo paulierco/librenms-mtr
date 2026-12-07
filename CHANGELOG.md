@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1 — Fix Installation Docs for LibreNMS `lnms plugin:add`
+- Updated `README.md` installation instructions to use `composer config --global` + `./lnms plugin:add` (avoiding LibreNMS's `ComposerHelper::preUpdate` block on `composer update`).
+
 ## 0.2.0 — Native In-UI Plugin Settings
 - Added native LibreNMS `SettingsHook` (`MtrSettingsHook`) so all settings render directly inside **Overview → Plugins → Plugin Admin → `mtr` → Settings**.
 - Added dedicated **Overview → Plugins → LibreNMS-MTR Settings** menu entry (`MtrSettingsMenu`).

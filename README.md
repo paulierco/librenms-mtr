@@ -37,31 +37,25 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 
 ## Installation (LibreNMS Server)
 
-Add the repository to `/opt/librenms/composer.local.json`:
-
-```json
-{
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/paulierco/librenms-mtr"
-        }
-    ],
-    "require": {
-        "community/librenms-mtr": "^0.1"
-    }
-}
-```
-
-Install and enable the plugin:
+Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update` directly, as LibreNMS blocks it via `ComposerHelper::preUpdate`):
 
 ```bash
 cd /opt/librenms
-composer update community/librenms-mtr
-lnms plugin:enable mtr
+composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
+./lnms plugin:add community/librenms-mtr 0.2.1
+./lnms plugin:enable mtr
+php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```
 
-Configure settings under **Plugins → MTR — Path Diagnostics → Settings**.
+To upgrade later to a newer release:
+
+```bash
+cd /opt/librenms
+./lnms plugin:add community/librenms-mtr <new-version>
+php artisan config:clear && php artisan view:clear && php artisan route:clear
+```
+
+Then configure everything directly in LibreNMS under **Overview → Plugins → LibreNMS-MTR Settings** (or **Overview → Plugins → Plugin Admin → `mtr` → Settings**).
 
 ---
 
