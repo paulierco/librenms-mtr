@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0 — One-Click Remote Poller Install via SSH
+- Added **Remote SSH Install** (`fa-rocket`) directly inside **Remote Poller Vantages** in Settings (`RemoteProbeInstaller` + `POST /plugin/mtr/settings/install-vantage`).
+- Connects over OpenSSH (zero extra PHP extensions or `sshpass`), deploys `mtr-probe.py` + `librenms-mtr-probe.service` via base64, generates a fresh 64-char HMAC secret, starts & verifies `/health`, and optionally auto-registers the new poller in LibreNMS Settings (SSH password is never stored).
+
 ## 1.0.0 — Multi-Location (Multi-Vantage) MTR Matrix
 - Added **parallel multi-location execution** (`MtrRunner::runMulti()` using `curl_multi`) so a device can be probed simultaneously from multiple colocations / DCs / remote pollers (`★ All Enabled Locations` or a custom selection).
 - Added **per-device pinned locations** (`Locations` picker + `Pin for This Device` on the device MTR tab, stored in `plugins.settings`).

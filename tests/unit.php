@@ -7,10 +7,12 @@ require_once __DIR__.'/../src/Services/MtrRunner.php';
 require_once __DIR__.'/../src/Services/HopEnricher.php';
 require_once __DIR__.'/../src/Services/SnapshotStore.php';
 require_once __DIR__.'/../src/Services/MtrDataService.php';
+require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 
@@ -212,5 +214,17 @@ $devStrip = $store->listLatestByVantageForDevice(104);
 ok(count($devStrip) === 2, 'returns latest summary per vantage for device strip');
 ok(SettingsStore::normalizeScheduleVantageMode('ALL') === 'all', 'normalizes schedule_vantage_mode');
 ok(SettingsStore::normalizeScheduleVantageMode('bogus') === 'auto', 'falls back invalid schedule_vantage_mode to auto');
+
+// 14. RemoteProbeInstaller validation & script builder
+ok(RemoteProbeInstaller::validateUsername('librenms') === 'librenms', 'accepts valid SSH username');
+$badUserThrew = false;
+try {
+    RemoteProbeInstaller::validateUsername('root; id');
+} catch (RuntimeException) {
+    $badUserThrew = true;
+}
+ok($badUserThrew, 'rejects unsafe SSH username');
+$remScript = RemoteProbeInstaller::buildRemoteScript('#!/usr/bin/env python3', '[Unit]', 'testsecret123', 8765, true, 'pw');
+ok(str_contains($remScript, 'MTR_PROBE_INSTALL_OK') && str_contains($remScript, 'sudo -S') && str_contains($remScript, 'testsecret123'), 'builds remote SSH install script with base64 payloads and sudo');
 
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -12,7 +12,9 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
+use RuntimeException;
 
 final class MtrSettingsController extends Controller
 {
@@ -137,6 +139,55 @@ final class MtrSettingsController extends Controller
         $res = $runner->testRemoteVantage($url, $secret, $verifySsl);
 
         return response()->json($res, $res['ok'] ? 200 : 422);
+    }
+
+    public function installVantage(Request $request, RemoteProbeInstaller $installer): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        $this->authorizeAdmin($request);
+
+        $host = trim((string) $request->input('host', ''));
+        $sshUser = trim((string) $request->input('ssh_user', ''));
+        $sshPass = (string) $request->input('ssh_password', '');
+        $sshPort = (int) $request->input('ssh_port', 22);
+        $probePort = (int) $request->input('probe_port', 8765);
+        $displayName = trim((string) $request->input('display_name', '')) ?: $host;
+        $vantageId = trim((string) $request->input('vantage_id', '')) ?: $displayName;
+        $pollerGroup = $request->input('poller_group');
+        $autoRegister = $request->has('auto_register') ? $request->boolean('auto_register') : true;
+
+        try {
+            $res = $installer->install($host, $sshUser, $sshPass, $sshPort, $probePort);
+        } catch (RuntimeException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        }
+
+        $registered = false;
+        if ($res['ok'] && $autoRegister) {
+            $all = SettingsStore::all(true);
+            $vantages = (array) ($all['vantages'] ?? []);
+            $normId = strtolower(trim((string) preg_replace('/[^a-z0-9_-]/i', '-', $vantageId), '-')) ?: 'poller-'.substr(md5($host), 0, 6);
+            $vantages = array_values(array_filter($vantages, static fn (array $v): bool => ($v['id'] ?? '') !== $normId));
+            $vantages[] = [
+                'id' => $normId,
+                'name' => $displayName,
+                'url' => $res['url'],
+                'secret' => $res['secret'],
+                'poller_group' => ($pollerGroup !== null && $pollerGroup !== '' && is_numeric($pollerGroup)) ? (int) $pollerGroup : null,
+                'verify_ssl' => false,
+                'enabled' => true,
+            ];
+            $all['vantages'] = $vantages;
+            $registered = SettingsStore::save($all);
+        }
+
+        return response()->json([
+            'ok' => $res['ok'],
+            'url' => $res['url'],
+            'registered' => $registered,
+            'output' => $res['output'],
+            'error' => $res['error'] ?? null,
+        ], $res['ok'] ? 200 : 422);
     }
 
     private function authorizeAdmin(Request $request): void

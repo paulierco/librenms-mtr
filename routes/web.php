@@ -73,6 +73,9 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
 
     Route::post('/settings/test-vantage', [MtrSettingsController::class, 'testVantage'])
         ->name('settings.test_vantage');
+
+    Route::post('/settings/install-vantage', [MtrSettingsController::class, 'installVantage'])
+        ->name('settings.install_vantage');
 });
 
 // Stateless Alert Transport / n8n webhook (authenticated by X-Mtr-Webhook-Secret or Bearer token)

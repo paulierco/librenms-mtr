@@ -15,6 +15,7 @@
 <div class="mtr-settings-wrap" id="mtr-settings-root"
      data-test-url="{{ route('mtr_plugin.settings.test') }}"
      data-test-vantage-url="{{ route('mtr_plugin.settings.test_vantage') }}"
+     data-install-vantage-url="{{ route('mtr_plugin.settings.install_vantage') }}"
      data-csrf="{{ csrf_token() }}"
      style="max-width: 1080px;">
 
@@ -253,11 +254,59 @@
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Remote Poller Vantages (<code>probe/mtr-probe.py</code>)</strong>
                 <div style="display: flex; gap: 6px;">
+                    <button type="button" id="mtr-toggle-ssh-install" class="btn btn-xs btn-primary"><i class="fa fa-rocket"></i> Remote SSH Install</button>
                     <button type="button" id="mtr-toggle-probe-help" class="btn btn-xs btn-default"><i class="fa fa-book"></i> Install Guide</button>
                     <button type="button" id="mtr-add-vantage-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add Remote Poller</button>
                 </div>
             </div>
             <div class="panel-body">
+                <div id="mtr-ssh-install-box" style="display: none; margin-bottom: 14px; padding: 12px 14px; border: 1px solid rgba(51,122,183,0.4); border-radius: 6px; background: rgba(51,122,183,0.05); font-size: 12px;">
+                    <div style="margin-bottom: 8px;">
+                        <strong><i class="fa fa-rocket"></i> One-Click Remote Poller Install via SSH</strong>
+                        <div style="opacity: 0.8; font-size: 11px;">Deploys <code>mtr-probe.py</code> + systemd service, generates a shared HMAC secret, starts port <code>8765</code>, and auto-registers the poller. Assumes <code>mtr-tiny</code>/<code>mtr</code> and <code>python3</code> are installed. SSH password is never stored.</div>
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-3 form-group" style="margin-bottom: 8px;">
+                            <label>Remote Host / IP</label>
+                            <input type="text" id="ssh-host" class="form-control input-sm" placeholder="10.42.0.5 or poller-lon.corp">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 8px;">
+                            <label>SSH Port</label>
+                            <input type="number" id="ssh-port" class="form-control input-sm" value="22" min="1" max="65535">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 8px;">
+                            <label>SSH User</label>
+                            <input type="text" id="ssh-user" class="form-control input-sm" placeholder="librenms or root">
+                        </div>
+                        <div class="col-sm-3 form-group" style="margin-bottom: 8px;">
+                            <label>SSH / sudo Password</label>
+                            <input type="password" id="ssh-pass" class="form-control input-sm" autocomplete="new-password" placeholder="Never stored">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 8px;">
+                            <label>Probe Port</label>
+                            <input type="number" id="ssh-probe-port" class="form-control input-sm" value="8765" min="1024" max="65535">
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-3 form-group" style="margin-bottom: 8px;">
+                            <label>Display Name</label>
+                            <input type="text" id="ssh-display-name" class="form-control input-sm" placeholder="Frankfurt Poller">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 8px;">
+                            <label>Vantage ID</label>
+                            <input type="text" id="ssh-vantage-id" class="form-control input-sm" placeholder="fra-01">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 8px;">
+                            <label>Poller Group (opt)</label>
+                            <input type="number" id="ssh-poller-group" class="form-control input-sm" min="0" placeholder="e.g. 2">
+                        </div>
+                        <div class="col-sm-5 form-group" style="padding-top: 22px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                            <label class="checkbox-inline" style="margin: 0;"><input type="checkbox" id="ssh-auto-reg" checked> Auto-register poller</label>
+                            <button type="button" id="mtr-ssh-install-btn" class="btn btn-primary btn-sm"><i class="fa fa-rocket"></i> Install &amp; Start Probe</button>
+                        </div>
+                    </div>
+                    <div id="mtr-ssh-install-status" style="display: none; margin-top: 6px;"></div>
+                </div>
                 <div id="mtr-probe-help-box" style="display: none; margin-bottom: 12px; padding: 10px 12px; border: 1px solid rgba(128,128,128,0.28); border-radius: 5px; background: rgba(128,128,128,0.05); font-size: 12px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                         <strong><i class="fa fa-terminal"></i> Deploy <code>mtr-probe.py</code> on a Remote LibreNMS Poller (Offline / Air-Gapped)</strong>
@@ -502,6 +551,69 @@
     if (helpBtn && helpBox) {
         helpBtn.addEventListener('click', () => {
             helpBox.style.display = helpBox.style.display === 'none' ? 'block' : 'none';
+        });
+    }
+
+    const sshToggle = document.getElementById('mtr-toggle-ssh-install');
+    const sshBox = document.getElementById('mtr-ssh-install-box');
+    if (sshToggle && sshBox) {
+        sshToggle.addEventListener('click', () => {
+            sshBox.style.display = sshBox.style.display === 'none' ? 'block' : 'none';
+        });
+    }
+
+    const sshBtn = document.getElementById('mtr-ssh-install-btn');
+    const sshStatus = document.getElementById('mtr-ssh-install-status');
+    if (sshBtn && sshStatus) {
+        sshBtn.addEventListener('click', async () => {
+            const host = (document.getElementById('ssh-host')?.value || '').trim();
+            const user = (document.getElementById('ssh-user')?.value || '').trim();
+            const pass = document.getElementById('ssh-pass')?.value || '';
+            if (!host || !user || !pass) {
+                sshStatus.style.display = 'block';
+                sshStatus.innerHTML = '<div class="alert alert-warning" style="margin:0;padding:8px 10px;">Enter Remote Host, SSH User, and SSH Password.</div>';
+                return;
+            }
+            sshBtn.disabled = true;
+            sshBtn.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Installing via SSH...';
+            sshStatus.style.display = 'block';
+            sshStatus.innerHTML = '<div class="alert alert-info" style="margin:0;padding:8px 10px;">Connecting to ' + host + ' via SSH and deploying mtr-probe.py...</div>';
+
+            try {
+                const res = await fetch(root.dataset.installVantageUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': root.dataset.csrf },
+                    body: JSON.stringify({
+                        host: host,
+                        ssh_port: Number(document.getElementById('ssh-port')?.value || 22),
+                        ssh_user: user,
+                        ssh_password: pass,
+                        probe_port: Number(document.getElementById('ssh-probe-port')?.value || 8765),
+                        display_name: (document.getElementById('ssh-display-name')?.value || '').trim(),
+                        vantage_id: (document.getElementById('ssh-vantage-id')?.value || '').trim(),
+                        poller_group: (document.getElementById('ssh-poller-group')?.value || '').trim(),
+                        auto_register: !!document.getElementById('ssh-auto-reg')?.checked
+                    })
+                });
+                const data = await res.json();
+                document.getElementById('ssh-pass').value = '';
+                const safeOut = String(data.output || data.error || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+                if (res.ok && data.ok) {
+                    sshStatus.innerHTML = '<div class="alert alert-success" style="margin:0;padding:8px 10px;"><strong>Installed &amp; Running!</strong> Endpoint: <code>' + String(data.url || '') + '</code>' +
+                        (data.registered ? ' — Auto-registered in Remote Poller Vantages. Reloading...' : '') +
+                        '<pre style="margin:6px 0 0 0;font-size:11px;max-height:140px;overflow:auto;">' + safeOut + '</pre></div>';
+                    if (data.registered) {
+                        setTimeout(() => window.location.reload(), 1200);
+                    }
+                } else {
+                    sshStatus.innerHTML = '<div class="alert alert-danger" style="margin:0;padding:8px 10px;"><strong>Installation failed:</strong><pre style="margin:6px 0 0 0;font-size:11px;max-height:160px;overflow:auto;">' + safeOut + '</pre></div>';
+                }
+            } catch (e) {
+                sshStatus.innerHTML = '<div class="alert alert-danger" style="margin:0;padding:8px 10px;">Request failed: ' + String(e.message || e) + '</div>';
+            } finally {
+                sshBtn.disabled = false;
+                sshBtn.innerHTML = '<i class="fa fa-rocket"></i> Install &amp; Start Probe';
+            }
         });
     }
     const copyProbeBtn = document.getElementById('mtr-copy-probe-cmd');
