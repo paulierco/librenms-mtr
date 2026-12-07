@@ -525,13 +525,21 @@ final class SnapshotStore
     /**
      * Build a 7d / 30d / 90d SLA & ISP Escalation report grouped by (device, vantage).
      *
+     * @param array<int, int>|null $deviceIds Optional allowlist of LibreNMS device IDs (e.g., from a Device Group)
      * @return array<int, array<string, mixed>>
      */
-    public function buildSlaReport(int $days = 7, ?string $vantageId = null): array
-    {
+    public function buildSlaReport(
+        int $days = 7,
+        ?string $vantageId = null,
+        ?array $deviceIds = null,
+        ?string $search = null,
+        bool $onlyExternal = false
+    ): array {
         $windowDays = max(1, min(365, $days));
         $cutoff = gmdate('c', time() - ($windowDays * 86400));
-        $recent = $this->listRecent(200, null, null);
+        $recent = $this->listRecent(500, null, null);
+        $needle = strtolower(trim((string) ($search ?? '')));
+        $devIdSet = $deviceIds !== null ? array_flip(array_map('intval', $deviceIds)) : null;
 
         $buckets = [];
         foreach (array_reverse($recent) as $r) {
@@ -544,7 +552,25 @@ final class SnapshotStore
             }
 
             $devId = $r['device_id'] ?? null;
-            $key = (($devId !== null && $devId !== '') ? 'dev:'.((int) $devId) : 'tgt:'.((string) ($r['target'] ?? ''))).'|v:'.$vid;
+            $hasDevId = ($devId !== null && $devId !== '');
+            if ($onlyExternal) {
+                if ($hasDevId) {
+                    continue;
+                }
+            } elseif ($devIdSet !== null) {
+                if (! $hasDevId || ! isset($devIdSet[(int) $devId])) {
+                    continue;
+                }
+            }
+
+            if ($needle !== '') {
+                $hay = strtolower((string) ($r['device_hostname'] ?? '').' '.(string) ($r['target'] ?? ''));
+                if (! str_contains($hay, $needle)) {
+                    continue;
+                }
+            }
+
+            $key = ($hasDevId ? 'dev:'.((int) $devId) : 'tgt:'.((string) ($r['target'] ?? ''))).'|v:'.$vid;
 
             if (! isset($buckets[$key])) {
                 $buckets[$key] = [

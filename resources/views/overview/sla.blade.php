@@ -7,33 +7,62 @@
 @media print { .mtr-no-print { display: none !important; } }
 </style>
 <div class="container-fluid" style="margin-top: 10px;">
+    @php
+        $slaBaseParams = [
+            'vantage' => $vantageFilter,
+            'group' => $groupFilter ?? '',
+            'q' => $search ?? '',
+        ];
+        $hasFilters = ! empty($vantageFilter) || ! empty($groupFilter) || ! empty($search);
+    @endphp
+
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
         <div>
             <h3 style="margin: 0;"><i class="fa fa-bar-chart"></i> MTR — SLA &amp; ISP Escalation Report ({{ $days }} Days)</h3>
-            <small style="opacity: 0.75;">Aggregated availability, P95/P99 latency, packet loss, and BGP/ISP path-change counts per device and location.</small>
+            <small style="opacity: 0.75;">
+                Aggregated availability, P95/P99 latency, packet loss, and BGP/ISP path-change counts per device and location.
+                @if (! empty($groupFilter))
+                    · <strong>Group:</strong> {{ $groupFilter === '__external__' ? 'External / SaaS Targets' : $groupFilter }}
+                @endif
+                @if (! empty($search))
+                    · <strong>Filter:</strong> "{{ $search }}"
+                @endif
+            </small>
         </div>
-        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;" class="mtr-no-print">
             <a href="{{ route('mtr_plugin.overview') }}" class="btn btn-default btn-sm"><i class="fa fa-arrow-left"></i> Fleet Overview</a>
-            <a href="{{ route('mtr_plugin.sla.export', ['days' => $days, 'vantage' => $vantageFilter]) }}" class="btn btn-default btn-sm"><i class="fa fa-download"></i> Export CSV</a>
+            <a href="{{ route('mtr_plugin.sla.export', array_merge(['days' => $days], $slaBaseParams)) }}" class="btn btn-default btn-sm"><i class="fa fa-download"></i> Export CSV</a>
             <button type="button" onclick="window.print()" class="btn btn-default btn-sm"><i class="fa fa-file-pdf-o"></i> Print / PDF</button>
         </div>
     </div>
 
     <div class="panel panel-default">
-        <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <div class="panel-heading mtr-no-print" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
             <div class="btn-group btn-group-xs">
                 @foreach ([1 => '24 Hours', 7 => '7 Days', 30 => '30 Days', 90 => '90 Days'] as $d => $label)
-                    <a href="{{ route('mtr_plugin.sla', ['days' => $d, 'vantage' => $vantageFilter]) }}" class="btn btn-default {{ (int) $days === $d ? 'active' : '' }}">{{ $label }}</a>
+                    <a href="{{ route('mtr_plugin.sla', array_merge(['days' => $d], $slaBaseParams)) }}" class="btn btn-default {{ (int) $days === $d ? 'active' : '' }}">{{ $label }}</a>
                 @endforeach
             </div>
-            <form method="GET" action="{{ route('mtr_plugin.sla') }}" class="form-inline" style="margin: 0;">
+            <form method="GET" action="{{ route('mtr_plugin.sla') }}" class="form-inline" style="margin: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
                 <input type="hidden" name="days" value="{{ $days }}">
+                <input type="text" name="q" value="{{ $search ?? '' }}" class="form-control input-sm" placeholder="Filter device / IP..." style="width: 170px;">
+                <select name="group" class="form-control input-sm" onchange="this.form.submit()">
+                    <option value="">All Device Groups</option>
+                    <option value="__external__" {{ ($groupFilter ?? '') === '__external__' ? 'selected' : '' }}>★ External / SaaS Targets</option>
+                    @foreach (($groups ?? []) as $g)
+                        <option value="{{ $g['name'] }}" {{ ($groupFilter ?? '') === $g['name'] ? 'selected' : '' }}>{{ $g['name'] }}</option>
+                    @endforeach
+                </select>
                 <select name="vantage" class="form-control input-sm" onchange="this.form.submit()">
                     <option value="">All Locations</option>
                     @foreach ($vantages as $v)
                         <option value="{{ $v['id'] }}" {{ ($vantageFilter ?? '') === $v['id'] ? 'selected' : '' }}>{{ $v['name'] }}</option>
                     @endforeach
                 </select>
+                <button type="submit" class="btn btn-default btn-sm" title="Apply filter"><i class="fa fa-search"></i></button>
+                @if ($hasFilters)
+                    <a href="{{ route('mtr_plugin.sla', ['days' => $days]) }}" class="btn btn-default btn-sm" title="Clear filters"><i class="fa fa-times"></i></a>
+                @endif
             </form>
         </div>
 

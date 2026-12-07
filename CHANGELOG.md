@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.1 — SLA Report Device Group & Device Name Filtering
+- Added **Device Group** dropdown (including **★ External / SaaS Targets**) and **Device / IP search** filter to the **SLA & ISP Escalation Report** (`/plugin/mtr/sla`), preserved across time windows (`24h / 7d / 30d / 90d`), **Print / PDF**, and **Export CSV**.
+
 ## 1.7.0 — External Target Detail Workspace
 - Added dedicated **External Target Detail Page** (`/plugin/mtr/target?target=...&label=...`) giving non-LibreNMS External / SaaS / Cloud targets (`Microsoft 365`, `1.1.1.1`, etc.) the full interactive MTR workspace: Multi-Vantage Summary Strip, Interactive Hop Path + Inspector, Per-Hop Latency Range Whisker Chart, Historical RTT & Loss Trend, Combined Multi-Vantage Path Topology, Hop × Time Heatmap with Path Change detection, Live Auto-Refresh, Packet Size/IPv4/IPv6 selectors, Copy Work Note / PNG / PDF / CSV / JSON exports, and Snapshot Diffing.
 - Made External target names (and Fleet Matrix cells) clickable links across the **Fleet Overview**, **SLA Report**, **Dashboard Widget**, and **Ad-Hoc Path Trace** results.

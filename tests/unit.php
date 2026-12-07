@@ -296,4 +296,12 @@ ok(count($extVantages) === 2, 'lists latest snapshot per vantage for an external
 $extAnalytics = $store->targetAnalytics('1.1.1.1', 'local', 20);
 ok(count($extAnalytics['vantage_traces']) === 2 && count($extAnalytics['heatmap_runs']) === 2 && $extAnalytics['path_changes'] === 1, 'builds external target analytics for topology graph and hop heatmap');
 
+// 21. SLA Report filtering by Device Group (device IDs), Device/Target search, and External-only
+$slaExtOnly = $store->buildSlaReport(30, null, null, null, true);
+ok(count($slaExtOnly) >= 2 && empty($slaExtOnly[0]['device_id']), 'filters SLA report to external targets only');
+$slaSearch = $store->buildSlaReport(30, null, null, 'cloudflare', false);
+ok(count($slaSearch) === 2 && $slaSearch[0]['target'] === '1.1.1.1', 'filters SLA report by device/target search string');
+$slaGroup = $store->buildSlaReport(30, null, [104], null, false);
+ok(count($slaGroup) === 1 && (int) $slaGroup[0]['device_id'] === 104, 'filters SLA report by device group IDs');
+
 echo "\nAll {$passed} unit assertions passed.\n";

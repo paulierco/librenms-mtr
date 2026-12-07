@@ -571,6 +571,32 @@ final class SettingsStore
     }
 
     /**
+     * Resolve LibreNMS device IDs belonging to a Device Group (by exact name or numeric ID).
+     *
+     * @return array<int, int>
+     */
+    public static function deviceIdsForGroup(string $group): array
+    {
+        $clean = trim($group);
+        if ($clean === '' || ! class_exists(DB::class)) {
+            return [];
+        }
+        try {
+            $q = DB::table('device_group_device')
+                ->join('device_groups', 'device_groups.id', '=', 'device_group_device.device_group_id');
+            if (ctype_digit($clean)) {
+                $q->where('device_groups.id', (int) $clean);
+            } else {
+                $q->where('device_groups.name', $clean);
+            }
+
+            return array_values(array_map('intval', $q->pluck('device_group_device.device_id')->all()));
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    /**
      * Fetch active LibreNMS devices for the Settings UI picker.
      *
      * @return array<int, array{device_id: int, hostname: string, label: string}>

@@ -204,13 +204,23 @@ final class MtrOverviewController extends Controller
 
         $days = in_array((int) $request->query('days', 7), [1, 7, 30, 90], true) ? (int) $request->query('days', 7) : 7;
         $vantageFilter = trim((string) $request->query('vantage', '')) ?: null;
+        $groupFilter = trim((string) $request->query('group', ''));
+        $search = trim((string) $request->query('q', ''));
         $settings = SettingsStore::all();
+
+        $onlyExternal = ($groupFilter === '__external__');
+        $groupDeviceIds = ($groupFilter !== '' && ! $onlyExternal)
+            ? SettingsStore::deviceIdsForGroup($groupFilter)
+            : null;
 
         return view('mtr::overview.sla', [
             'days' => $days,
             'vantageFilter' => $vantageFilter,
+            'groupFilter' => $groupFilter,
+            'search' => $search,
+            'groups' => SettingsStore::availableDeviceGroups(),
             'vantages' => $service->availableVantages($settings),
-            'rows' => $service->snapshotStore()->buildSlaReport($days, $vantageFilter),
+            'rows' => $service->snapshotStore()->buildSlaReport($days, $vantageFilter, $groupDeviceIds, $search !== '' ? $search : null, $onlyExternal),
             'isAdmin' => SettingsStore::isAdminUser($request->user()),
         ]);
     }
@@ -242,7 +252,13 @@ final class MtrOverviewController extends Controller
 
         $days = in_array((int) $request->query('days', 7), [1, 7, 30, 90], true) ? (int) $request->query('days', 7) : 7;
         $vantageFilter = trim((string) $request->query('vantage', '')) ?: null;
-        $rows = $service->snapshotStore()->buildSlaReport($days, $vantageFilter);
+        $groupFilter = trim((string) $request->query('group', ''));
+        $search = trim((string) $request->query('q', ''));
+        $onlyExternal = ($groupFilter === '__external__');
+        $groupDeviceIds = ($groupFilter !== '' && ! $onlyExternal)
+            ? SettingsStore::deviceIdsForGroup($groupFilter)
+            : null;
+        $rows = $service->snapshotStore()->buildSlaReport($days, $vantageFilter, $groupDeviceIds, $search !== '' ? $search : null, $onlyExternal);
 
         return response()->streamDownload(static function () use ($rows): void {
             $out = fopen('php://output', 'w');
