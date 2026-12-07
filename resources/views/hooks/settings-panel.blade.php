@@ -316,6 +316,16 @@
                     <small style="opacity: 0.85;">
                         <strong>Next:</strong> Allow TCP port <code>8765</code> only from this LibreNMS server, click <strong>+ Add Remote Poller</strong> above, paste the URL (<code>http://&lt;poller-ip&gt;:8765</code>) and secret, set an optional <strong>Grp</strong> (LibreNMS Poller Group ID) for auto-selection, click <i class="fa fa-plug"></i> to test, then <strong>Save Settings</strong>.
                     </small>
+                    <div style="margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(128,128,128,0.22);">
+                        <strong><i class="fa fa-lightbulb-o"></i> MTR Cadence Best Practices (avoid router CoPP rate-limiting)</strong>
+                        <ul style="margin: 4px 0 0 0; padding-left: 18px; opacity: 0.9;">
+                            <li><strong>Never run continuously across all switches:</strong> TTL-expired probes hit intermediate router control-plane CPUs and cause false ICMP rate-limit loss.</li>
+                            <li><strong>Alert-Triggered (20 pkts):</strong> Wire LibreNMS Alert Transport / n8n to <code>POST /plugin/mtr/webhook/alert</code> for High Latency / Down / BGP alerts — zero idle load, captures the broken path live.</li>
+                            <li><strong>Critical WAN / Colocations (Every 1–6 hours, 10 pkts):</strong> Target 1 representative WAN/edge router per site or colocation to build clean historical trends &amp; Fleet Leaderboards.</li>
+                            <li><strong>Daily Baselines (Once a day at 06:00 UTC, 10–20 pkts, pinned):</strong> Gives a clean "known-good" reference to diff against afternoon outages.</li>
+                            <li><strong>Protocol tip:</strong> Use <code>ICMP</code> by default; switch to <code>TCP 443/22</code> when firewalls drop ICMP or to test application ECMP paths.</li>
+                        </ul>
+                    </div>
                 </div>
                 <p class="help-block" style="margin-top: 0;">Run <code>probe/mtr-probe.py</code> on each remote LibreNMS poller (port <code>8765</code>) and register it below. Set an optional <strong>Poller Grp</strong> ID to auto-select that poller for devices in that LibreNMS Poller Group.</p>
                 <div id="mtr-vantages-container">

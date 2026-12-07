@@ -42,7 +42,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 1.1.1
+./lnms plugin:add community/librenms-mtr 1.1.2
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```
@@ -133,10 +133,23 @@ You can also run batch captures manually or from your own cron via Artisan:
 ```bash
 cd /opt/librenms
 php artisan mtr:capture --group="WAN" --baseline
+php artisan mtr:capture --group="WAN" --all-vantages --baseline
 php artisan mtr:capture --device=104 --device=core-rtr-01 --count=20
 php artisan mtr:capture --poller-group=2 --protocol=tcp
 php artisan mtr:capture --from-settings
 ```
+
+### MTR Cadence Best Practices
+
+Avoid running continuous MTR across every switch in the fleet — TTL-expired probes hit intermediate router control-plane CPUs (CoPP) and create false ICMP rate-limiting loss. Recommended 3-tier cadence:
+
+| Tier | Frequency | Scope | Cycles | Why |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Alert-Triggered** | Automatic on alert (`POST /plugin/mtr/webhook/alert`) | Any device with High Latency / Down / BGP alerts | 20 pkts | Zero idle load; captures the exact broken path during the outage. |
+| **2. Critical WAN / Colos** | **Every 1–6 hours** | 1 representative WAN/edge router per site or colocation | 10 pkts | Builds clean historical trends & Fleet Leaderboards without hitting router CoPP. |
+| **3. Daily Baseline** | **Once a day** (off-peak, e.g. `06:00 UTC`) | Key WAN / Core devices (pinned as Baseline) | 10–20 pkts | Provides a known-good reference to diff against afternoon outages. |
+
+- **Protocol tip:** Use `ICMP` by default; switch to `TCP` (`443` / `22`) when firewalls drop ICMP or when testing application ECMP forwarding paths.
 
 ---
 

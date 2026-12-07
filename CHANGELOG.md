@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.2 — MTR Best Practices in README & Settings UI
+- Added the 3-tier **MTR Cadence Best Practices** guide (alert-triggered, periodic WAN/colo, daily baselines, packet counts, and ICMP vs. TCP guidance) to both `README.md` and the **Install Guide** in Settings.
+
 ## 1.1.1 — Fix Remote SSH Install Stdin Collision & Label
 - Fixed `RemoteProbeInstaller` writing empty/masked systemd unit files when running via `sudo -S`: files are now staged in a temporary directory and installed via `sudo install` so `sudo -S` never collides with file stdin.
 - Renamed **Auto-register poller** checkbox to **Auto-register mtr-poller**.
