@@ -1,0 +1,15 @@
+parameters:
+    level: 5
+    paths:
+        - src/Analysis
+        - src/Contracts
+        - src/DTO
+        - src/Execution
+        - src/Services
+    treatPhpDocTypesAsCertain: false
+    reportUnmatchedIgnoredErrors: false
+    ignoreErrors:
+        - '#Class App\\(Models|Plugins|View)\\.+ not found#'
+        - '#Class Illuminate\\.+ not found#'
+        - '#Class LibreNMS\\Interfaces\\.+ not found#'
+        - '#Function (config|storage_path|base_path|route|url|response|abort_unless) not found#'

@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace LibreNMS\Plugins\Mtr\Services;
 
+use LibreNMS\Plugins\Mtr\Analysis\LatencyAnalyzer;
+use LibreNMS\Plugins\Mtr\Analysis\LossAnalyzer;
+use LibreNMS\Plugins\Mtr\Analysis\MtrOutputParser;
+use LibreNMS\Plugins\Mtr\Contracts\ErrorCode;
+use LibreNMS\Plugins\Mtr\Contracts\MtrException;
+use LibreNMS\Plugins\Mtr\Execution\ProbeClient;
 use RuntimeException;
 
 /**
@@ -147,7 +153,7 @@ final class MtrRunner
             'vantage_id' => $vantageId,
             'vantage_name' => $vantageName,
             'protocol' => $protocol,
-            'port' => $protocol === 'tcp' ? $tcpPort : null,
+            'port' => in_array($protocol, ['tcp', 'udp'], true) ? $tcpPort : null,
             'packet_size' => $packetSize,
             'ip_version' => $ipVersion,
             'tos' => $tos,
@@ -229,22 +235,10 @@ final class MtrRunner
             try {
                 self::validateRemoteVantagePolicy($vantage, $settings);
                 ProbeSecurityPolicy::assertTargetAllowed($validatedTarget, $vantage, $settings);
+                $headers = ProbeClient::buildSignedHeaders($body, $vantage, $settings, $requestUser);
             } catch (RuntimeException $e) {
                 $results[$vid] = ['ok' => false, 'vantage_id' => $vid, 'vantage_name' => $vantage['name'], 'error' => $e->getMessage()];
                 continue;
-            }
-
-            $ts = (string) time();
-            $nonce = bin2hex(random_bytes(16));
-            $headers = [
-                'Content-Type: application/json',
-                'Accept: application/json',
-                'X-Mtr-Timestamp: '.$ts,
-                'X-Mtr-Nonce: '.$nonce,
-                'X-Mtr-User: '.$requestUser,
-            ];
-            if ($vantage['secret'] !== '') {
-                $headers[] = 'X-Mtr-Signature: '.self::signPayload($body, $ts, $vantage['secret'], $nonce);
             }
             $ch = curl_init(rtrim($vantage['url'], '/').'/run');
             if ($ch === false) {
@@ -256,45 +250,140 @@ final class MtrRunner
                 CURLOPT_POSTFIELDS => $body,
                 CURLOPT_HTTPHEADER => $headers,
                 CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_MAXFILESIZE => ProbeClient::MAX_HTTP_RESPONSE_BYTES,
                 CURLOPT_TIMEOUT => $timeout + 10,
                 CURLOPT_CONNECTTIMEOUT => 5,
             ]);
             self::applyTlsCurlOptions($ch, $vantage);
             curl_multi_add_handle($mh, $ch);
-            $remoteHandles[$vid] = ['ch' => $ch, 'vantage' => $vantage];
+            $remoteHandles[$vid] = ['ch' => $ch, 'vantage' => $vantage, 'started_at' => microtime(true)];
         }
 
-        // Kick off remote HTTP requests before running local MTR so they execute concurrently.
-        $running = null;
-        if ($remoteHandles !== []) {
-            curl_multi_exec($mh, $running);
-        }
-
+        // Start local MTR process non-blockingly so it runs genuinely concurrently with curl_multi_exec.
+        $localProc = null;
+        $localPipes = [];
+        $localStdout = '';
+        $localStderr = '';
+        $localStartedAt = microtime(true);
+        $localDeadline = $localStartedAt + $timeout;
+        $localBinary = (string) $settings['mtr_binary'];
+        $localPort = ! empty($options['flow_consistent']) ? 53000 : null;
         if (in_array('local', $uniqueIds, true)) {
-            try {
-                $results['local'] = $this->run($validatedTarget, array_merge($options, ['vantage' => 'local']));
-            } catch (RuntimeException $e) {
+            if (! is_file($localBinary) || ! is_executable($localBinary)) {
                 $results['local'] = [
                     'ok' => false,
                     'vantage_id' => 'local',
                     'vantage_name' => 'Local Poller ('.(gethostname() ?: 'localhost').')',
-                    'error' => $e->getMessage(),
+                    'error' => "MTR binary is not executable: {$localBinary}",
                 ];
+            } else {
+                $localArgv = self::buildArgv($localBinary, $validatedTarget, $protocol, $count, $maxHops, $tcpPort, $resolveDns, $packetSize, $ipVersion, $tos, $localPort);
+                $proc = @proc_open($localArgv, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $localPipes);
+                if (is_resource($proc)) {
+                    fclose($localPipes[0]);
+                    stream_set_blocking($localPipes[1], false);
+                    stream_set_blocking($localPipes[2], false);
+                    $localProc = $proc;
+                } else {
+                    $results['local'] = [
+                        'ok' => false,
+                        'vantage_id' => 'local',
+                        'vantage_name' => 'Local Poller ('.(gethostname() ?: 'localhost').')',
+                        'error' => 'Failed to spawn local MTR process.',
+                    ];
+                }
+            }
+        }
+
+        // Interleave cURL multi I/O and local process pipe reads in a single non-blocking event loop.
+        $running = $remoteHandles !== [] ? 1 : 0;
+        $localRunning = $localProc !== null;
+        $localTimedOut = false;
+
+        while ($running > 0 || $localRunning) {
+            if ($running > 0) {
+                $mrc = curl_multi_exec($mh, $running);
+                if ($mrc !== CURLM_OK) {
+                    $running = 0;
+                }
+            }
+            if ($localRunning && is_resource($localProc)) {
+                $chunkOut = (string) stream_get_contents($localPipes[1]);
+                if ($chunkOut !== '' && strlen($localStdout) < MtrOutputParser::MAX_JSON_BYTES) {
+                    $localStdout .= $chunkOut;
+                }
+                $localStderr .= (string) stream_get_contents($localPipes[2]);
+                $st = proc_get_status($localProc);
+                if (! $st['running']) {
+                    $localRunning = false;
+                } elseif (microtime(true) > $localDeadline) {
+                    proc_terminate($localProc, 9);
+                    $localTimedOut = true;
+                    $localRunning = false;
+                }
+            }
+            if ($running > 0) {
+                curl_multi_select($mh, 0.05);
+            } elseif ($localRunning) {
+                usleep(30000);
+            }
+        }
+
+        if (is_resource($localProc)) {
+            $localStdout .= (string) stream_get_contents($localPipes[1]);
+            $localStderr .= (string) stream_get_contents($localPipes[2]);
+            fclose($localPipes[1]);
+            fclose($localPipes[2]);
+            $localExit = proc_close($localProc);
+            $localDurationMs = (int) round((microtime(true) - $localStartedAt) * 1000);
+            $localName = 'Local Poller ('.(gethostname() ?: 'localhost').')';
+            if ($localTimedOut) {
+                $results['local'] = ['ok' => false, 'vantage_id' => 'local', 'vantage_name' => $localName, 'error' => "MTR timed out after {$timeout}s.", 'error_code' => ErrorCode::PROBE_TIMEOUT->value];
+            } elseif ($localExit !== 0 && trim($localStdout) === '') {
+                $results['local'] = ['ok' => false, 'vantage_id' => 'local', 'vantage_name' => $localName, 'error' => 'MTR exited with code '.$localExit.': '.trim($localStderr), 'error_code' => ErrorCode::PROCESS_FAILED->value];
+            } else {
+                try {
+                    $parsed = self::parseMtrJson($localStdout);
+                    $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
+                    $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
+                    $histBaseline = is_array($options['historical_baseline'] ?? null) ? $options['historical_baseline'] : null;
+                    $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops, $histBaseline);
+                    $fps = RouteFingerprintAnalyzer::fingerprint($analysis['hops']);
+                    $results['local'] = [
+                        'ok' => true,
+                        'target' => $validatedTarget,
+                        'vantage_id' => 'local',
+                        'vantage_name' => $localName,
+                        'protocol' => $protocol,
+                        'port' => in_array($protocol, ['tcp', 'udp'], true) ? $tcpPort : null,
+                        'packet_size' => $packetSize,
+                        'ip_version' => $ipVersion,
+                        'tos' => $tos,
+                        'dscp_label' => self::dscpLabel($tos),
+                        'count' => $count,
+                        'max_hops' => $maxHops,
+                        'resolve_dns' => $resolveDns,
+                        'duration_ms' => $localDurationMs,
+                        'source_host' => $parsed['src'],
+                        'path_hash' => $fps['strict_hash'],
+                        'normalized_path_hash' => $fps['normalized_hash'],
+                        'router_identity_hash' => $fps['router_identity_hash'],
+                        'asn_path_hash' => $fps['asn_path_hash'],
+                        'hops' => $analysis['hops'],
+                        'summary' => $analysis['summary'],
+                        'captured_at' => gmdate('c'),
+                    ];
+                } catch (RuntimeException $e) {
+                    $results['local'] = ['ok' => false, 'vantage_id' => 'local', 'vantage_name' => $localName, 'error' => $e->getMessage()];
+                }
             }
         }
 
         if ($remoteHandles !== []) {
-            do {
-                $mrc = curl_multi_exec($mh, $running);
-                if ($running > 0) {
-                    curl_multi_select($mh, 0.1);
-                }
-            } while ($running > 0 && $mrc === CURLM_OK);
-
-            $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
             foreach ($remoteHandles as $vid => $entry) {
                 $ch = $entry['ch'];
                 $vantage = $entry['vantage'];
+                $probeDurationMs = ProbeClient::handleDurationMs($ch, (float) $entry['started_at']);
                 $resp = curl_multi_getcontent($ch);
                 $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $err = curl_error($ch);
@@ -305,24 +394,27 @@ final class MtrRunner
                         'ok' => false,
                         'vantage_id' => $vid,
                         'vantage_name' => $vantage['name'],
+                        'duration_ms' => $probeDurationMs,
                         'error' => $err !== '' ? "Unreachable: {$err}" : "HTTP {$code}: ".substr((string) $resp, 0, 160),
                     ];
                     continue;
                 }
 
                 try {
+                    ProbeClient::assertResponseSize((string) $resp);
                     $parsed = self::parseMtrJson((string) $resp);
                     $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
                     $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
                     $histBaseline = is_array($options['historical_baseline'] ?? null) ? $options['historical_baseline'] : null;
                     $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops, $histBaseline);
+                    $fps = RouteFingerprintAnalyzer::fingerprint($analysis['hops']);
                     $results[$vid] = [
                         'ok' => true,
                         'target' => $validatedTarget,
                         'vantage_id' => $vid,
                         'vantage_name' => $vantage['name'],
                         'protocol' => $protocol,
-                        'port' => $protocol === 'tcp' ? $tcpPort : null,
+                        'port' => in_array($protocol, ['tcp', 'udp'], true) ? $tcpPort : null,
                         'packet_size' => $packetSize,
                         'ip_version' => $ipVersion,
                         'tos' => $tos,
@@ -330,9 +422,12 @@ final class MtrRunner
                         'count' => $count,
                         'max_hops' => $maxHops,
                         'resolve_dns' => $resolveDns,
-                        'duration_ms' => $durationMs,
+                        'duration_ms' => $probeDurationMs,
                         'source_host' => $parsed['src'],
-                        'path_hash' => self::computePathHash($analysis['hops']),
+                        'path_hash' => $fps['strict_hash'],
+                        'normalized_path_hash' => $fps['normalized_hash'],
+                        'router_identity_hash' => $fps['router_identity_hash'],
+                        'asn_path_hash' => $fps['asn_path_hash'],
                         'hops' => $analysis['hops'],
                         'summary' => $analysis['summary'],
                         'captured_at' => gmdate('c'),
@@ -342,6 +437,7 @@ final class MtrRunner
                         'ok' => false,
                         'vantage_id' => $vid,
                         'vantage_name' => $vantage['name'],
+                        'duration_ms' => $probeDurationMs,
                         'error' => $e->getMessage(),
                     ];
                 }
@@ -487,61 +583,14 @@ final class MtrRunner
      */
     public static function parseMtrJson(string $rawJson): array
     {
-        $decoded = json_decode($rawJson, true);
-        if (! is_array($decoded) || ! isset($decoded['report']['hubs']) || ! is_array($decoded['report']['hubs'])) {
-            throw new RuntimeException('Failed to parse MTR JSON output (ensure mtr >= 0.92 with --json support).');
+        $parsed = MtrOutputParser::parseJson($rawJson);
+        foreach ($parsed['hops'] as &$h) {
+            $h['loss_classification'] = $h['loss_classification'] ?? 'none';
+            $h['latency_spike'] = $h['latency_spike'] ?? false;
         }
+        unset($h);
 
-        $mtrMeta = is_array($decoded['report']['mtr'] ?? null) ? $decoded['report']['mtr'] : [];
-        $hubs = $decoded['report']['hubs'];
-        $hops = [];
-        $prevAvg = 0.0;
-
-        foreach ($hubs as $index => $hub) {
-            if (! is_array($hub)) {
-                continue;
-            }
-            $hopNum = isset($hub['count']) ? (int) $hub['count'] : ($index + 1);
-            $rawHost = trim((string) ($hub['host'] ?? '???'));
-
-            [$host, $ip] = self::splitHostAndIp($rawHost);
-            $loss = round((float) ($hub['Loss%'] ?? 0.0), 1);
-            $snt = (int) ($hub['Snt'] ?? 0);
-            $last = round((float) ($hub['Last'] ?? 0.0), 2);
-            $avg = round((float) ($hub['Avg'] ?? 0.0), 2);
-            $best = round((float) ($hub['Best'] ?? 0.0), 2);
-            $wrst = round((float) ($hub['Wrst'] ?? 0.0), 2);
-            $stdev = round((float) ($hub['StDev'] ?? 0.0), 2);
-
-            $isTimeout = ($rawHost === '???' || ($loss >= 100.0 && $avg <= 0.0));
-            $delta = $isTimeout ? 0.0 : round(max(0.0, $avg - $prevAvg), 2);
-            if (! $isTimeout && $avg > 0.0) {
-                $prevAvg = $avg;
-            }
-
-            $hops[] = [
-                'hop' => $hopNum,
-                'host' => $host,
-                'ip' => $ip,
-                'is_timeout' => $isTimeout,
-                'loss' => $loss,
-                'snt' => $snt,
-                'last' => $last,
-                'avg' => $avg,
-                'best' => $best,
-                'wrst' => $wrst,
-                'stdev' => $stdev,
-                'delta_ms' => $delta,
-                'loss_classification' => 'none',
-                'latency_spike' => false,
-            ];
-        }
-
-        return [
-            'src' => (string) ($mtrMeta['src'] ?? ''),
-            'dst' => (string) ($mtrMeta['dst'] ?? ''),
-            'hops' => $hops,
-        ];
+        return $parsed;
     }
 
     /**
@@ -998,6 +1047,10 @@ final class MtrRunner
             }
         } elseif ($protocol === 'udp') {
             $argv[] = '-u';
+            if ($tcpPort >= 1 && $tcpPort <= 65535) {
+                $argv[] = '-P';
+                $argv[] = (string) $tcpPort;
+            }
             if ($localPort !== null && $localPort >= 1024 && $localPort <= 65535) {
                 $argv[] = '-L';
                 $argv[] = (string) $localPort;
@@ -1135,7 +1188,17 @@ final class MtrRunner
 
         while (true) {
             $status = proc_get_status($proc);
-            $stdout .= (string) stream_get_contents($pipes[1]);
+            $chunk = (string) stream_get_contents($pipes[1]);
+            if ($chunk !== '') {
+                $stdout .= $chunk;
+                if (strlen($stdout) > MtrOutputParser::MAX_JSON_BYTES) {
+                    proc_terminate($proc, 9);
+                    fclose($pipes[1]);
+                    fclose($pipes[2]);
+                    proc_close($proc);
+                    throw new MtrException(ErrorCode::OUTPUT_TRUNCATED, 'MTR process output exceeded maximum size limit.');
+                }
+            }
             $stderr .= (string) stream_get_contents($pipes[2]);
 
             if (! $status['running']) {
@@ -1146,7 +1209,7 @@ final class MtrRunner
                 fclose($pipes[1]);
                 fclose($pipes[2]);
                 proc_close($proc);
-                throw new RuntimeException("MTR timed out after {$timeout}s.");
+                throw new MtrException(ErrorCode::PROBE_TIMEOUT, "MTR timed out after {$timeout}s.");
             }
             usleep(50000);
         }
@@ -1171,23 +1234,13 @@ final class MtrRunner
     private function executeRemote(array $vantage, array $payload, string $requestUser = 'system'): string
     {
         $body = json_encode($payload, JSON_UNESCAPED_SLASHES) ?: '{}';
-        $ts = (string) time();
-        $nonce = bin2hex(random_bytes(16));
-        $headers = [
-            'Content-Type: application/json',
-            'Accept: application/json',
-            'X-Mtr-Timestamp: '.$ts,
-            'X-Mtr-Nonce: '.$nonce,
-            'X-Mtr-User: '.$requestUser,
-        ];
-        if (! empty($vantage['secret'])) {
-            $headers[] = 'X-Mtr-Signature: '.self::signPayload($body, $ts, (string) $vantage['secret'], $nonce);
-        }
+        $settings = SettingsStore::all();
+        $headers = ProbeClient::buildSignedHeaders($body, $vantage, $settings, $requestUser);
 
         $url = rtrim((string) $vantage['url'], '/').'/run';
         $ch = curl_init($url);
         if ($ch === false) {
-            throw new RuntimeException('Failed to initialize HTTP client for remote vantage.');
+            throw new MtrException(ErrorCode::PROBE_UNREACHABLE, 'Failed to initialize HTTP client for remote vantage.');
         }
 
         curl_setopt_array($ch, [
@@ -1195,6 +1248,7 @@ final class MtrRunner
             CURLOPT_POSTFIELDS => $body,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_MAXFILESIZE => ProbeClient::MAX_HTTP_RESPONSE_BYTES,
             CURLOPT_TIMEOUT => (int) ($payload['timeout'] ?? 30) + 10,
             CURLOPT_CONNECTTIMEOUT => 5,
         ]);
@@ -1205,13 +1259,13 @@ final class MtrRunner
         $curlErr = curl_error($ch);
 
         if ($response === false) {
-            throw new RuntimeException("Remote vantage '{$vantage['name']}' unreachable: {$curlErr}");
+            throw new MtrException(ErrorCode::PROBE_UNREACHABLE, "Remote vantage '{$vantage['name']}' unreachable: {$curlErr}");
         }
         if ($httpCode < 200 || $httpCode >= 300) {
-            throw new RuntimeException("Remote vantage '{$vantage['name']}' returned HTTP {$httpCode}: ".substr((string) $response, 0, 200));
+            throw new MtrException(ErrorCode::PROBE_UNREACHABLE, "Remote vantage '{$vantage['name']}' returned HTTP {$httpCode}: ".substr((string) $response, 0, 200));
         }
 
-        return (string) $response;
+        return ProbeClient::assertResponseSize((string) $response);
     }
 
     /**

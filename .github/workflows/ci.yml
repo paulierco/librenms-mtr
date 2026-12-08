@@ -6,19 +6,36 @@ on:
   pull_request:
 
 jobs:
-  test:
+  php-matrix:
+    name: PHP ${{ matrix.php }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4']
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: ${{ matrix.php }}
           extensions: pdo_sqlite, curl, json
       - name: Lint PHP files
         run: find src config routes tests -name '*.php' -print0 | xargs -0 -n1 php -l
-      - name: Run PHP unit tests
+      - name: Validate shared probe schema JSON
+        run: python3 -c "import json; json.load(open('config/probe_schema.json'))"
+      - name: Run PHP core unit tests
         run: php -d zend.assertions=1 -d assert.exception=1 tests/unit.php
-      - name: Run Blade syntax checks
+      - name: Run realistic MTR fixture, concurrency & upgrade tests
+        run: php -d zend.assertions=1 -d assert.exception=1 tests/fixtures_test.php
+      - name: Run Blade template compilation checks
         run: php -d zend.assertions=1 -d assert.exception=1 tests/blade-compile.php
-      - name: Run remote probe Python tests
-        run: python3 -m unittest discover -s probe -p 'test_*.py' -v
+
+  python-tests:
+    name: Python Probe & MCP Server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax check Python modules
+        run: python3 -m py_compile probe/mtr-probe.py probe/test_probe.py mcp/librenms-mtr-mcp.py mcp/test_mcp.py
+      - name: Run remote probe & MCP server unit tests
+        run: python3 -m unittest probe/test_probe.py mcp/test_mcp.py -v

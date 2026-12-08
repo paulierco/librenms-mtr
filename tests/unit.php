@@ -2,6 +2,14 @@
 
 declare(strict_types=1);
 
+require_once __DIR__.'/../src/Contracts/ErrorCode.php';
+require_once __DIR__.'/../src/Contracts/MtrException.php';
+require_once __DIR__.'/../src/DTO/HopMetric.php';
+require_once __DIR__.'/../src/DTO/TraceResult.php';
+require_once __DIR__.'/../src/Analysis/MtrOutputParser.php';
+require_once __DIR__.'/../src/Analysis/LossAnalyzer.php';
+require_once __DIR__.'/../src/Analysis/LatencyAnalyzer.php';
+require_once __DIR__.'/../src/Execution/ProbeClient.php';
 require_once __DIR__.'/../src/Services/SettingsStore.php';
 require_once __DIR__.'/../src/Services/MtrRunner.php';
 require_once __DIR__.'/../src/Services/HopEnricher.php';

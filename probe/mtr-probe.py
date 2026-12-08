@@ -335,7 +335,7 @@ def build_mtr_argv(
         if local_port is not None:
             argv.extend(["-L", str(max(1024, min(65535, int(local_port))))])
     elif proto == "udp":
-        argv.append("-u")
+        argv.extend(["-u", "-P", str(tcp_port)])
         if local_port is not None:
             argv.extend(["-L", str(max(1024, min(65535, int(local_port))))])
     argv.extend(["--", clean_target])

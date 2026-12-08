@@ -1,5 +1,21 @@
 # Changelog
 
+## 4.0.0 — Modular Architecture, Typed DTOs, Runner Hardening & Realistic Fixture Suite
+- **Modular Architecture (`src/Analysis/`, `src/Execution/`, `src/DTO/`, `src/Contracts/`):**
+  - Extracted `MtrOutputParser`, `LossAnalyzer`, `LatencyAnalyzer`, and `ProbeClient` from `MtrRunner` while maintaining full backward compatibility.
+  - Added PHP 8.2 `readonly` typed DTOs (`HopMetric`, `TraceResult`) and structured `ErrorCode` enum + `MtrException` (extending `RuntimeException`).
+  - Added shared PHP/Python parameter schema (`config/probe_schema.json`) for consistent validation bounds and payload limits.
+- **Concrete Runner Hardening (`MtrRunner` & `probe/mtr-probe.py`):**
+  - **Actual Per-Probe Duration:** Tracks individual probe transfer times in `runMulti()` via `CURLINFO_TOTAL_TIME` instead of sharing one wall-clock duration.
+  - **True Local + Remote Concurrency:** Runs local `mtr` non-blockingly interleaved with `curl_multi_exec` so local execution never stalls remote probes.
+  - **Explicit UDP Destination Port:** Applies `-u -P <port>` in both PHP (`MtrRunner::buildArgv`) and Python (`probe/mtr-probe.py`).
+  - **Missing vs. Zero Measurements:** Distinguishes unavailable/malformed numeric fields (`null`, `metrics_available: false`) from genuine `0.0` ms/loss.
+  - **Path-Specific Spike Thresholds:** Replaces fixed 25 ms hop latency spike threshold with historical, path-specific thresholds via `LatencyAnalyzer`.
+  - **Bounded Output & Response Sizes + Mandatory HMAC:** Enforces 2 MiB max process stdout, 4 MiB max HTTP response size, and mandatory HMAC signing in production mode.
+- **Static Analysis, CI Matrix & Realistic Fixture Suite:**
+  - Added `phpstan.neon` (Level 5) and upgraded `.github/workflows/ci.yml` to a **PHP 8.2 / 8.3 / 8.4** matrix plus Python syntax/unittest checks for both `probe/` and `mcp/`.
+  - Added `tests/fixtures_test.php` covering unreachable destinations, max-TTL exhaustion, ICMP rate limiting, routing loops, ECMP, IPv6, MPLS label stacks, incomplete JSON, malformed numeric fields, oversized responses, SQLite concurrency, and automated JSON → SQLite upgrade migration.
+
 ## 3.9.0 — Versioned REST API v1 & On-Premises MCP Server Integration
 - **Versioned REST API v1 (`/api/v1/mtr/*`, `MtrApiController`):** Exposes deterministic MTR diagnostics and evidence collection via a documented, versioned JSON API supporting both a dedicated encrypted **MTR API Token** (`Authorization: Bearer` / `X-Mtr-Api-Token`, configurable in **Plugins → MTR → Settings** or `MTR_PLUGIN_API_TOKEN`) and native LibreNMS **`X-Auth-Token`** authentication (with per-probe RBAC).
 - **Standalone Zero-Dependency Python MCP Server (`mcp/librenms-mtr-mcp.py`):** Implements MCP JSON-RPC 2.0 over `stdio` using Python 3 stdlib only (air-gap friendly) and exposes all 10 diagnostic tools: `mtr_run`, `mtr_get_snapshot`, `mtr_compare_paths`, `mtr_get_path_health`, `mtr_get_hop_history`, `mtr_get_affected_devices`, `mtr_get_provider_health`, `mtr_get_incidents`, `mtr_get_baseline`, and `mtr_list_probes`.

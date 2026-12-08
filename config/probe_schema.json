@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "protocols": ["icmp", "tcp", "udp"],
+  "ip_versions": ["auto", "4", "6"],
+  "bounds": {
+    "count": { "min": 1, "max": 50, "default": 10 },
+    "max_hops": { "min": 5, "max": 64, "default": 30 },
+    "port": { "min": 1, "max": 65535, "default": 443 },
+    "local_port": { "min": 1024, "max": 65535 },
+    "timeout": { "min": 5, "max": 120, "default": 30 },
+    "packet_size": { "min": 64, "max": 1500 },
+    "tos": { "min": 0, "max": 255, "default": 0 }
+  },
+  "limits": {
+    "max_process_output_bytes": 2097152,
+    "max_http_response_bytes": 4194304,
+    "max_target_length": 253
+  }
+}
