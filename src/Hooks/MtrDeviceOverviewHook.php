@@ -7,6 +7,7 @@ namespace LibreNMS\Plugins\Mtr\Hooks;
 use App\Models\Device;
 use App\Models\User;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
+use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 
 /**
@@ -19,7 +20,8 @@ final class MtrDeviceOverviewHook extends \App\Plugins\Hooks\DeviceOverviewHook
 
     public function authorize(User $user, Device $device): bool
     {
-        return MtrServiceProvider::isEnabled();
+        return MtrServiceProvider::isEnabled()
+            && (bool) SettingsStore::get('show_device_overview_topology', true);
     }
 
     /** @return array<string, mixed> */

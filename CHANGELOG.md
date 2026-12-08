@@ -1,5 +1,8 @@
 # Changelog
 
+## 4.5.1 — Toggle Combined Multi-Vantage Path Topology on Device Overview
+- **Device Overview Topology Setting (`show_device_overview_topology` / `MTR_PLUGIN_SHOW_DEVICE_OVERVIEW_TOPOLOGY`):** Added a checkbox under **Plugins → MTR → Settings** (*"Show Combined Multi-Vantage Path Topology on Device Overview"*, enabled by default) so administrators can show or hide the MTR Path Topology card on the LibreNMS Device Overview page without disabling the plugin or the Device `MTR` tab.
+
 ## 4.5.0 — Offline Enterprise Mode, Custom IP Prefix Classification & Nautobot Prefix Sync
 - **Offline Enterprise Mode (`offline_mode` / `MTR_PLUGIN_OFFLINE_MODE`):** Explicit air-gapped enterprise mode in **Plugins → MTR → Settings** that hard-disables all external DNS intelligence / Team Cymru ASN lookups and public API calls. Combined with bundled local UI assets and inline SVG visualizations, the plugin operates with zero internet dependency.
 - **Custom IP Prefix Classification (`PrefixClassifier` & `HopEnricher`):** Longest-prefix-match (LPM) IPv4/IPv6 CIDR classifier for internal networks (e.g., `10.10.0.0/16 | Datacenter`, `10.20.0.0/16 | Corporate LAN`, `10.30.0.0/16 | OT infrastructure`, `10.40.0.0/16 | WAN transit`, `10.50.0.0/16 | Management network`), enriching every MTR hop with its network zone and location.

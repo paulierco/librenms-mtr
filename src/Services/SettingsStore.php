@@ -41,6 +41,7 @@ final class SettingsStore
         $k = self::CONFIG_KEY;
         $defaults = [
             'device_tab' => (bool) self::cfg($k.'.device_tab', true),
+            'show_device_overview_topology' => (bool) self::cfg($k.'.show_device_overview_topology', true),
             'mtr_binary' => self::sanitizeBinary((string) self::cfg($k.'.mtr_binary', '/usr/bin/mtr')),
             'default_count' => self::clampInt((int) self::cfg($k.'.default_count', 10), 3, 50),
             'default_protocol' => self::normalizeProtocol((string) self::cfg($k.'.default_protocol', 'icmp')),
@@ -265,6 +266,9 @@ final class SettingsStore
         if (array_key_exists('offline_mode', $stored)) {
             $defaults['offline_mode'] = (bool) $stored['offline_mode'];
         }
+        if (array_key_exists('show_device_overview_topology', $stored)) {
+            $defaults['show_device_overview_topology'] = (bool) $stored['show_device_overview_topology'];
+        }
         if (isset($stored['nautobot_url']) && is_string($stored['nautobot_url'])) {
             $defaults['nautobot_url'] = trim($stored['nautobot_url']);
         }
@@ -378,6 +382,9 @@ final class SettingsStore
 
             if (array_key_exists('offline_mode', $input)) {
                 $next['offline_mode'] = (bool) $input['offline_mode'];
+            }
+            if (array_key_exists('show_device_overview_topology', $input)) {
+                $next['show_device_overview_topology'] = (bool) $input['show_device_overview_topology'];
             }
             if (array_key_exists('nautobot_url', $input)) {
                 $next['nautobot_url'] = substr(trim((string) $input['nautobot_url']), 0, 255);

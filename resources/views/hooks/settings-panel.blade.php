@@ -114,6 +114,7 @@
                 <div class="row">
                     <div class="col-sm-12 form-group" style="margin-bottom: 0;">
                         <label class="checkbox-inline"><input type="checkbox" name="device_tab" value="1" {{ ! empty($settings['device_tab']) ? 'checked' : '' }}> Show MTR tab on device pages</label>
+                        <label class="checkbox-inline"><input type="checkbox" name="show_device_overview_topology" value="1" {{ ! array_key_exists('show_device_overview_topology', $settings) || ! empty($settings['show_device_overview_topology']) ? 'checked' : '' }}> Show Combined Multi-Vantage Path Topology on Device Overview</label>
                         <label class="checkbox-inline"><input type="checkbox" name="allow_custom_targets" value="1" {{ ! empty($settings['allow_custom_targets']) ? 'checked' : '' }}> Allow custom targets for non-admins <small style="opacity:0.7;">(disabled by default for OT/Enterprise)</small></label>
                         <label class="checkbox-inline"><input type="checkbox" name="resolve_dns" value="1" {{ ! empty($settings['resolve_dns']) ? 'checked' : '' }}> Resolve reverse DNS</label>
                         <label class="checkbox-inline"><input type="checkbox" name="enrich_librenms" value="1" {{ ! empty($settings['enrich_librenms']) ? 'checked' : '' }}> Enrich LibreNMS inventory</label>

@@ -6,6 +6,9 @@ return [
     // Show the MTR tab on device pages.
     'device_tab' => (bool) env('MTR_PLUGIN_DEVICE_TAB', true),
 
+    // Show the Combined Multi-Vantage Path Topology card on the Device Overview page.
+    'show_device_overview_topology' => (bool) env('MTR_PLUGIN_SHOW_DEVICE_OVERVIEW_TOPOLOGY', true),
+
     // Path to local mtr binary on the LibreNMS host.
     'mtr_binary' => env('MTR_PLUGIN_BINARY', '/usr/bin/mtr'),
 

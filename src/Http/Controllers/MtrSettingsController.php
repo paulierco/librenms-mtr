@@ -233,6 +233,7 @@ final class MtrSettingsController extends Controller
             'api_token' => (string) $request->input('api_token', ''),
             'clear_api_token' => $request->boolean('clear_api_token'),
             'offline_mode' => $request->boolean('offline_mode'),
+            'show_device_overview_topology' => $request->boolean('show_device_overview_topology'),
             'nautobot_url' => (string) $request->input('nautobot_url', ''),
             'nautobot_token' => (string) $request->input('nautobot_token', ''),
             'clear_nautobot_token' => $request->boolean('clear_nautobot_token'),
