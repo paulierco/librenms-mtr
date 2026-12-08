@@ -321,6 +321,18 @@ final class LanTopologyCorrelator
             }
         }
 
+        // Attach deterministic LAN vs Firewall vs WAN responsibility & escalation summary
+        $customRules = [];
+        try {
+            $storedRules = SettingsStore::get('responsibility_rules', []);
+            if (is_array($storedRules)) {
+                $customRules = $storedRules;
+            }
+        } catch (Throwable) {
+            // Use defaults
+        }
+        $combined['responsibility_summary'] = ResponsibilityDetector::evaluate($trace, $combined, $customRules);
+
         return $combined;
     }
 

@@ -1627,6 +1627,29 @@
                     html += '<div style="font-size:11px;color:#8b949e;margin-top:8px;">Optical thresholds are evaluated from applicable LibreNMS sensor limits · ' + esc(diag.narrative || '') + '</div>';
                     html += '</div>';
                 }
+
+                if (p.responsibility_summary && Array.isArray(p.responsibility_summary.stages)) {
+                    const rs = p.responsibility_summary;
+                    html += '<div style="margin-top:14px;background:#1b2028;border:1px solid #30363d;border-radius:10px;padding:14px 16px;">';
+                    html += '<div style="font-size:15px;font-weight:700;color:#e6edf3;margin-bottom:2px;">Network diagnostics summary</div>';
+                    html += '<div style="font-size:12px;color:#8b949e;margin-bottom:10px;">LAN vs. Firewall vs. WAN responsibility boundary check</div>';
+                    rs.stages.forEach((st) => {
+                        const isDeg = st.status === 'degraded';
+                        const isWarn = st.status === 'warning';
+                        const isOk = st.status === 'healthy';
+                        const icon = isDeg || isWarn ? 'fa-exclamation-circle' : (isOk ? 'fa-check-circle-o' : 'fa-circle-o');
+                        const color = isDeg ? '#f85149' : (isWarn ? '#d29922' : (isOk ? '#3fb950' : '#6e7681'));
+                        html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:13px;">';
+                        html += '<span><i class="fa ' + icon + '" style="color:' + color + ';margin-right:8px;"></i>' + esc(st.label) + '</span>';
+                        html += '<span style="font-weight:600;color:' + color + ';">' + esc(st.detail) + '</span>';
+                        html += '</div>';
+                    });
+                    const escBg = rs.escalation_required ? 'rgba(240,136,62,0.22);color:#f0883e;' : 'rgba(63,185,80,0.22);color:#3fb950;';
+                    html += '<div style="border-top:1px solid #2b313a;margin-top:10px;padding-top:10px;">';
+                    html += '<span style="display:inline-block;font-size:12px;font-weight:600;padding:3px 10px;border-radius:12px;background:' + escBg + '">Recommended escalation: ' + esc(rs.recommended_team || 'None') + '</span>';
+                    html += '<div style="font-size:12px;color:#c9d1d9;margin-top:8px;">' + esc(rs.summary || '') + '</div>';
+                    html += '</div></div>';
+                }
                 l2Res.innerHTML = html;
             } catch (e) {
                 l2Res.innerHTML = '<div style="color:#f85149;">L2/L3 correlation request failed.</div>';

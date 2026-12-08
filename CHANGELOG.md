@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.3.0 — LAN vs. Firewall vs. WAN Responsibility Detection & Escalation Summary
+- **Responsibility Detection Engine (`ResponsibilityDetector`):** Evaluates combined Layer 2 (Access, Distribution, Core) and Layer 3 (Site Firewall, WAN Edge, Remote Destination) telemetry across 6 organizational stages to determine which team should investigate next (**`LAN team`**, **`Security / Firewall team`**, or **`WAN team`**).
+- **Configurable Responsibility Boundaries:** Supports customization by device roles, hostname conventions, IP CIDRs, LibreNMS device groups, and WAN handoff interfaces (`responsibility_rules`), with smart enterprise defaults (ALE/switch LAN, FortiGate/Palo Alto firewall, VeloCloud/SD-WAN/ISP edge).
+- **Network Diagnostics Summary UI Card & API Integration:** Automatically attached to `LanTopologyCorrelator` and rendered inside the Device `MTR` Tab **L2/L3 Path** panel (and `GET /api/v1/mtr/path-health?include_l2=1`) with per-stage health checkmarks, **`Recommended escalation: <Team>`** pill, and evidence-based summary.
+
 ## 4.2.0 — Automatic Switch Interface & Device Health Card (LACP, STP, Memory, Flapping & Duplex)
 - **Expanded Native LibreNMS Telemetry (`LibreNmsMetricsCorrelator`):** Added **Memory utilization (`mempools`)**, **LACP active/total member count (`ports_stack`)**, **Speed / Duplex (`ifSpeed` + `ifDuplex`, flagging half-duplex mismatches)**, **STP topology changes (`stp`)**, and **Interface flapping detection** (`>= 3` status transitions in 24h) alongside utilization, CRC errors, output discards, sensor-limit-evaluated optical RX/TX power, CPU, uptime, active alerts, and recent events.
 - **Automatic Switch Health Card in Combined L2/L3 Path (`LanTopologyCorrelator` & Device `MTR` Tab):** Automatically attaches and renders the dark **Interface & Device Health Card** (Interface status, Utilization, CRC errors, Output discards, Optical RX power, CPU, Memory, LACP members, Speed/duplex, STP topology changes, and Uptime) for the primary or degraded LAN switch right inside the **L2/L3 Path** panel.

@@ -1,0 +1,328 @@
+<?php
+
+declare(strict_types=1);
+
+namespace LibreNMS\Plugins\Mtr\Services;
+
+/**
+ * Deterministic LAN vs. Firewall vs. WAN Responsibility Detection Engine.
+ *
+ * Evaluates combined Layer 2 (LLDP/CDP/FDB/LACP/interface telemetry) and
+ * Layer 3 (MTR hop loss/latency) evidence across 6 organizational stages:
+ *   1. Local access network
+ *   2. LAN distribution
+ *   3. LAN core
+ *   4. Site firewall
+ *   5. WAN edge reachability
+ *   6. Remote destination
+ *
+ * Produces a grounded team escalation recommendation (LAN team, Security /
+ * Firewall team, WAN team, or Application / Endpoint team) configurable by
+ * hostname conventions, IP CIDRs, device groups, device roles, and handoff
+ * interfaces.
+ */
+final class ResponsibilityDetector
+{
+    /**
+     * Default organizational boundary classification rules.
+     *
+     * @return array<string, mixed>
+     */
+    public static function defaultRules(): array
+    {
+        return [
+            'lan_team_name' => 'LAN team',
+            'firewall_team_name' => 'Security / Firewall team',
+            'wan_team_name' => 'WAN team',
+            'lan_host_patterns' => ['sw-', 'acc', 'dist', 'core', 'ale', 'os6860', 'os6900', 'os9900', 'switch'],
+            'firewall_host_patterns' => ['forti', 'fg-', 'fw-', 'firewall', 'palo', 'pa-', 'asa', 'checkpoint'],
+            'wan_host_patterns' => ['velo', 'vce', 'wan', 'sdwan', 'mpls', 'isp', 'edge', 'pe-', 'carrier'],
+            'lan_cidrs' => [],
+            'wan_cidrs' => [],
+            'lan_groups' => [],
+            'wan_groups' => [],
+            'wan_handoff_interfaces' => [],
+        ];
+    }
+
+    /**
+     * Evaluate combined L2/L3 path + MTR trace and produce the 6-stage Network Diagnostics Summary
+     * and recommended escalation team.
+     *
+     * @param array<string, mixed> $trace
+     * @param array<string, mixed> $combinedL2L3
+     * @param array<string, mixed> $rules
+     * @return array{
+     *   stages: array<int, array{key: string, label: string, status: string, detail: string, team: string}>,
+     *   recommended_team: string,
+     *   escalation_required: bool,
+     *   severity: string,
+     *   summary: string
+     * }
+     */
+    public static function evaluate(array $trace, array $combinedL2L3 = [], array $rules = []): array
+    {
+        $cfg = array_merge(self::defaultRules(), $rules);
+        $lanTeam = trim((string) ($cfg['lan_team_name'] ?? 'LAN team')) ?: 'LAN team';
+        $fwTeam = trim((string) ($cfg['firewall_team_name'] ?? 'Security / Firewall team')) ?: 'Security / Firewall team';
+        $wanTeam = trim((string) ($cfg['wan_team_name'] ?? 'WAN team')) ?: 'WAN team';
+
+        $nodes = is_array($combinedL2L3['nodes'] ?? null) ? $combinedL2L3['nodes'] : [];
+        $hops = is_array($trace['hops'] ?? null) ? $trace['hops'] : [];
+        $summary = is_array($trace['summary'] ?? null) ? $trace['summary'] : [];
+
+        // Initialize 6 canonical stages
+        $stages = [
+            'access' => ['key' => 'access', 'label' => 'Local access network', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $lanTeam],
+            'distribution' => ['key' => 'distribution', 'label' => 'LAN distribution', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $lanTeam],
+            'core' => ['key' => 'core', 'label' => 'LAN core', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $lanTeam],
+            'firewall' => ['key' => 'firewall', 'label' => 'Site firewall', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $fwTeam],
+            'wan_edge' => ['key' => 'wan_edge', 'label' => 'WAN edge reachability', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $wanTeam],
+            'remote' => ['key' => 'remote', 'label' => 'Remote destination', 'status' => 'healthy', 'detail' => 'Healthy', 'team' => $wanTeam],
+        ];
+
+        // 1. Evaluate L2/L3 nodes from LanTopologyCorrelator
+        foreach ($nodes as $n) {
+            if (! is_array($n) || ($n['layer'] ?? '') === 'endpoint') {
+                continue;
+            }
+            $stageKey = self::classifyNodeStage($n, $cfg);
+            if ($stageKey === null || ! isset($stages[$stageKey])) {
+                continue;
+            }
+            $nStatus = strtolower((string) ($n['status'] ?? 'healthy'));
+            $detail = self::formatStageDetail($n, $nStatus);
+            $stages[$stageKey] = self::mergeStage($stages[$stageKey], $nStatus, $detail);
+        }
+
+        // 2. Also evaluate raw MTR hops if L3 nodes weren't populated via L2 correlator
+        if ($nodes === [] && $hops !== []) {
+            $hopCount = count($hops);
+            foreach ($hops as $idx => $h) {
+                if (! is_array($h) || ! empty($h['is_timeout'])) {
+                    continue;
+                }
+                if ($idx === $hopCount - 1) {
+                    continue; // Final hop handled in Remote destination
+                }
+                $stageKey = self::classifyHopStage($h, $cfg);
+                if ($stageKey === null) {
+                    continue;
+                }
+                $loss = (float) ($h['loss'] ?? 0.0);
+                $isRateLimit = ($h['loss_classification'] ?? '') === 'icmp_rate_limit';
+                $hStatus = ($loss >= 5.0 && ! $isRateLimit) ? 'degraded' : (! empty($h['latency_spike']) ? 'warning' : 'healthy');
+                $detail = $hStatus === 'degraded'
+                    ? sprintf('%.0f%% packet loss', $loss)
+                    : ($hStatus === 'warning' ? sprintf('%.1f ms latency', (float) ($h['avg'] ?? 0.0)) : 'Healthy');
+                $stages[$stageKey] = self::mergeStage($stages[$stageKey], $hStatus, $detail);
+            }
+        }
+
+        // 3. Evaluate Remote destination from MTR summary / final hop
+        $e2eLoss = (float) ($summary['end_to_end_loss'] ?? 0.0);
+        $traceStatus = strtolower((string) ($summary['status'] ?? 'healthy'));
+        $avgRtt = (float) ($summary['avg_rtt'] ?? 0.0);
+        if ($hops !== []) {
+            $last = $hops[count($hops) - 1];
+            if ($e2eLoss <= 0.0 && isset($last['loss'])) {
+                $e2eLoss = (float) $last['loss'];
+            }
+            if ($avgRtt <= 0.0 && isset($last['avg'])) {
+                $avgRtt = (float) $last['avg'];
+            }
+        }
+
+        if ($traceStatus === 'unreachable' || $e2eLoss >= 100.0) {
+            $stages['remote']['status'] = 'degraded';
+            $stages['remote']['detail'] = 'Unreachable (100% loss)';
+        } elseif ($e2eLoss >= 5.0 || $traceStatus === 'degraded') {
+            $stages['remote']['status'] = 'degraded';
+            $stages['remote']['detail'] = $e2eLoss >= 1.0
+                ? sprintf('%s%% packet loss', rtrim(rtrim(number_format($e2eLoss, 1), '0'), '.'))
+                : sprintf('Degraded (%.1f ms)', $avgRtt);
+        } elseif ($traceStatus === 'warning' || $e2eLoss >= 1.0) {
+            $stages['remote']['status'] = 'warning';
+            $stages['remote']['detail'] = $e2eLoss >= 1.0
+                ? sprintf('%.1f%% packet loss', $e2eLoss)
+                : sprintf('Elevated latency (%.1f ms)', $avgRtt);
+        } else {
+            $stages['remote']['status'] = 'healthy';
+            $stages['remote']['detail'] = 'Healthy';
+        }
+
+        // 4. Determine first degraded/warning boundary stage in order: Access -> Dist -> Core -> Firewall -> WAN Edge -> Remote
+        $firstFaultStage = null;
+        foreach (['access', 'distribution', 'core', 'firewall', 'wan_edge', 'remote'] as $k) {
+            if (in_array($stages[$k]['status'], ['degraded', 'warning'], true)) {
+                $firstFaultStage = $stages[$k];
+                break;
+            }
+        }
+
+        if ($firstFaultStage === null) {
+            return [
+                'stages' => array_values($stages),
+                'recommended_team' => 'No escalation required',
+                'escalation_required' => false,
+                'severity' => 'healthy',
+                'summary' => 'Observed LAN, firewall, WAN edge, and destination telemetry all appear healthy.',
+            ];
+        }
+
+        $recTeam = $firstFaultStage['team'];
+        $sev = $firstFaultStage['status'];
+        $lanAllClean = ! in_array($stages['access']['status'], ['degraded', 'warning'], true)
+            && ! in_array($stages['distribution']['status'], ['degraded', 'warning'], true)
+            && ! in_array($stages['core']['status'], ['degraded', 'warning'], true);
+
+        if (in_array($firstFaultStage['key'], ['access', 'distribution', 'core'], true)) {
+            $narrative = sprintf(
+                'Fault detected in %s (%s). Investigate local LAN switching/uplinks before escalating to WAN.',
+                strtolower($firstFaultStage['label']),
+                $firstFaultStage['detail']
+            );
+        } elseif ($firstFaultStage['key'] === 'firewall') {
+            $narrative = sprintf(
+                'Local LAN stages appear healthy; degradation begins at %s (%s). Security / firewall investigation is recommended.',
+                strtolower($firstFaultStage['label']),
+                $firstFaultStage['detail']
+            );
+        } else {
+            $narrative = $lanAllClean
+                ? 'Available LAN telemetry does not show an obvious fault. Further WAN investigation is recommended.'
+                : sprintf('Degradation observed at %s (%s). Further WAN investigation is recommended.', strtolower($firstFaultStage['label']), $firstFaultStage['detail']);
+        }
+
+        return [
+            'stages' => array_values($stages),
+            'recommended_team' => $recTeam,
+            'escalation_required' => true,
+            'severity' => $sev,
+            'summary' => $narrative,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $cfg
+     */
+    private static function classifyNodeStage(array $node, array $cfg): ?string
+    {
+        $role = strtolower((string) ($node['role'] ?? ''));
+        if (in_array($role, ['access', 'distribution', 'core'], true)) {
+            return $role;
+        }
+        $text = strtolower((string) ($node['title'] ?? '').' '.(string) ($node['subtitle'] ?? ''));
+        $ip = (string) ($node['ip'] ?? '');
+        $iface = strtolower((string) ($node['interface'] ?? ''));
+
+        if ($role === 'firewall' || self::matchesAnyPattern($text, (array) $cfg['firewall_host_patterns'])) {
+            return 'firewall';
+        }
+        if ($iface !== '' && self::matchesAnyPattern($iface, (array) $cfg['wan_handoff_interfaces'])) {
+            return 'wan_edge';
+        }
+        if ($role === 'wan' || self::matchesAnyPattern($text, (array) $cfg['wan_host_patterns']) || self::ipInCidrs($ip, (array) $cfg['wan_cidrs'])) {
+            return 'wan_edge';
+        }
+        if (self::matchesAnyPattern($text, (array) $cfg['lan_host_patterns']) || self::ipInCidrs($ip, (array) $cfg['lan_cidrs'])) {
+            return 'core';
+        }
+
+        return ($node['layer'] ?? '') === 'L3' ? 'wan_edge' : null;
+    }
+
+    /**
+     * @param array<string, mixed> $hop
+     * @param array<string, mixed> $cfg
+     */
+    private static function classifyHopStage(array $hop, array $cfg): ?string
+    {
+        $text = strtolower(
+            (string) ($hop['librenms_hostname'] ?? '').' '.
+            (string) ($hop['host'] ?? '').' '.
+            (string) ($hop['owner_label'] ?? '')
+        );
+        $ip = (string) ($hop['ip'] ?? '');
+        $kind = strtolower((string) ($hop['kind'] ?? ''));
+
+        if (self::matchesAnyPattern($text, (array) $cfg['firewall_host_patterns'])) {
+            return 'firewall';
+        }
+        if ($kind === 'isp' || self::matchesAnyPattern($text, (array) $cfg['wan_host_patterns']) || self::ipInCidrs($ip, (array) $cfg['wan_cidrs'])) {
+            return 'wan_edge';
+        }
+        if ($kind === 'internal' || self::matchesAnyPattern($text, (array) $cfg['lan_host_patterns']) || self::ipInCidrs($ip, (array) $cfg['lan_cidrs'])) {
+            return 'core';
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     */
+    private static function formatStageDetail(array $node, string $status): string
+    {
+        if ($status === 'healthy') {
+            return 'Healthy';
+        }
+        if (! empty($node['badge'])) {
+            return (string) $node['badge'];
+        }
+        if (! empty($node['subtitle'])) {
+            return (string) $node['subtitle'];
+        }
+
+        return ucfirst($status);
+    }
+
+    /**
+     * @param array{key: string, label: string, status: string, detail: string, team: string} $current
+     * @return array{key: string, label: string, status: string, detail: string, team: string}
+     */
+    private static function mergeStage(array $current, string $newStatus, string $newDetail): array
+    {
+        $rank = ['not_observed' => 0, 'healthy' => 1, 'warning' => 2, 'degraded' => 3];
+        if (($rank[$newStatus] ?? 0) >= ($rank[$current['status']] ?? 0)) {
+            $current['status'] = $newStatus;
+            $current['detail'] = $newDetail;
+        }
+
+        return $current;
+    }
+
+    /**
+     * @param array<int, mixed> $patterns
+     */
+    private static function matchesAnyPattern(string $haystack, array $patterns): bool
+    {
+        foreach ($patterns as $p) {
+            $needle = strtolower(trim((string) $p));
+            if ($needle !== '' && str_contains($haystack, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<int, mixed> $cidrs
+     */
+    private static function ipInCidrs(string $ip, array $cidrs): bool
+    {
+        if ($ip === '' || $cidrs === []) {
+            return false;
+        }
+        foreach ($cidrs as $c) {
+            $cidr = trim((string) $c);
+            if ($cidr !== '' && ProbeSecurityPolicy::ipMatchesCidr($ip, $cidr)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

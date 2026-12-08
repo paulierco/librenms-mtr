@@ -29,6 +29,7 @@ require_once __DIR__.'/../src/Services/MtuDiscoveryService.php';
 require_once __DIR__.'/../src/Services/SyntheticMonitorService.php';
 require_once __DIR__.'/../src/Services/MtrApiEvidenceService.php';
 require_once __DIR__.'/../src/Services/LanTopologyCorrelator.php';
+require_once __DIR__.'/../src/Services/ResponsibilityDetector.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
@@ -40,6 +41,7 @@ use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
 use LibreNMS\Plugins\Mtr\Services\LanTopologyCorrelator;
 use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
+use LibreNMS\Plugins\Mtr\Services\ResponsibilityDetector;
 use LibreNMS\Plugins\Mtr\Services\MtrApiEvidenceService;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
@@ -1242,6 +1244,51 @@ ok(
     && str_contains($findingsText, 'Half Duplex')
     && str_contains($findingsText, 'memory'),
     'diagnoses interface flapping, degraded LACP bundle, STP topology changes, high memory, and half-duplex mismatch'
+);
+
+// --- LAN vs WAN Responsibility Detection (v4.3.0) ---
+$wanEscalation = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'degraded', 'end_to_end_loss' => 24.0, 'avg_rtt' => 45.0], 'hops' => []],
+    [
+        'nodes' => [
+            ['layer' => 'L2', 'role' => 'access', 'title' => 'Access switch', 'status' => 'healthy'],
+            ['layer' => 'L2', 'role' => 'distribution', 'title' => 'Distribution switch', 'status' => 'healthy'],
+            ['layer' => 'L2', 'role' => 'core', 'title' => 'LAN core switch', 'status' => 'healthy'],
+            ['layer' => 'L3', 'role' => 'firewall', 'title' => 'FortiGate firewall', 'status' => 'healthy'],
+            ['layer' => 'L3', 'role' => 'wan', 'title' => 'VeloCloud WAN edge', 'status' => 'healthy'],
+        ],
+    ]
+);
+ok(
+    $wanEscalation['escalation_required'] === true
+    && $wanEscalation['recommended_team'] === 'WAN team'
+    && str_contains($wanEscalation['summary'], 'Available LAN telemetry does not show an obvious fault'),
+    'recommends WAN team escalation when LAN/firewall/WAN-edge are healthy and remote destination has 24% loss'
+);
+
+$lanEscalation = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'degraded', 'end_to_end_loss' => 15.0, 'avg_rtt' => 30.0], 'hops' => []],
+    $combinedL2L3
+);
+ok(
+    $lanEscalation['escalation_required'] === true
+    && $lanEscalation['recommended_team'] === 'LAN team',
+    'recommends LAN team escalation when distribution switch shows LACP discards before escalating to WAN'
+);
+
+$fwEscalation = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'degraded', 'end_to_end_loss' => 10.0, 'avg_rtt' => 22.0], 'hops' => []],
+    [
+        'nodes' => [
+            ['layer' => 'L2', 'role' => 'access', 'title' => 'Access switch', 'status' => 'healthy'],
+            ['layer' => 'L2', 'role' => 'core', 'title' => 'LAN core', 'status' => 'healthy'],
+            ['layer' => 'L3', 'role' => 'firewall', 'title' => 'FortiGate firewall', 'status' => 'degraded', 'badge' => '10.0% loss'],
+        ],
+    ]
+);
+ok(
+    $fwEscalation['recommended_team'] === 'Security / Firewall team',
+    'recommends Security / Firewall team when LAN is healthy and degradation starts at site firewall'
 );
 
 echo "\nAll {$passed} unit assertions passed.\n";
