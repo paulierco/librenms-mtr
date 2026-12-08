@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.9.0 — Incident-Time Telemetry Preservation & Historical Replay
+- **Incident-Time Telemetry Preservation (`MtrDataService::runForDevice`):** Whenever an alert-triggered or degraded/warning/unreachable MTR snapshot is persisted, automatically captures and freezes point-in-time `incident_telemetry` inside the snapshot JSON — preserving LLDP/FDB/ARP topology, LACP per-member status, interface error/discard counters, optical power, STP state, active alerts, and responsibility verdict at the exact moment of the incident.
+- **Historical Incident Replay (`MtrDeviceController::l2Path` & `MtrApiController::getPathHealth`):** Replays the preserved `incident_telemetry` from historical snapshots (flagged `replayed_from_snapshot: true` with a **Historical Incident Replay** banner in the Device `MTR` Tab **L2/L3 Path** panel) instead of reconstructing yesterday's outage with today's live port counters. Pass `live=1` to force a fresh live query.
+- **README Fixes:** Updated installation version example to `4.9.0` and updated the remote probe systemd service account documentation from `nobody` to `librenms-mtr-probe`.
+
 ## 4.8.1 — Structured Telemetry Diagnostics & Failure Logging (Audit 2.10)
 - **Telemetry Status Reporting (`TelemetryStatus`):** Replaced silent `catch (Throwable)` blocks across `LanTopologyCorrelator`, `LibreNmsMetricsCorrelator`, and `SiteWorkspaceService` with structured `TelemetryStatus` tracking that logs underlying DB/schema exceptions via Laravel `Log::warning` and returns `telemetry_complete`, `unavailable_sources`, and `warnings` metadata.
 - **Partial Telemetry Banner in UI:** The Device `MTR` Tab **L2/L3 Path** panel now displays an explicit warning banner whenever any LibreNMS table (`ports_stack`, `ports_stp`, `vlans`, `alerts`, etc.) could not be queried, preventing silent false-healthy assumptions.

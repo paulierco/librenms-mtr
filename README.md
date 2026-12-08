@@ -69,7 +69,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 2.6.0
+./lnms plugin:add community/librenms-mtr 4.9.0
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```
@@ -118,7 +118,7 @@ echo "MTR_PROBE_SECRET=${SECRET}" | sudo tee /etc/default/librenms-mtr-probe > /
 sudo chmod 600 /etc/default/librenms-mtr-probe
 echo "Copy this secret into LibreNMS Settings: ${SECRET}"
 
-# 4. Start and enable the service (runs as nobody with CAP_NET_RAW only)
+# 4. Start and enable the service (runs as dedicated librenms-mtr-probe user with CAP_NET_RAW only)
 sudo systemctl daemon-reload
 sudo systemctl enable --now librenms-mtr-probe
 

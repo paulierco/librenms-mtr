@@ -137,6 +137,28 @@ final class MtrDataService
         $trace['in_maintenance'] = $inMaint;
         $effectiveTrigger = ($inMaint && $triggerType === 'scheduled') ? 'maintenance' : $triggerType;
 
+        // 3.3: Incident-time telemetry preservation — snapshot L2 topology, interface counters,
+        // LACP members, optical power, STP state & active alerts at the exact moment of alert/degradation.
+        $traceStatus = strtolower((string) ($trace['summary']['status'] ?? 'healthy'));
+        $shouldPreserve = $saveSnapshot && (
+            $effectiveTrigger === 'alert'
+            || in_array($traceStatus, ['degraded', 'unreachable', 'warning'], true)
+            || ! empty($options['preserve_telemetry'])
+        );
+        if ($shouldPreserve) {
+            try {
+                $correlateInput = $trace;
+                $correlateInput['device_id'] = (int) $device->device_id;
+                $correlateInput['device_hostname'] = (string) $device->hostname;
+                $preserved = LanTopologyCorrelator::correlateTrace($correlateInput);
+                $preserved['captured_at'] = gmdate('c');
+                $preserved['preserved'] = true;
+                $trace['incident_telemetry'] = $preserved;
+            } catch (Throwable) {
+                // Never block MTR snapshot persistence if L2 preservation fails
+            }
+        }
+
         $snapshotId = null;
         if ($saveSnapshot) {
             $snapshotId = $this->snapshots->save(

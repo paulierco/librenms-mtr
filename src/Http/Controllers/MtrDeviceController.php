@@ -269,11 +269,26 @@ final class MtrDeviceController extends Controller
         $trace['device_id'] = (int) $device->device_id;
         $trace['device_hostname'] = (string) $device->hostname;
 
-        $combined = LanTopologyCorrelator::correlateTrace($trace);
+        // 3.3: Replay preserved incident-time telemetry when available (unless live=1 is requested)
+        $forceLive = $request->boolean('live', false);
+        $preserved = (! $forceLive && is_array($trace['incident_telemetry'] ?? null))
+            ? $trace['incident_telemetry']
+            : null;
+
+        if ($preserved !== null) {
+            $combined = $preserved;
+            $combined['replayed_from_snapshot'] = true;
+            $combined['telemetry_captured_at'] = (string) ($preserved['captured_at'] ?? ($snap['created_at'] ?? ''));
+        } else {
+            $combined = LanTopologyCorrelator::correlateTrace($trace);
+            $combined['replayed_from_snapshot'] = false;
+            $combined['telemetry_captured_at'] = gmdate('c');
+        }
 
         return response()->json([
             'ok' => true,
             'snapshot_id' => $snap !== null ? (int) ($snap['id'] ?? 0) : null,
+            'replayed_from_snapshot' => $combined['replayed_from_snapshot'],
             'l2_path' => $combined,
         ]);
     }

@@ -1545,7 +1545,11 @@
                     return 'fa-random';
                 };
                 const nodes = Array.isArray(p.nodes) ? p.nodes : [];
-                let html = '<div style="margin-top:6px;">';
+                let html = '';
+                if (p.replayed_from_snapshot) {
+                    html += '<div style="margin-bottom:10px;padding:6px 10px;border-radius:6px;background:rgba(88,166,255,0.14);border:1px solid rgba(88,166,255,0.35);color:#79c0ff;font-size:12px;"><i class="fa fa-history"></i> <strong>Historical Incident Replay:</strong> Replaying preserved L2/L3 telemetry captured at ' + esc(p.telemetry_captured_at || 'incident time') + ' (snapshot #' + esc(data.snapshot_id || '') + ').</div>';
+                }
+                html += '<div style="margin-top:6px;">';
                 nodes.forEach((n, idx) => {
                     const isErr = n.status === 'degraded';
                     const isWarn = n.status === 'warning';

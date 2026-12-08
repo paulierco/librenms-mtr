@@ -279,7 +279,15 @@ final class MtrApiController extends Controller
                 $trace = is_array($latestFull['payload'] ?? null) ? $latestFull['payload'] : ['target' => $payload['target'], 'hops' => []];
                 $trace['device_id'] = (int) $device->device_id;
                 $trace['device_hostname'] = (string) $device->hostname;
-                $payload['l2_l3_path'] = LanTopologyCorrelator::correlateTrace($trace);
+                if (! $request->boolean('live', false) && is_array($trace['incident_telemetry'] ?? null)) {
+                    $l2 = $trace['incident_telemetry'];
+                    $l2['replayed_from_snapshot'] = true;
+                    $payload['l2_l3_path'] = $l2;
+                } else {
+                    $l2 = LanTopologyCorrelator::correlateTrace($trace);
+                    $l2['replayed_from_snapshot'] = false;
+                    $payload['l2_l3_path'] = $l2;
+                }
             }
 
             return $this->ok($payload);
