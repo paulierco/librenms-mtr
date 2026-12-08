@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.6.0 — Modern Settings Workspace UI (Sticky Sidebar Navigation & Always-Visible Save Bar)
+- **Modern Full-Width Settings Layout (`settings-panel.blade.php`):** Replaced the narrow left-aligned 12-panel vertical stack with a centered, full-width (`1440px`) 2-column layout featuring a **sticky left navigation sidebar** and a **sticky top action bar** with an always-accessible **Save Settings** button.
+- **6 Instant-Switch Sections + "Show All":** Organizes settings cleanly into **General & Offline**, **Security & Limits**, **Storage & Schedule**, **Targets & Profiles**, **API, MCP & Webhook**, and **Remote Probes** (plus **Show All Sections**), persisting the active section across saves via URL hash and `sessionStorage`.
+- **Refined Light & Dark Mode Styling:** Rounded `12px` cards, subtle elevation, pill counters for Test Profiles & Remote Probes, modern button/input radii, and responsive mobile stacking.
+
 ## 4.5.1 — Toggle Combined Multi-Vantage Path Topology on Device Overview
 - **Device Overview Topology Setting (`show_device_overview_topology` / `MTR_PLUGIN_SHOW_DEVICE_OVERVIEW_TOPOLOGY`):** Added a checkbox under **Plugins → MTR → Settings** (*"Show Combined Multi-Vantage Path Topology on Device Overview"*, enabled by default) so administrators can show or hide the MTR Path Topology card on the LibreNMS Device Overview page without disabling the plugin or the Device `MTR` tab.
 

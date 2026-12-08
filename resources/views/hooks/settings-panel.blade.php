@@ -16,10 +16,59 @@
 @endphp
 
 <style>
+.mtr-settings-wrap { max-width: 1440px; margin: 0 auto 36px; padding: 4px 8px; }
+.mtr-settings-topbar {
+    position: sticky; top: 52px; z-index: 40;
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    padding: 14px 18px; margin-bottom: 18px;
+    background: var(--tw-bg-opacity, #fff); background: rgba(255,255,255,0.92);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(128,128,128,0.18); border-radius: 12px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.05);
+}
+.dark .mtr-settings-topbar, body.dark-mode .mtr-settings-topbar { background: rgba(24,28,34,0.92); }
+.mtr-settings-layout { display: flex; gap: 20px; align-items: flex-start; }
+.mtr-settings-nav {
+    width: 245px; flex-shrink: 0; position: sticky; top: 126px;
+    background: rgba(128,128,128,0.04); border: 1px solid rgba(128,128,128,0.16);
+    border-radius: 12px; padding: 8px;
+}
+.mtr-nav-btn {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    text-align: left; border: none; background: transparent; color: inherit;
+    padding: 9px 12px; border-radius: 8px; font-size: 13px; font-weight: 500;
+    cursor: pointer; transition: background 0.14s ease, color 0.14s ease; margin-bottom: 2px;
+}
+.mtr-nav-btn:hover { background: rgba(51,122,183,0.10); }
+.mtr-nav-btn.is-active { background: #2563eb; color: #fff; font-weight: 600; box-shadow: 0 2px 6px rgba(37,99,235,0.28); }
+.mtr-nav-btn .mtr-nav-pill {
+    font-size: 10px; padding: 1px 7px; border-radius: 10px;
+    background: rgba(128,128,128,0.16); font-weight: 600;
+}
+.mtr-nav-btn.is-active .mtr-nav-pill { background: rgba(255,255,255,0.22); color: #fff; }
+.mtr-settings-main { flex: 1; min-width: 0; }
+.mtr-settings-main .panel.panel-default {
+    border-radius: 12px; border: 1px solid rgba(128,128,128,0.18);
+    box-shadow: 0 2px 10px rgba(0,0,0,0.04); margin-bottom: 18px; overflow: hidden;
+}
+.mtr-settings-main .panel-default > .panel-heading {
+    background: rgba(128,128,128,0.05); border-bottom: 1px solid rgba(128,128,128,0.14);
+    padding: 12px 18px; font-size: 14px;
+}
+.mtr-settings-main .panel-body { padding: 18px 20px; }
+.mtr-settings-main .form-control { border-radius: 6px; }
+.mtr-settings-main .btn { border-radius: 6px; }
+.mtr-settings-main .checkbox-inline { margin-right: 14px; margin-bottom: 6px; margin-left: 0 !important; }
+.mtr-tab-hidden { display: none !important; }
 .mtr-chip-box { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; min-height: 24px; }
-.mtr-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 12px; font-size: 11px; background: rgba(51,122,183,0.16); color: #337ab7; border: 1px solid rgba(51,122,183,0.38); font-weight: 600; }
-.mtr-chip button { border: none; background: transparent; color: #d9534f; font-weight: 700; cursor: pointer; padding: 0 2px; line-height: 1; }
-.mtr-chip button:hover { color: #a94442; }
+.mtr-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 12px; font-size: 11px; background: rgba(37,99,235,0.14); color: #2563eb; border: 1px solid rgba(37,99,235,0.34); font-weight: 600; }
+.mtr-chip button { border: none; background: transparent; color: #dc2626; font-weight: 700; cursor: pointer; padding: 0 2px; line-height: 1; }
+.mtr-chip button:hover { color: #991b1b; }
+@media (max-width: 960px) {
+    .mtr-settings-layout { flex-direction: column; }
+    .mtr-settings-nav { width: 100%; position: static; display: flex; flex-wrap: wrap; gap: 4px; }
+    .mtr-nav-btn { width: auto; flex: 1 1 auto; }
+}
 </style>
 
 <div class="mtr-settings-wrap" id="mtr-settings-root"
@@ -28,38 +77,69 @@
      data-install-vantage-url="{{ route('mtr_plugin.settings.install_vantage') }}"
      data-run-schedule-url="{{ route('mtr_plugin.settings.run_schedule') }}"
      data-run-profile-url="{{ route('mtr_plugin.settings.run_profile') }}"
-     data-csrf="{{ csrf_token() }}"
-     style="max-width: 1080px;">
+     data-csrf="{{ csrf_token() }}">
 
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+    <div class="mtr-settings-topbar">
         <div>
-            <h3 style="margin: 0;"><i class="fa fa-random"></i> LibreNMS-MTR Settings</h3>
-            <small style="opacity: 0.78;">
-                All settings are stored directly in LibreNMS (<code>plugins.settings</code>, with secrets encrypted at rest) and override <code>.env</code> without editing files or running <code>config:clear</code>.
+            <h3 style="margin: 0; font-weight: 700; font-size: 19px; display: flex; align-items: center; gap: 8px;">
+                <span style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:rgba(37,99,235,0.14);color:#2563eb;"><i class="fa fa-random"></i></span>
+                LibreNMS-MTR Settings
                 @if (! empty($settings['has_db_settings']))
-                    <span class="label label-info" style="margin-left: 4px;">Database overrides active</span>
+                    <span class="label label-info" style="font-size: 11px; border-radius: 10px; padding: 3px 8px;">DB overrides active</span>
                 @else
-                    <span class="label label-default" style="margin-left: 4px;">Using defaults / .env</span>
+                    <span class="label label-default" style="font-size: 11px; border-radius: 10px; padding: 3px 8px;">Defaults / .env</span>
                 @endif
-            </small>
+            </h3>
+            <small style="opacity: 0.72;">Stored in LibreNMS (<code>plugins.settings</code>, secrets encrypted at rest) — no config edits or <code>config:clear</code> needed.</small>
         </div>
-        <div style="display: flex; gap: 6px;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <a href="{{ route('mtr_plugin.sites') }}" class="btn btn-default btn-sm"><i class="fa fa-building"></i> Site Workspace</a>
             <a href="{{ route('mtr_plugin.overview') }}" class="btn btn-default btn-sm"><i class="fa fa-globe"></i> Fleet Overview</a>
+            <button type="submit" form="mtr-settings-form" class="btn btn-primary btn-sm" style="background:#2563eb;border-color:#2563eb;font-weight:600;padding:6px 14px;"><i class="fa fa-save"></i> Save Settings</button>
         </div>
     </div>
 
     @if (session('mtr_status'))
-        <div class="alert alert-success">{{ session('mtr_status') }}</div>
+        <div class="alert alert-success" style="border-radius: 10px;">{{ session('mtr_status') }}</div>
     @endif
     @if (session('mtr_error'))
-        <div class="alert alert-danger">{{ session('mtr_error') }}</div>
+        <div class="alert alert-danger" style="border-radius: 10px;">{{ session('mtr_error') }}</div>
     @endif
 
-    <form method="POST" action="{{ route('mtr_plugin.settings.save') }}">
+    <div class="mtr-settings-layout">
+        <nav class="mtr-settings-nav" aria-label="MTR Settings sections">
+            <button type="button" class="mtr-nav-btn is-active" data-mtr-nav="general">
+                <span><i class="fa fa-sliders" style="width:16px;"></i> General &amp; Offline</span>
+            </button>
+            <button type="button" class="mtr-nav-btn" data-mtr-nav="security">
+                <span><i class="fa fa-shield" style="width:16px;"></i> Security &amp; Limits</span>
+            </button>
+            <button type="button" class="mtr-nav-btn" data-mtr-nav="storage">
+                <span><i class="fa fa-database" style="width:16px;"></i> Storage &amp; Schedule</span>
+            </button>
+            <button type="button" class="mtr-nav-btn" data-mtr-nav="profiles">
+                <span><i class="fa fa-bullseye" style="width:16px;"></i> Targets &amp; Profiles</span>
+                <span class="mtr-nav-pill">{{ count($settings['test_profiles'] ?? []) }}</span>
+            </button>
+            <button type="button" class="mtr-nav-btn" data-mtr-nav="integrations">
+                <span><i class="fa fa-plug" style="width:16px;"></i> API, MCP &amp; Webhook</span>
+            </button>
+            <button type="button" class="mtr-nav-btn" data-mtr-nav="probes">
+                <span><i class="fa fa-server" style="width:16px;"></i> Remote Probes</span>
+                <span class="mtr-nav-pill">{{ count($vantagesList) }}</span>
+            </button>
+            <div style="border-top: 1px solid rgba(128,128,128,0.16); margin: 6px 4px;"></div>
+            <button type="button" class="mtr-nav-btn" data-mtr-nav="all">
+                <span><i class="fa fa-list-ul" style="width:16px;"></i> Show All Sections</span>
+            </button>
+        </nav>
+
+        <div class="mtr-settings-main">
+    <form id="mtr-settings-form" method="POST" action="{{ route('mtr_plugin.settings.save') }}">
         @csrf
 
-        <div class="panel panel-default">
-            <div class="panel-heading"><strong>General, Local MTR Binary &amp; Probe Defaults</strong></div>
+        <div class="panel panel-default" data-mtr-tab="general">
+            <div class="panel-heading"><strong><i class="fa fa-cog"></i> General, Local MTR Binary &amp; Probe Defaults</strong></div>
             <div class="panel-body">
                 <div class="row">
                     <div class="col-sm-6 form-group">
@@ -124,7 +204,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="security">
             <div class="panel-heading"><strong><i class="fa fa-shield"></i> Probe Security, CIDR Policy &amp; Multi-Tier Rate Limiting</strong></div>
             <div class="panel-body">
                 <div class="row">
@@ -164,7 +244,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="storage">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Snapshot Storage, Rollups &amp; Retention</strong>
                 @if (! empty($storageInfo))
@@ -228,7 +308,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="storage">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Asynchronous Job Queue &amp; Concurrency Control</strong>
                 <a href="{{ route('mtr_plugin.jobs') }}" class="btn btn-xs btn-default"><i class="fa fa-tasks"></i> Open Job Queue Monitor</a>
@@ -270,7 +350,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="storage">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Scheduled / Automatic Captures (LibreNMS Scheduler &amp; CLI)</strong>
                 <div style="display: flex; align-items: center; gap: 8px;">
@@ -413,7 +493,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="profiles">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>External / SaaS / Cloud Targets <small style="font-weight: normal; opacity: 0.75;">(Non-LibreNMS destinations)</small></strong>
                 <button type="button" id="mtr-add-ext-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add External Target</button>
@@ -451,7 +531,7 @@
         @php
             $groupThresholdsList = is_array($settings['group_thresholds'] ?? null) ? $settings['group_thresholds'] : [];
         @endphp
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="profiles">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Custom Alert Thresholds per Device Group</strong>
                 <button type="button" id="mtr-add-gt-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add Group Threshold</button>
@@ -486,7 +566,7 @@
         @php
             $testProfilesList = is_array($settings['test_profiles'] ?? null) ? $settings['test_profiles'] : [];
         @endphp
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="profiles">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong><i class="fa fa-sliders"></i> Named Test Profiles <small style="font-weight: normal; opacity: 0.75;">(Reusable templates for WAN, M365, SAP, Voice, Video, VPN, OT)</small></strong>
                 <div style="display: flex; gap: 6px; align-items: center;">
@@ -567,7 +647,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="integrations">
             <div class="panel-heading"><strong>Alert Transport / n8n Webhook (Auto-Capture on Alert)</strong></div>
             <div class="panel-body">
                 <div class="form-group">
@@ -592,7 +672,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="integrations">
             <div class="panel-heading"><strong>Versioned REST API v1 &amp; On-Premises MCP Server</strong></div>
             <div class="panel-body">
                 <div class="form-group">
@@ -620,7 +700,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="general">
             <div class="panel-heading"><strong>Offline Enterprise Mode &amp; Internal IP Prefix Classification (Air-Gapped / Nautobot)</strong></div>
             <div class="panel-body">
                 @php
@@ -655,7 +735,7 @@
             </div>
         </div>
 
-        <div class="panel panel-default">
+        <div class="panel panel-default" data-mtr-tab="probes">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Remote Poller Vantages (<code>probe/mtr-probe.py</code>)</strong>
                 <div style="display: flex; gap: 6px;">
@@ -810,8 +890,37 @@
             </div>
         </div>
 
-        <button type="submit" class="btn btn-primary"><i class="fa fa-save"></i> Save Settings</button>
+        <div style="display: flex; justify-content: flex-end; margin-top: 8px;">
+            <button type="submit" class="btn btn-primary" style="background:#2563eb;border-color:#2563eb;font-weight:600;padding:8px 18px;"><i class="fa fa-save"></i> Save Settings</button>
+        </div>
     </form>
+        </div>
+    </div>
+
+<script>
+(function () {
+    const root = document.getElementById('mtr-settings-root');
+    if (!root) return;
+    const navBtns = Array.from(root.querySelectorAll('[data-mtr-nav]'));
+    const panels = Array.from(root.querySelectorAll('[data-mtr-tab]'));
+    function activate(tab) {
+        const key = tab || 'general';
+        navBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.mtrNav === key));
+        panels.forEach((p) => {
+            const show = key === 'all' || p.dataset.mtrTab === key;
+            p.classList.toggle('mtr-tab-hidden', !show);
+        });
+        try { sessionStorage.setItem('mtr_settings_tab', key); } catch (e) {}
+        if (history.replaceState) { history.replaceState(null, '', '#' + key); }
+    }
+    navBtns.forEach((b) => b.addEventListener('click', () => activate(b.dataset.mtrNav)));
+    const hashTab = (window.location.hash || '').replace('#', '');
+    let savedTab = '';
+    try { savedTab = sessionStorage.getItem('mtr_settings_tab') || ''; } catch (e) {}
+    const validTabs = new Set(navBtns.map((b) => b.dataset.mtrNav));
+    activate(validTabs.has(hashTab) ? hashTab : (validTabs.has(savedTab) ? savedTab : 'general'));
+})();
+</script>
 </div>
 
 <script>
