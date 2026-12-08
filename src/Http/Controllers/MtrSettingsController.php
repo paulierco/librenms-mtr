@@ -229,6 +229,8 @@ final class MtrSettingsController extends Controller
             'adaptive_critical_groups' => (string) $request->input('adaptive_critical_groups', ''),
             'webhook_secret' => (string) $request->input('webhook_secret', ''),
             'clear_webhook_secret' => $request->boolean('clear_webhook_secret'),
+            'api_token' => (string) $request->input('api_token', ''),
+            'clear_api_token' => $request->boolean('clear_api_token'),
             'external_targets' => $externalTargets,
             'group_thresholds' => $groupThresholds,
             'test_profiles' => $testProfiles,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\Route;
+use LibreNMS\Plugins\Mtr\Http\Controllers\MtrApiController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrDeviceController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrJobController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrOverviewController;
@@ -181,3 +182,25 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
 Route::post('/plugin/mtr/webhook/alert', [MtrWebhookController::class, 'captureAlert'])
     ->withoutMiddleware([VerifyCsrfToken::class])
     ->name('mtr_plugin.webhook.alert');
+
+// Versioned REST API v1 (for automation & on-premises MCP server)
+Route::prefix('api/v1/mtr')
+    ->withoutMiddleware([VerifyCsrfToken::class])
+    ->name('mtr_plugin.api.v1.')
+    ->group(function (): void {
+        Route::get('/schema', [MtrApiController::class, 'schema'])->name('schema');
+        Route::post('/run', [MtrApiController::class, 'run'])->name('run');
+        Route::get('/snapshots/{snapshotId}', [MtrApiController::class, 'getSnapshot'])
+            ->whereNumber('snapshotId')
+            ->name('snapshot');
+        Route::get('/compare', [MtrApiController::class, 'comparePaths'])->name('compare');
+        Route::get('/path-health', [MtrApiController::class, 'getPathHealth'])->name('path_health');
+        Route::get('/hops/{ip}', [MtrApiController::class, 'getHopHistory'])
+            ->where('ip', '[0-9a-fA-F\.:]+')
+            ->name('hop_history');
+        Route::get('/affected-devices', [MtrApiController::class, 'getAffectedDevices'])->name('affected_devices');
+        Route::get('/provider-health', [MtrApiController::class, 'getProviderHealth'])->name('provider_health');
+        Route::get('/incidents', [MtrApiController::class, 'getIncidents'])->name('incidents');
+        Route::get('/baseline', [MtrApiController::class, 'getBaseline'])->name('baseline');
+        Route::get('/probes', [MtrApiController::class, 'listProbes'])->name('probes');
+    });

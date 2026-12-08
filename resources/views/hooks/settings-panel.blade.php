@@ -592,6 +592,34 @@
         </div>
 
         <div class="panel panel-default">
+            <div class="panel-heading"><strong>Versioned REST API v1 &amp; On-Premises MCP Server</strong></div>
+            <div class="panel-body">
+                <div class="form-group">
+                    <label>REST API v1 Base URL</label>
+                    <input type="text" class="form-control input-sm" style="font-family: monospace;" value="{{ url('/api/v1/mtr') }}" readonly>
+                    <p class="help-block" style="margin-bottom: 0;">
+                        Authenticate with <code>Authorization: Bearer &lt;token&gt;</code>, <code>X-Mtr-Api-Token: &lt;token&gt;</code>, or a native LibreNMS <code>X-Auth-Token</code>.
+                        Powers the standalone Python MCP server (<code>mcp/librenms-mtr-mcp.py</code>) with 10 deterministic tools (<code>mtr_run</code>, <code>mtr_get_snapshot</code>, <code>mtr_compare_paths</code>, <code>mtr_get_path_health</code>, <code>mtr_get_hop_history</code>, <code>mtr_get_affected_devices</code>, <code>mtr_get_provider_health</code>, <code>mtr_get_incidents</code>, <code>mtr_get_baseline</code>, <code>mtr_list_probes</code>).
+                    </p>
+                </div>
+                <div class="row">
+                    <div class="col-sm-8 form-group" style="margin-bottom: 0;">
+                        <label>MTR API Token @if (! empty($settings['has_db_api_token'])) <span class="label label-success">Stored Encrypted</span> @endif</label>
+                        <div class="input-group input-group-sm">
+                            <input type="text" id="mtr-api-token" name="api_token" class="form-control" style="font-family: monospace;" placeholder="Leave blank to keep existing API token (or set MTR_PLUGIN_API_TOKEN)">
+                            <span class="input-group-btn">
+                                <button type="button" id="mtr-gen-api-token-btn" class="btn btn-default" onclick="(function(){var b=new Uint8Array(24);(window.crypto||window.msCrypto).getRandomValues(b);var h=Array.prototype.map.call(b,function(x){return ('0'+x.toString(16)).slice(-2);}).join('');var el=document.getElementById('mtr-api-token');if(el){el.value=h;}})();"><i class="fa fa-key"></i> Generate</button>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="col-sm-4 form-group" style="padding-top: 24px; margin-bottom: 0;">
+                        <label class="checkbox-inline"><input type="checkbox" name="clear_api_token" value="1"> Clear stored token</label>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Remote Poller Vantages (<code>probe/mtr-probe.py</code>)</strong>
                 <div style="display: flex; gap: 6px;">

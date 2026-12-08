@@ -19,6 +19,7 @@ require_once __DIR__.'/../src/Services/BidirectionalMtrService.php';
 require_once __DIR__.'/../src/Services/RouteFingerprintAnalyzer.php';
 require_once __DIR__.'/../src/Services/MtuDiscoveryService.php';
 require_once __DIR__.'/../src/Services/SyntheticMonitorService.php';
+require_once __DIR__.'/../src/Services/MtrApiEvidenceService.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
@@ -29,6 +30,7 @@ use LibreNMS\Plugins\Mtr\Services\GlobalHealthMapService;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
 use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
+use LibreNMS\Plugins\Mtr\Services\MtrApiEvidenceService;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
@@ -1066,5 +1068,72 @@ try {
     $iperfGuarded = true;
 }
 ok($iperfGuarded, 'enforces strict opt-in confirmation before running iPerf3 throughput tests');
+
+// --- Versioned REST API v1 & MCP Deterministic Evidence Engine (v3.9.0) ---
+$apiSnaps = [
+    [
+        'id' => 501,
+        'device_id' => 11,
+        'device_hostname' => 'ro-bucharest-wan-01',
+        'target' => '10.90.1.1',
+        'vantage_id' => 'bucharest',
+        'vantage_label' => 'Bucharest',
+        'status' => 'degraded',
+        'avg_rtt' => 88.5,
+        'end_to_end_loss' => 12.0,
+        'hop_count' => 3,
+        'created_at' => '2026-12-08T09:00:00Z',
+        'payload' => [
+            'hops' => [
+                ['hop' => 1, 'ip' => '10.10.0.1', 'host' => 'gw-ro', 'asn' => 'AS64512', 'owner_label' => 'Corp WAN', 'avg' => 2.0, 'loss' => 0.0, 'delta_ms' => 2.0],
+                ['hop' => 2, 'ip' => '80.150.1.1', 'host' => 'fra-edge.dtag.de', 'asn' => 'AS3320', 'owner_label' => 'Deutsche Telekom', 'avg' => 84.0, 'loss' => 12.0, 'delta_ms' => 82.0],
+                ['hop' => 3, 'ip' => '10.90.1.1', 'host' => 'sap-gw-01', 'asn' => 'AS64512', 'owner_label' => 'Corp WAN', 'avg' => 88.5, 'loss' => 12.0, 'delta_ms' => 4.5],
+            ],
+        ],
+    ],
+    [
+        'id' => 502,
+        'device_id' => 12,
+        'device_hostname' => 'de-frankfurt-wan-01',
+        'target' => '10.90.1.2',
+        'vantage_id' => 'frankfurt',
+        'vantage_label' => 'Frankfurt',
+        'status' => 'healthy',
+        'avg_rtt' => 14.0,
+        'end_to_end_loss' => 0.0,
+        'hop_count' => 2,
+        'created_at' => '2026-12-08T09:01:00Z',
+        'payload' => [
+            'hops' => [
+                ['hop' => 1, 'ip' => '62.115.1.1', 'host' => 'fra-b1.twelve99.net', 'asn' => 'AS1299', 'owner_label' => 'Arelion', 'avg' => 8.0, 'loss' => 0.0, 'delta_ms' => 8.0],
+                ['hop' => 2, 'ip' => '10.90.1.2', 'host' => 'sap-gw-02', 'asn' => 'AS64512', 'owner_label' => 'Corp WAN', 'avg' => 14.0, 'loss' => 0.0, 'delta_ms' => 6.0],
+            ],
+        ],
+    ],
+];
+$apiLocs = [11 => 'Romania - Bucharest', 12 => 'Germany - Frankfurt'];
+
+$provHealth = MtrApiEvidenceService::buildProviderHealth($apiSnaps, $apiLocs, '3320');
+ok(
+    count($provHealth['providers']) === 1
+    && $provHealth['providers'][0]['asn'] === 'AS3320'
+    && $provHealth['providers'][0]['status'] === 'degraded'
+    && in_array('Romania - Bucharest', $provHealth['providers'][0]['affected_sites'], true),
+    'aggregates degraded ISP/ASN health and affected sites deterministically'
+);
+
+$affectedRo = MtrApiEvidenceService::filterAffectedDevices($apiSnaps, $apiLocs, ['location' => 'Romania']);
+ok(
+    $affectedRo['summary']['affected_count'] === 1
+    && $affectedRo['devices'][0]['hostname'] === 'ro-bucharest-wan-01'
+    && $affectedRo['devices'][0]['worst_hop']['ip'] === '80.150.1.1',
+    'filters impacted devices by LibreNMS location and identifies worst hop'
+);
+
+$affectedByAsn = MtrApiEvidenceService::filterAffectedDevices($apiSnaps, $apiLocs, ['asn' => 'AS1299']);
+ok(
+    $affectedByAsn['summary']['affected_count'] === 0,
+    'excludes healthy paths from affected-devices by default'
+);
 
 echo "\nAll {$passed} unit assertions passed.\n";

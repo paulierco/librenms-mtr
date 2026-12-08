@@ -41,6 +41,9 @@ return [
     // Webhook secret for LibreNMS Alert Transport / n8n alert-triggered captures.
     'webhook_secret' => env('MTR_PLUGIN_WEBHOOK_SECRET', ''),
 
+    // Dedicated bearer / X-Mtr-Api-Token secret for versioned REST API v1 & MCP server.
+    'api_token' => env('MTR_PLUGIN_API_TOKEN', ''),
+
     // Optional JSON array of remote probe vantages.
     'vantages' => [],
 ];

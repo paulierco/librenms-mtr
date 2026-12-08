@@ -75,6 +75,8 @@ final class SettingsStore
             'job_max_retries' => self::clampInt((int) self::cfg($k.'.job_max_retries', 2), 0, 5),
             'webhook_secret' => trim((string) self::cfg($k.'.webhook_secret', '')),
             'has_db_webhook_secret' => false,
+            'api_token' => trim((string) self::cfg($k.'.api_token', '')),
+            'has_db_api_token' => false,
             'has_db_settings' => false,
             'schedule_enabled' => (bool) self::cfg($k.'.schedule_enabled', false),
             'schedule_frequency' => self::normalizeFrequency((string) self::cfg($k.'.schedule_frequency', 'daily')),
@@ -247,6 +249,13 @@ final class SettingsStore
                 $defaults['has_db_webhook_secret'] = true;
             }
         }
+        if (! empty($stored['api_token_encrypted']) && is_string($stored['api_token_encrypted'])) {
+            $dec = self::decryptSecret($stored['api_token_encrypted']);
+            if ($dec !== '') {
+                $defaults['api_token'] = $dec;
+                $defaults['has_db_api_token'] = true;
+            }
+        }
         if (isset($stored['vantages']) && is_array($stored['vantages'])) {
             $defaults['vantages'] = self::hydrateVantages($stored['vantages']);
         }
@@ -334,6 +343,12 @@ final class SettingsStore
                 unset($next['webhook_secret_encrypted']);
             } elseif (isset($input['webhook_secret']) && trim((string) $input['webhook_secret']) !== '') {
                 $next['webhook_secret_encrypted'] = self::encryptSecret(trim((string) $input['webhook_secret']));
+            }
+
+            if (! empty($input['clear_api_token'])) {
+                unset($next['api_token_encrypted']);
+            } elseif (isset($input['api_token']) && trim((string) $input['api_token']) !== '') {
+                $next['api_token_encrypted'] = self::encryptSecret(trim((string) $input['api_token']));
             }
 
             if (array_key_exists('external_targets', $input) && is_array($input['external_targets'])) {
