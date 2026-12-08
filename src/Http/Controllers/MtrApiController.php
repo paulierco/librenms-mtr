@@ -14,6 +14,7 @@ use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
+use LibreNMS\Plugins\Mtr\Services\LanTopologyCorrelator;
 use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrApiEvidenceService;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
@@ -264,7 +265,7 @@ final class MtrApiController extends Controller
             $recent = $store->listForDevice((int) $device->device_id, $limit);
             $locations = FleetIncidentCorrelator::resolveDeviceLocations([(int) $device->device_id]);
 
-            return $this->ok([
+            $payload = [
                 'scope' => 'device',
                 'device_id' => (int) $device->device_id,
                 'hostname' => (string) $device->hostname,
@@ -272,7 +273,16 @@ final class MtrApiController extends Controller
                 'location' => $locations[(int) $device->device_id] ?? '',
                 'latest_by_probe' => $byVantage,
                 'recent_snapshots' => $recent,
-            ]);
+            ];
+            if ($request->boolean('include_l2', false)) {
+                $latestFull = $recent !== [] ? $store->find((int) $recent[0]['id']) : null;
+                $trace = is_array($latestFull['payload'] ?? null) ? $latestFull['payload'] : ['target' => $payload['target'], 'hops' => []];
+                $trace['device_id'] = (int) $device->device_id;
+                $trace['device_hostname'] = (string) $device->hostname;
+                $payload['l2_l3_path'] = LanTopologyCorrelator::correlateTrace($trace);
+            }
+
+            return $this->ok($payload);
         }
 
         if ($target !== '') {

@@ -71,6 +71,7 @@
      data-compare-url="{{ route('mtr_plugin.device.compare', ['device' => $device->device_id]) }}"
      data-bidir-url="{{ route('mtr_plugin.bidirectional') }}"
      data-mtu-url="{{ route('mtr_plugin.mtu') }}"
+     data-l2-url="{{ route('mtr_plugin.device.l2_path', ['device' => $device->device_id]) }}"
      data-device-id="{{ $device->device_id }}"
      data-csrf="{{ csrf_token() }}">
 
@@ -208,6 +209,9 @@
             <button type="button" id="mtr-mtu-btn" class="btn btn-default btn-sm" title="Automated Path MTU Discovery (DF-bit binary search, PMTUD black-hole &amp; VPN/tunnel impact)">
                 <i class="fa fa-arrows-h"></i> MTU
             </button>
+            <button type="button" id="mtr-l2-btn" class="btn btn-default btn-sm" title="Combined Layer 2 / Layer 3 LAN topology path using LibreNMS LLDP/CDP, FDB, ARP, VLAN &amp; LACP">
+                <i class="fa fa-sitemap"></i> L2/L3 Path
+            </button>
             <button type="button" id="mtr-baseline-btn" class="btn btn-default btn-sm" title="Run MTR and pin as baseline">
                 <i class="fa fa-bookmark-o"></i> Baseline
             </button>
@@ -276,6 +280,17 @@
             <button type="button" id="mtr-mtu-close-btn" class="btn btn-default btn-xs">Close</button>
         </div>
         <div id="mtr-mtu-result"></div>
+    </div>
+
+    <div id="mtr-l2-panel" style="display: none; margin-bottom: 12px; background: #14171c; color: #e6edf3; border: 1px solid #2b313a; border-radius: 10px; padding: 16px 18px;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 10px;">
+            <div>
+                <div style="font-size: 16px; font-weight: 700;">Combined Layer 2 / Layer 3 path</div>
+                <div style="font-size: 12px; color: #8b949e;">Enriched LAN troubleshooting view (LibreNMS LLDP/CDP, FDB, ARP, VLAN, LACP + MTR)</div>
+            </div>
+            <button type="button" id="mtr-l2-close-btn" class="btn btn-default btn-xs">Close</button>
+        </div>
+        <div id="mtr-l2-result"></div>
     </div>
 
     <div id="mtr-error-box" class="alert alert-danger" style="display: none;"></div>
@@ -1495,6 +1510,78 @@
                 mtuRes.innerHTML = '<div class="alert alert-danger" style="margin:0;padding:8px 10px;">MTU discovery request failed.</div>';
             } finally {
                 mtuBtn.disabled = false;
+            }
+        });
+    }
+
+    const l2Btn = document.getElementById('mtr-l2-btn');
+    const l2Panel = document.getElementById('mtr-l2-panel');
+    const l2Close = document.getElementById('mtr-l2-close-btn');
+    const l2Res = document.getElementById('mtr-l2-result');
+    const l2Url = app.dataset.l2Url || '';
+
+    if (l2Close && l2Panel) {
+        l2Close.addEventListener('click', () => { l2Panel.style.display = 'none'; });
+    }
+    if (l2Btn && l2Panel && l2Res && l2Url) {
+        l2Btn.addEventListener('click', async () => {
+            l2Btn.disabled = true;
+            l2Panel.style.display = 'block';
+            l2Res.innerHTML = '<div style="padding:8px;color:#8b949e;"><i class="fa fa-spinner fa-spin"></i> Correlating LibreNMS LLDP/CDP, FDB, ARP, VLAN &amp; LACP topology...</div>';
+            try {
+                const res = await fetch(l2Url, { headers: { 'Accept': 'application/json' } });
+                const data = await res.json();
+                if (!res.ok || !data.ok || !data.l2_path) {
+                    l2Res.innerHTML = '<div style="color:#f85149;">Failed to load L2/L3 correlation.</div>';
+                    return;
+                }
+                const p = data.l2_path;
+                const roleIcon = (r) => {
+                    if (r === 'endpoint') return 'fa-desktop';
+                    if (r === 'access' || r === 'distribution') return 'fa-sitemap';
+                    if (r === 'core') return 'fa-server';
+                    if (r === 'firewall') return 'fa-shield';
+                    if (r === 'wan') return 'fa-globe';
+                    return 'fa-random';
+                };
+                const nodes = Array.isArray(p.nodes) ? p.nodes : [];
+                let html = '<div style="margin-top:6px;">';
+                nodes.forEach((n, idx) => {
+                    const isErr = n.status === 'degraded';
+                    const isWarn = n.status === 'warning';
+                    const iconColor = isErr ? '#f85149' : (isWarn ? '#d29922' : (n.layer === 'L2' || n.role === 'firewall' ? '#3fb950' : '#c9d1d9'));
+                    const layerPill = n.layer === 'L2'
+                        ? '<span style="font-size:10px;padding:1px 6px;border-radius:10px;background:rgba(88,166,255,0.16);color:#79c0ff;margin-left:6px;">Inferred L2 · ' + esc(n.discovery_protocol || 'LLDP') + '</span>'
+                        : (n.layer === 'L3' ? '<span style="font-size:10px;padding:1px 6px;border-radius:10px;background:rgba(139,148,158,0.18);color:#8b949e;margin-left:6px;">Observed L3 · MTR</span>' : '');
+                    const statusPill = n.badge
+                        ? '<span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:12px;margin-left:8px;background:' + (isErr ? 'rgba(248,81,73,0.22);color:#ff7b72;' : 'rgba(210,153,34,0.22);color:#e3b341;') + '">' + esc(n.badge) + '</span>'
+                        : '';
+                    const titleHtml = n.device_id
+                        ? '<a href="/device/device=' + encodeURIComponent(n.device_id) + '/" style="color:#e6edf3;text-decoration:none;">' + esc(n.title) + '</a>'
+                        : esc(n.title);
+                    html += '<div style="display:flex;align-items:flex-start;gap:12px;">';
+                    html += '<div style="display:flex;flex-direction:column;align-items:center;width:22px;flex-shrink:0;">';
+                    html += '<i class="fa ' + roleIcon(n.role) + '" style="font-size:15px;color:' + iconColor + ';margin-top:2px;"></i>';
+                    if (idx < nodes.length - 1) {
+                        html += '<div style="width:2px;height:28px;background:#30363d;margin:4px 0;"></div>';
+                    }
+                    html += '</div>';
+                    html += '<div style="padding-bottom:10px;">';
+                    html += '<div style="font-weight:600;font-size:14px;line-height:1.3;">' + titleHtml + statusPill + layerPill + '</div>';
+                    if (n.subtitle) {
+                        html += '<div style="font-size:12px;color:#8b949e;margin-top:2px;">' + esc(n.subtitle) + '</div>';
+                    }
+                    html += '</div></div>';
+                });
+                html += '</div>';
+                const verdictColor = p.fault_layer === 'L2' || p.fault_layer === 'L3' ? '#ff7b72' : '#3fb950';
+                html += '<div style="border-top:1px solid #2b313a;margin-top:8px;padding-top:10px;font-size:13px;font-weight:600;color:' + verdictColor + ';">' + esc(p.suspected_problem || '') + '</div>';
+                html += '<div style="font-size:11px;color:#8b949e;margin-top:6px;"><i class="fa fa-info-circle"></i> ' + esc(p.inference_note || '') + '</div>';
+                l2Res.innerHTML = html;
+            } catch (e) {
+                l2Res.innerHTML = '<div style="color:#f85149;">L2/L3 correlation request failed.</div>';
+            } finally {
+                l2Btn.disabled = false;
             }
         });
     }

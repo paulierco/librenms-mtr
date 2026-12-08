@@ -11,6 +11,7 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
+use LibreNMS\Plugins\Mtr\Services\LanTopologyCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
@@ -238,6 +239,42 @@ final class MtrDeviceController extends Controller
 
         return response()->json($snap, 200, [
             'Content-Disposition' => "attachment; filename=\"mtr-{$safeHost}-{$snapshotId}.json\"",
+        ]);
+    }
+
+    /**
+     * GET /plugin/mtr/device/{device}/l2-path
+     * Correlate the latest (or requested) MTR snapshot for this device with LibreNMS
+     * LLDP/CDP, FDB, ARP, VLAN, and LACP topology tables.
+     */
+    public function l2Path(Request $request, Device $device, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        $this->authorize('view', $device);
+
+        $store = $service->snapshotStore();
+        $snapshotId = $request->filled('snapshot_id') ? (int) $request->input('snapshot_id') : 0;
+        $snap = $snapshotId > 0 ? $store->find($snapshotId) : null;
+        if ($snap === null) {
+            $recent = $store->listForDevice((int) $device->device_id, 1);
+            if ($recent !== []) {
+                $snap = $store->find((int) $recent[0]['id']);
+            }
+        }
+
+        $trace = is_array($snap['payload'] ?? null) ? $snap['payload'] : [
+            'target' => $service->resolveDeviceTarget($device),
+            'hops' => [],
+        ];
+        $trace['device_id'] = (int) $device->device_id;
+        $trace['device_hostname'] = (string) $device->hostname;
+
+        $combined = LanTopologyCorrelator::correlateTrace($trace);
+
+        return response()->json([
+            'ok' => true,
+            'snapshot_id' => $snap !== null ? (int) ($snap['id'] ?? 0) : null,
+            'l2_path' => $combined,
         ]);
     }
 }

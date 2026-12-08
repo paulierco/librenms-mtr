@@ -28,6 +28,7 @@ require_once __DIR__.'/../src/Services/RouteFingerprintAnalyzer.php';
 require_once __DIR__.'/../src/Services/MtuDiscoveryService.php';
 require_once __DIR__.'/../src/Services/SyntheticMonitorService.php';
 require_once __DIR__.'/../src/Services/MtrApiEvidenceService.php';
+require_once __DIR__.'/../src/Services/LanTopologyCorrelator.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
@@ -37,6 +38,7 @@ use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\GlobalHealthMapService;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
+use LibreNMS\Plugins\Mtr\Services\LanTopologyCorrelator;
 use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrApiEvidenceService;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
@@ -1142,6 +1144,66 @@ $affectedByAsn = MtrApiEvidenceService::filterAffectedDevices($apiSnaps, $apiLoc
 ok(
     $affectedByAsn['summary']['affected_count'] === 0,
     'excludes healthy paths from affected-devices by default'
+);
+
+// --- Combined Layer 2 / Layer 3 LAN Topology Correlation (v4.1.0) ---
+$lanTrace = [
+    'device_id' => 900,
+    'device_hostname' => 'Industrial workstation',
+    'target' => '10.120.50.25',
+    'hops' => [
+        ['hop' => 1, 'ip' => '10.120.50.1', 'host' => 'lan-core-01', 'librenms_device_id' => 300, 'librenms_hostname' => 'LAN core switch', 'loss' => 0.0, 'avg' => 1.4, 'kind' => 'internal'],
+        ['hop' => 2, 'ip' => '10.120.0.1', 'host' => 'fg-plant-01', 'librenms_device_id' => 400, 'librenms_hostname' => 'FortiGate firewall', 'loss' => 0.0, 'avg' => 2.1, 'kind' => 'internal'],
+        ['hop' => 3, 'ip' => '172.16.10.1', 'host' => 'veloc-edge-01', 'loss' => 0.0, 'avg' => 4.2, 'kind' => 'isp', 'owner_label' => 'WAN team responsibility'],
+    ],
+];
+$lanCtx = [
+    'arp' => [['device_id' => 300, 'port_id' => 3001, 'mac_address' => '00:1b:21:aa:bb:cc', 'ipv4_address' => '10.120.50.25']],
+    'fdb' => [
+        ['device_id' => 100, 'port_id' => 1024, 'mac_address' => '00:1b:21:aa:bb:cc', 'vlan_id' => 750],
+        ['device_id' => 200, 'port_id' => 2001, 'mac_address' => '00:1b:21:aa:bb:cc', 'vlan_id' => 750],
+    ],
+    'vlans' => [750 => ['vlan_id' => 750, 'vlan_vlan' => 750, 'vlan_name' => 'OT-Plant']],
+    'links' => [
+        ['local_device_id' => 100, 'local_port_id' => 1049, 'remote_device_id' => 200, 'remote_port_id' => 2001, 'protocol' => 'lldp'],
+        ['local_device_id' => 200, 'local_port_id' => 2010, 'remote_device_id' => 300, 'remote_port_id' => 3010, 'protocol' => 'lldp'],
+    ],
+    'lacp' => [
+        ['device_id' => 200, 'lag_port_id' => 2910, 'member_port_id' => 2001],
+    ],
+    'ports' => [
+        1024 => ['port_id' => 1024, 'device_id' => 100, 'ifName' => '1/1/24', 'ifSpeed' => 1_000_000_000, 'ifOperStatus' => 'up', 'in_errors_delta' => 0, 'out_errors_delta' => 0, 'in_discards_delta' => 0, 'out_discards_delta' => 0],
+        2001 => ['port_id' => 2001, 'device_id' => 200, 'ifName' => '1/1/1', 'ifSpeed' => 10_000_000_000, 'ifOperStatus' => 'up', 'in_errors_delta' => 0, 'out_errors_delta' => 0, 'in_discards_delta' => 0, 'out_discards_delta' => 0],
+        2910 => ['port_id' => 2910, 'device_id' => 200, 'ifName' => 'LACP 10', 'ifSpeed' => 20_000_000_000, 'ifOperStatus' => 'up', 'in_errors_delta' => 0, 'out_errors_delta' => 0, 'in_discards_delta' => 0, 'out_discards_delta' => 42],
+        3010 => ['port_id' => 3010, 'device_id' => 300, 'ifName' => 'Eth1/10', 'ifSpeed' => 20_000_000_000, 'ifOperStatus' => 'up', 'in_errors_delta' => 0, 'out_errors_delta' => 0, 'in_discards_delta' => 0, 'out_discards_delta' => 0],
+    ],
+    'devices' => [
+        100 => ['device_id' => 100, 'hostname' => 'sw-acc-01', 'sysName' => 'ALE OS6860', 'hardware' => 'OS6860E-P24', 'type' => 'network'],
+        200 => ['device_id' => 200, 'hostname' => 'sw-dist-01', 'sysName' => 'Distribution-01', 'hardware' => 'OS6900', 'type' => 'network'],
+        300 => ['device_id' => 300, 'hostname' => 'sw-core-01', 'sysName' => 'LAN Core', 'hardware' => 'OS9900', 'type' => 'network'],
+    ],
+    'active_alerts' => [],
+];
+
+$combinedL2L3 = LanTopologyCorrelator::buildCombinedPath($lanTrace, $lanCtx);
+ok(
+    $combinedL2L3['l2_available'] === true
+    && $combinedL2L3['l2_nodes_count'] === 3
+    && $combinedL2L3['vlan'] === 750
+    && $combinedL2L3['fault_layer'] === 'L2'
+    && str_contains($combinedL2L3['suspected_problem'], 'LACP 10'),
+    'correlates ARP/FDB/LLDP/LACP into combined L2/L3 path and pinpoints distribution LACP discards'
+);
+
+$l2Nodes = array_values(array_filter($combinedL2L3['nodes'], static fn (array $n): bool => $n['layer'] === 'L2'));
+$l3Nodes = array_values(array_filter($combinedL2L3['nodes'], static fn (array $n): bool => $n['layer'] === 'L3'));
+ok(
+    count($l2Nodes) === 3
+    && $l2Nodes[0]['mapping_confidence'] === 'inferred'
+    && $l2Nodes[1]['badge'] === 'Errors detected'
+    && count($l3Nodes) === 2
+    && $l3Nodes[0]['mapping_confidence'] === 'observed',
+    'marks Layer 2 hops explicitly as inferred and Layer 3 MTR hops as observed without duplicating gateway'
 );
 
 echo "\nAll {$passed} unit assertions passed.\n";

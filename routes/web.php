@@ -131,6 +131,10 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
         ->whereNumber('device')
         ->name('device.analytics');
 
+    Route::get('/device/{device}/l2-path', [MtrDeviceController::class, 'l2Path'])
+        ->whereNumber('device')
+        ->name('device.l2_path');
+
     Route::get('/device/{device}/snapshots/{snapshotId}', [MtrDeviceController::class, 'showSnapshot'])
         ->whereNumber('device')
         ->whereNumber('snapshotId')

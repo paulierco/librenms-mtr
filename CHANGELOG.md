@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1.0 — Combined Layer 2 / Layer 3 LAN Topology Correlation (LLDP/CDP, FDB, ARP, VLAN & LACP)
+- **LAN Topology Correlation Engine (`LanTopologyCorrelator`):** Combines Layer 3 MTR paths with LibreNMS Layer 2 topology tables — **ARP (`ipv4_mac`)**, **FDB / MAC tables (`ports_fdb`)**, **VLANs (`vlans`)**, **LLDP / CDP neighbors (`links`)**, **LACP LAG membership (`ports_stack`)**, **interface error/discard deltas (`ports`)**, and **active alerts (`alerts`)** — to trace the full path from endpoint through Access Switch → Distribution Switch → LAN Core → Firewall → WAN Edge.
+- **Explicit Inferred vs. Observed Labeling:** Every Layer 2 node is explicitly tagged **`Inferred L2 (LLDP/CDP/FDB)`** with an LACP/STP/redundant-topology caveat, while MTR hops are tagged **`Observed L3 (MTR)`**, avoiding false certainty in redundant switching fabrics.
+- **Automatic Layer 2 Fault Pinpointing:** Surfaces interface errors, increasing discards, down links, and LACP member anomalies on intermediate switches even when L3 MTR looks healthy (e.g., *"Suspected problem: Distribution switch uplink (LACP 10 — increasing discards)"*).
+- **Device `MTR` Tab & REST API v1 Integration:** Added the **`L2/L3 Path`** button (`GET /plugin/mtr/device/{device}/l2-path`) with a dark **Combined Layer 2 / Layer 3 Path** vertical timeline card, plus `include_l2=1` support on `GET /api/v1/mtr/path-health`.
+
 ## 4.0.0 — Modular Architecture, Typed DTOs, Runner Hardening & Realistic Fixture Suite
 - **Modular Architecture (`src/Analysis/`, `src/Execution/`, `src/DTO/`, `src/Contracts/`):**
   - Extracted `MtrOutputParser`, `LossAnalyzer`, `LatencyAnalyzer`, and `ProbeClient` from `MtrRunner` while maintaining full backward compatibility.
