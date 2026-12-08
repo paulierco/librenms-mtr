@@ -27,6 +27,7 @@ declare(strict_types=1);
  */
 
 require_once __DIR__.'/../src/Contracts/ErrorCode.php';
+require_once __DIR__.'/../src/Contracts/LossClassification.php';
 require_once __DIR__.'/../src/Contracts/MtrException.php';
 require_once __DIR__.'/../src/DTO/HopMetric.php';
 require_once __DIR__.'/../src/DTO/TraceResult.php';

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Mtr\Services;
 
 use Illuminate\Support\Facades\DB;
+use LibreNMS\Plugins\Mtr\Contracts\LossClassification;
 use Throwable;
 
 /**
@@ -362,17 +363,19 @@ final class LanTopologyCorrelator
         $devices = (array) ($context['devices'] ?? []);
         $activeAlerts = (array) ($context['active_alerts'] ?? []);
 
-        // Index LACP member_port_id => lag_port_id
+        // Index LACP member_port_id <=> lag_port_id (bidirectional so uplink detection covers logical & physical LAGs)
         $memberToLag = [];
+        $lagToMembers = [];
         foreach ($lacp as $rel) {
             $m = (int) ($rel['member_port_id'] ?? 0);
             $lag = (int) ($rel['lag_port_id'] ?? 0);
             if ($m > 0 && $lag > 0) {
                 $memberToLag[$m] = $lag;
+                $lagToMembers[$lag][] = $m;
             }
         }
 
-        // Index ports that have LLDP/CDP switch neighbors (uplink ports)
+        // Index ports that have LLDP/CDP switch neighbors (uplink ports) and propagate across LACP LAGs
         $uplinkPortIds = [];
         $adj = []; // device_id => list of neighbor link records
         foreach ($links as $l) {
@@ -380,11 +383,19 @@ final class LanTopologyCorrelator
             $rd = (int) ($l['remote_device_id'] ?? 0);
             $lp = (int) ($l['local_port_id'] ?? 0);
             $rp = (int) ($l['remote_port_id'] ?? 0);
-            if ($lp > 0) {
-                $uplinkPortIds[$lp] = true;
-            }
-            if ($rp > 0) {
-                $uplinkPortIds[$rp] = true;
+            foreach ([$lp, $rp] as $linkPid) {
+                if ($linkPid <= 0) {
+                    continue;
+                }
+                $uplinkPortIds[$linkPid] = true;
+                if (isset($memberToLag[$linkPid])) {
+                    $uplinkPortIds[$memberToLag[$linkPid]] = true;
+                }
+                if (isset($lagToMembers[$linkPid])) {
+                    foreach ($lagToMembers[$linkPid] as $memPid) {
+                        $uplinkPortIds[$memPid] = true;
+                    }
+                }
             }
             if ($ld > 0 && $rd > 0 && $ld !== $rd) {
                 $adj[$ld][] = [
@@ -411,24 +422,51 @@ final class LanTopologyCorrelator
             }
         }
 
-        // Resolve endpoint MAC & gateway device from ARP
-        $endpointMac = '';
-        $arpGatewayDeviceId = 0;
+        // Resolve endpoint MAC, gateway device & optional ARP VRF/context (prefer ARP entry on a device in the observed L3 trace)
+        $selectedArp = null;
         foreach ($arp as $a) {
             $m = self::normalizeMac((string) ($a['mac_address'] ?? ''));
-            if ($m !== '') {
-                $endpointMac = $m;
-                $arpGatewayDeviceId = (int) ($a['device_id'] ?? 0);
-                break;
+            if ($m === '') {
+                continue;
+            }
+            $aDevId = (int) ($a['device_id'] ?? 0);
+            $onTrace = $aDevId > 0 && isset($l3DeviceIds[$aDevId]);
+            if ($selectedArp === null || ($onTrace && empty($selectedArp['_on_trace']))) {
+                $selectedArp = $a;
+                $selectedArp['mac_address'] = $m;
+                $selectedArp['_on_trace'] = $onTrace;
             }
         }
+        $endpointMac = $selectedArp !== null ? (string) $selectedArp['mac_address'] : '';
+        $arpGatewayDeviceId = $selectedArp !== null ? (int) ($selectedArp['device_id'] ?? 0) : 0;
+        $arpVlanHint = $selectedArp !== null && isset($selectedArp['vlan_id']) ? (int) $selectedArp['vlan_id'] : 0;
 
-        // Locate access switch from FDB (prefer non-uplink port over trunk/uplink port)
+        // Locate access switch from FDB strictly bound to the selected endpoint MAC (never cross-contaminate MACs)
+        // Prefer: (1) non-uplink port (physical & LACP-aware), (2) non-LAG physical access port, (3) matching ARP VLAN hint
         $accessEntry = null;
+        $bestFdbScore = -1;
         foreach ($fdb as $f) {
+            $fMac = self::normalizeMac((string) ($f['mac_address'] ?? ''));
+            if ($endpointMac !== '' && $fMac !== '' && $fMac !== $endpointMac) {
+                continue;
+            }
             $pid = (int) ($f['port_id'] ?? 0);
             $isUplink = $pid > 0 && isset($uplinkPortIds[$pid]);
-            if ($accessEntry === null || (! $isUplink && ! empty($accessEntry['_is_uplink']))) {
+            $isLag = $pid > 0 && (isset($lagToMembers[$pid]) || str_contains(strtolower((string) ($ports[$pid]['ifType'] ?? '')), 'lag'));
+            $fVlan = (int) ($f['vlan_id'] ?? 0);
+
+            $score = 0;
+            if (! $isUplink) {
+                $score += 100;
+            }
+            if (! $isLag) {
+                $score += 20;
+            }
+            if ($arpVlanHint > 0 && $fVlan === $arpVlanHint) {
+                $score += 15;
+            }
+            if ($score > $bestFdbScore) {
+                $bestFdbScore = $score;
                 $accessEntry = $f;
                 $accessEntry['_is_uplink'] = $isUplink;
             }
@@ -505,7 +543,7 @@ final class LanTopologyCorrelator
             $did = (int) $step['device_id'];
             $l2VisitedDeviceIds[$did] = true;
             $dev = $devices[$did] ?? ['device_id' => $did, 'hostname' => "Device #{$did}", 'hardware' => '', 'os' => '', 'type' => 'network'];
-            $devTitle = (string) ($dev['sysName'] ?: ($dev['hostname'] ?: "Device #{$did}"));
+            $devTitle = (string) (($dev['sysName'] ?? '') ?: (($dev['hostname'] ?? '') ?: "Device #{$did}"));
             $hw = trim((string) ($dev['hardware'] ?? ''));
 
             // Determine role label
@@ -519,7 +557,7 @@ final class LanTopologyCorrelator
                 $roleLabel = 'LAN core switch';
             }
 
-            $portId = (int) ($step['via_port_id'] ?? ($step['access_port_id'] ?? 0));
+            $portId = ((int) ($step['via_port_id'] ?? 0)) ?: ((int) ($step['access_port_id'] ?? 0));
             $portInfo = $portId > 0 && isset($ports[$portId]) ? $ports[$portId] : null;
             $lagInfo = ($portId > 0 && isset($memberToLag[$portId]) && isset($ports[$memberToLag[$portId]]))
                 ? $ports[$memberToLag[$portId]]
@@ -616,11 +654,14 @@ final class LanTopologyCorrelator
 
             $nodeStatus = 'healthy';
             $badge = null;
-            if ($loss >= 5.0 && ($h['loss_classification'] ?? '') !== 'icmp_rate_limit') {
+            if (LossClassification::isForwardingLoss($h, 5.0)) {
                 $nodeStatus = 'degraded';
-                $badge = sprintf('%.1f%% loss', $loss);
+                $effLoss = array_key_exists('forwarding_loss_pct', $h) && is_numeric($h['forwarding_loss_pct'])
+                    ? (float) $h['forwarding_loss_pct']
+                    : $loss;
+                $badge = sprintf('%.1f%% loss', $effLoss);
                 if ($l3Issue === null) {
-                    $l3Issue = "Layer 3 hop {$host} ({$ip}) showing {$loss}% packet loss";
+                    $l3Issue = "Layer 3 hop {$host} ({$ip}) showing {$effLoss}% forwarding packet loss";
                 }
             } elseif (! empty($h['latency_spike'])) {
                 $nodeStatus = 'warning';

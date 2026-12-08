@@ -8,6 +8,7 @@ use LibreNMS\Plugins\Mtr\Analysis\LatencyAnalyzer;
 use LibreNMS\Plugins\Mtr\Analysis\LossAnalyzer;
 use LibreNMS\Plugins\Mtr\Analysis\MtrOutputParser;
 use LibreNMS\Plugins\Mtr\Contracts\ErrorCode;
+use LibreNMS\Plugins\Mtr\Contracts\LossClassification;
 use LibreNMS\Plugins\Mtr\Contracts\MtrException;
 use LibreNMS\Plugins\Mtr\Execution\ProbeClient;
 use RuntimeException;
@@ -798,20 +799,33 @@ final class MtrRunner
             : null;
         $rttBaselineDelta = $baseRtt !== null ? round($targetAvg - $baseRtt, 1) : null;
 
+        $effectiveE2eLoss = $targetLoss;
         if ($pathCompletion === 'incomplete_max_ttl') {
             $status = 'degraded';
+            $effectiveE2eLoss = 100.0;
             $anomalyHop = $firstRealLossHop;
             $anomalyReason = "Incomplete path: reached max TTL ({$maxHops} hops) without reaching requested destination.{$confSuffix}";
         } elseif ($pathCompletion === 'destination_filtered') {
             $status = 'warning';
             $anomalyHop = (int) $targetHop['hop'];
             $anomalyReason = "Destination did not reply to probe (likely ICMP/firewall filtering; penultimate hop responded cleanly).{$confSuffix}";
-        } elseif ($targetLoss >= 100.0) {
+        } elseif ($pathCompletion === 'unreachable' || $targetLoss >= 100.0) {
             $status = 'unreachable';
-            $anomalyHop = $firstRealLossHop;
-            $anomalyReason = $firstRealLossHop !== null
-                ? "Target unreachable (100% loss; suspected failure near Hop #{$firstRealLossHop}).{$confSuffix}"
-                : "Target unreachable (100% packet loss).{$confSuffix}";
+            $effectiveE2eLoss = 100.0;
+            $anomalyHop = $firstRealLossHop ?? (int) $targetHop['hop'];
+            if ($targetLoss < 100.0 && $requestedTarget !== null && trim($requestedTarget) !== '') {
+                $anomalyReason = sprintf(
+                    'Requested destination %s was not reached (trace terminated at Hop #%d %s).%s',
+                    trim($requestedTarget),
+                    (int) $targetHop['hop'],
+                    (string) ($targetHop['ip'] ?: ($targetHop['host'] ?? 'unknown')),
+                    $confSuffix
+                );
+            } else {
+                $anomalyReason = $firstRealLossHop !== null
+                    ? "Target unreachable (100% loss; suspected failure near Hop #{$firstRealLossHop}).{$confSuffix}"
+                    : "Target unreachable (100% packet loss).{$confSuffix}";
+            }
         } elseif ($targetLoss >= $lossDegraded) {
             $status = 'degraded';
             $anomalyHop = $firstRealLossHop;
@@ -840,7 +854,7 @@ final class MtrRunner
             'hops' => $hops,
             'summary' => [
                 'hop_count' => $count,
-                'end_to_end_loss' => $targetLoss,
+                'end_to_end_loss' => round($effectiveE2eLoss, 1),
                 'avg_rtt' => (float) ($targetHop['avg'] ?? 0.0),
                 'worst_rtt' => (float) ($targetHop['wrst'] ?? 0.0),
                 'jitter' => $rttStdev, // Backwards-compatible alias for RTT StDev

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/../src/Contracts/ErrorCode.php';
+require_once __DIR__.'/../src/Contracts/LossClassification.php';
 require_once __DIR__.'/../src/Contracts/MtrException.php';
 require_once __DIR__.'/../src/DTO/HopMetric.php';
 require_once __DIR__.'/../src/DTO/TraceResult.php';
@@ -1363,6 +1364,97 @@ ok(
     && $offlineRes['hops'][1]['asn'] === null
     && str_contains($offlineRes['hops'][1]['owner_label'], 'Offline Mode'),
     'enforces Offline Enterprise Mode (blocks external ASN lookups) while applying custom IP prefix classifications'
+);
+
+// --- Audit P0/P1 Regression Tests (v4.7.0: 2.1 - 2.5) ---
+// 2.1: 80% ICMP rate-limited firewall hop must NOT be flagged as degraded or escalated to Firewall team
+$rlAnalyzed = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'lan-core', 'ip' => '10.10.0.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 20, 'avg' => 1.0, 'wrst' => 1.5, 'stdev' => 0.1, 'delta_ms' => 1.0],
+    ['hop' => 2, 'host' => 'fg-site-01', 'ip' => '10.10.0.254', 'is_timeout' => false, 'loss' => 80.0, 'snt' => 20, 'avg' => 2.0, 'wrst' => 3.0, 'stdev' => 0.2, 'delta_ms' => 1.0],
+    ['hop' => 3, 'host' => 'velo-wan', 'ip' => '172.16.0.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 20, 'avg' => 5.0, 'wrst' => 6.0, 'stdev' => 0.3, 'delta_ms' => 3.0],
+    ['hop' => 4, 'host' => '10.90.0.1', 'ip' => '10.90.0.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 20, 'avg' => 25.0, 'wrst' => 26.0, 'stdev' => 0.4, 'delta_ms' => 20.0],
+], null, null, '10.90.0.1', 30);
+$rlL2 = LanTopologyCorrelator::buildCombinedPath(['target' => '10.90.0.1', 'hops' => $rlAnalyzed['hops'], 'summary' => $rlAnalyzed['summary']], []);
+$rlResp = ResponsibilityDetector::evaluate(['hops' => $rlAnalyzed['hops'], 'summary' => $rlAnalyzed['summary']], $rlL2);
+ok(
+    $rlAnalyzed['hops'][1]['loss_classification'] === 'rate_limited'
+    && $rlL2['fault_layer'] === 'none'
+    && $rlResp['escalation_required'] === false
+    && $rlResp['recommended_team'] === 'No escalation required',
+    '2.1: does not misclassify 80% ICMP rate-limited firewall hop as firewall degradation'
+);
+
+// 2.2: Missing LAN telemetry + unreachable destination must return Insufficient evidence (not Escalate to WAN)
+$missingLanResp = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'unreachable', 'end_to_end_loss' => 100.0, 'destination_reached' => false], 'hops' => []],
+    ['nodes' => []]
+);
+ok(
+    $missingLanResp['recommended_team'] === 'Insufficient evidence'
+    && $missingLanResp['evidence_sufficient'] === false
+    && $missingLanResp['escalation_required'] === false,
+    '2.2: returns Insufficient evidence instead of escalating to WAN when LAN telemetry is not observed'
+);
+
+$emptyTelemetryResp = ResponsibilityDetector::evaluate(['summary' => [], 'hops' => []], ['nodes' => []]);
+ok(
+    $emptyTelemetryResp['severity'] === 'unknown' && $emptyTelemetryResp['evidence_sufficient'] === false,
+    '2.2: never defaults missing destination telemetry to healthy'
+);
+
+// 2.3 & 2.4: Short trace stopping at 10.30.0.1 (0% loss) when target was 10.40.0.1 must be unreachable (100% loss) in BOTH MtrRunner and LossAnalyzer
+$shortHops = [
+    ['hop' => 1, 'host' => '10.10.0.1', 'ip' => '10.10.0.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 10, 'avg' => 1.0, 'wrst' => 1.2, 'stdev' => 0.1, 'delta_ms' => 1.0],
+    ['hop' => 2, 'host' => '10.20.0.1', 'ip' => '10.20.0.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 10, 'avg' => 2.0, 'wrst' => 2.3, 'stdev' => 0.1, 'delta_ms' => 1.0],
+    ['hop' => 3, 'host' => '10.30.0.1', 'ip' => '10.30.0.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 10, 'avg' => 3.0, 'wrst' => 3.4, 'stdev' => 0.1, 'delta_ms' => 1.0],
+];
+$shortRunner = MtrRunner::analyzeHops($shortHops, null, null, '10.40.0.1', 30);
+$shortAnalyzer = \LibreNMS\Plugins\Mtr\Analysis\LossAnalyzer::analyze($shortHops, '10.40.0.1', 30);
+ok(
+    $shortRunner['summary']['destination_reached'] === false
+    && $shortRunner['summary']['path_completion'] === 'unreachable'
+    && $shortRunner['summary']['status'] === 'unreachable'
+    && $shortRunner['summary']['end_to_end_loss'] === 100.0
+    && $shortAnalyzer['reachable'] === false
+    && $shortAnalyzer['status'] === 'unreachable'
+    && $shortAnalyzer['end_to_end_loss'] === 100.0,
+    '2.3 & 2.4: marks short trace not reaching requested IP 10.40.0.1 as unreachable (100% loss) identically in MtrRunner & LossAnalyzer'
+);
+
+// 2.5: Strict MAC + LACP uplink binding prevents selecting wrong access switch or other-MAC FDB entry
+$macBindCtx = [
+    'arp' => [
+        ['device_id' => 300, 'port_id' => 3001, 'mac_address' => 'aa:bb:cc:11:22:33', 'ipv4_address' => '10.120.50.25'],
+    ],
+    'fdb' => [
+        // Different MAC on a non-uplink port (must be ignored!)
+        ['device_id' => 999, 'port_id' => 9901, 'mac_address' => 'de:ad:be:ef:00:01', 'vlan_id' => 750],
+        // Correct MAC on an LACP LAG whose physical member 2001 has an LLDP neighbor (must be treated as uplink!)
+        ['device_id' => 200, 'port_id' => 2910, 'mac_address' => 'aa:bb:cc:11:22:33', 'vlan_id' => 750],
+        // Correct MAC on true physical access port 1024 on switch 100
+        ['device_id' => 100, 'port_id' => 1024, 'mac_address' => 'aa:bb:cc:11:22:33', 'vlan_id' => 750],
+    ],
+    'links' => [
+        ['local_device_id' => 100, 'local_port_id' => 1049, 'remote_device_id' => 200, 'remote_port_id' => 2001, 'protocol' => 'lldp'],
+    ],
+    'lacp' => [
+        ['device_id' => 200, 'lag_port_id' => 2910, 'member_port_id' => 2001],
+    ],
+    'ports' => [
+        1024 => ['port_id' => 1024, 'device_id' => 100, 'ifName' => '1/1/24', 'ifSpeed' => 1_000_000_000, 'ifOperStatus' => 'up'],
+        2910 => ['port_id' => 2910, 'device_id' => 200, 'ifName' => 'LACP 10', 'ifType' => 'ieee8023adLag', 'ifSpeed' => 20_000_000_000, 'ifOperStatus' => 'up'],
+    ],
+    'devices' => [
+        100 => ['device_id' => 100, 'hostname' => 'true-access-sw'],
+        200 => ['device_id' => 200, 'hostname' => 'dist-lag-sw'],
+        999 => ['device_id' => 999, 'hostname' => 'wrong-mac-sw'],
+    ],
+];
+$macBindRes = LanTopologyCorrelator::buildCombinedPath(['target' => '10.120.50.25', 'hops' => []], $macBindCtx);
+$firstL2 = array_values(array_filter($macBindRes['nodes'], static fn (array $n): bool => $n['layer'] === 'L2'))[0] ?? null;
+ok(
+    $firstL2 !== null && (int) $firstL2['device_id'] === 100 && $firstL2['interface'] === '1/1/24',
+    '2.5: binds ARP MAC strictly and propagates LLDP uplink status across LACP LAGs to pick true access switch'
 );
 
 echo "\nAll {$passed} unit assertions passed.\n";

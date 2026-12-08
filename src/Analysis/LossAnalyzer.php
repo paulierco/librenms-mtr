@@ -4,22 +4,29 @@ declare(strict_types=1);
 
 namespace LibreNMS\Plugins\Mtr\Analysis;
 
+use LibreNMS\Plugins\Mtr\Contracts\LossClassification;
+use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+
 /**
- * Deterministic packet-loss and reachability analyzer.
+ * Canonical packet-loss and reachability analyzer facade.
  *
- * Separates control-plane ICMP rate limiting (loss at hop N that disappears at
- * subsequent hops) from true forwarding-plane packet loss, unreachable destinations,
- * and max-TTL exhaustion without reaching the target.
+ * Delegates directly to `MtrRunner::analyzeHops()` and `LossClassification`
+ * so every consumer (Device MTR tab, REST API, MCP server, Fleet dashboard,
+ * Site Workspace, Responsibility Detector, and Incident Correlator) shares
+ * identical destination-verification and loss-classification semantics.
  */
 final class LossAnalyzer
 {
     /**
-     * Analyze packet loss, reachability, and max-TTL exhaustion across parsed hops.
+     * Analyze packet loss, destination reachability, max-TTL exhaustion, and routing loops.
      *
      * @param array<int, array<string, mixed>> $hops
      * @return array{
      *   end_to_end_loss: float,
      *   reachable: bool,
+     *   destination_reached: bool,
+     *   path_completion: string,
+     *   status: string,
      *   max_ttl_exceeded: bool,
      *   rate_limited_hops: array<int, int>,
      *   persistent_loss_start_hop: ?int,
@@ -29,51 +36,17 @@ final class LossAnalyzer
      */
     public static function analyze(array $hops, string $target = '', int $maxHops = 30): array
     {
-        $n = count($hops);
-        if ($n === 0) {
-            return [
-                'end_to_end_loss' => 100.0,
-                'reachable' => false,
-                'max_ttl_exceeded' => false,
-                'rate_limited_hops' => [],
-                'persistent_loss_start_hop' => null,
-                'routing_loop_detected' => false,
-                'loop_ips' => [],
-            ];
-        }
-
-        $lastHop = $hops[$n - 1];
-        $lastLoss = (float) ($lastHop['loss'] ?? 100.0);
-        $lastTimeout = ! empty($lastHop['is_timeout']);
-        $lastIp = (string) ($lastHop['ip'] ?? '');
-        $lastHost = (string) ($lastHop['host'] ?? '');
-
-        $reachedTarget = false;
-        if (! $lastTimeout && $lastLoss < 100.0) {
-            if ($target === '') {
-                $reachedTarget = true;
-            } else {
-                $normTarget = strtolower(trim($target));
-                $reachedTarget = (
-                    ($lastIp !== '' && strtolower($lastIp) === $normTarget)
-                    || ($lastHost !== '' && strtolower($lastHost) === $normTarget)
-                    || ($n < $maxHops)
-                );
-            }
-        }
-
-        $maxTtlExceeded = ($n >= $maxHops && ! $reachedTarget);
-        $reachable = ! $lastTimeout && $lastLoss < 100.0 && ! $maxTtlExceeded;
-        $endToEndLoss = $reachable ? $lastLoss : 100.0;
+        $canonical = MtrRunner::analyzeHops($hops, null, null, $target !== '' ? $target : null, $maxHops);
+        $analyzedHops = $canonical['hops'];
+        $summary = $canonical['summary'];
 
         $rateLimitedHops = [];
         $persistentLossStartHop = null;
         $seenIps = [];
         $loopIps = [];
 
-        foreach ($hops as $i => $h) {
+        foreach ($analyzedHops as $i => $h) {
             $hopNum = (int) ($h['hop'] ?? ($i + 1));
-            $loss = (float) ($h['loss'] ?? 0.0);
             $ip = (string) ($h['ip'] ?? '');
 
             if ($ip !== '' && empty($h['is_timeout'])) {
@@ -83,33 +56,23 @@ final class LossAnalyzer
                 $seenIps[$ip] = $hopNum;
             }
 
-            if ($loss < 5.0 || ! empty($h['is_timeout'])) {
-                continue;
-            }
-
-            // Check if subsequent responding hops have significantly lower loss (< 2%)
-            $recoversLater = false;
-            for ($j = $i + 1; $j < $n; $j++) {
-                if (! empty($hops[$j]['is_timeout'])) {
-                    continue;
-                }
-                if ((float) ($hops[$j]['loss'] ?? 100.0) < 2.0) {
-                    $recoversLater = true;
-                    break;
-                }
-            }
-
-            if ($recoversLater) {
+            if (LossClassification::isBenignRateLimit($h)) {
                 $rateLimitedHops[] = $hopNum;
-            } elseif ($persistentLossStartHop === null) {
+            } elseif ($persistentLossStartHop === null && LossClassification::isForwardingLoss($h, 1.0)) {
                 $persistentLossStartHop = $hopNum;
             }
         }
 
+        $destReached = ! empty($summary['destination_reached']);
+        $pathCompletion = (string) ($summary['path_completion'] ?? ($destReached ? 'reached' : 'unreachable'));
+
         return [
-            'end_to_end_loss' => round($endToEndLoss, 1),
-            'reachable' => $reachable,
-            'max_ttl_exceeded' => $maxTtlExceeded,
+            'end_to_end_loss' => round((float) ($summary['end_to_end_loss'] ?? 100.0), 1),
+            'reachable' => $destReached,
+            'destination_reached' => $destReached,
+            'path_completion' => $pathCompletion,
+            'status' => (string) ($summary['status'] ?? 'unreachable'),
+            'max_ttl_exceeded' => $pathCompletion === 'incomplete_max_ttl',
             'rate_limited_hops' => $rateLimitedHops,
             'persistent_loss_start_hop' => $persistentLossStartHop,
             'routing_loop_detected' => $loopIps !== [],

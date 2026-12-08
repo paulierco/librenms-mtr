@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace LibreNMS\Plugins\Mtr\Services;
 
+use LibreNMS\Plugins\Mtr\Contracts\LossClassification;
+
 /**
  * Deterministic LAN vs. Firewall vs. WAN Responsibility Detection Engine.
  *
@@ -71,14 +73,14 @@ final class ResponsibilityDetector
         $hops = is_array($trace['hops'] ?? null) ? $trace['hops'] : [];
         $summary = is_array($trace['summary'] ?? null) ? $trace['summary'] : [];
 
-        // Initialize 6 canonical stages
+        // Initialize 6 canonical stages using explicit `unknown` (never defaulting missing telemetry to `healthy`)
         $stages = [
-            'access' => ['key' => 'access', 'label' => 'Local access network', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $lanTeam],
-            'distribution' => ['key' => 'distribution', 'label' => 'LAN distribution', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $lanTeam],
-            'core' => ['key' => 'core', 'label' => 'LAN core', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $lanTeam],
-            'firewall' => ['key' => 'firewall', 'label' => 'Site firewall', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $fwTeam],
-            'wan_edge' => ['key' => 'wan_edge', 'label' => 'WAN edge reachability', 'status' => 'not_observed', 'detail' => 'Not observed', 'team' => $wanTeam],
-            'remote' => ['key' => 'remote', 'label' => 'Remote destination', 'status' => 'healthy', 'detail' => 'Healthy', 'team' => $wanTeam],
+            'access' => ['key' => 'access', 'label' => 'Local access network', 'status' => 'unknown', 'detail' => 'Not observed', 'team' => $lanTeam],
+            'distribution' => ['key' => 'distribution', 'label' => 'LAN distribution', 'status' => 'unknown', 'detail' => 'Not observed', 'team' => $lanTeam],
+            'core' => ['key' => 'core', 'label' => 'LAN core', 'status' => 'unknown', 'detail' => 'Not observed', 'team' => $lanTeam],
+            'firewall' => ['key' => 'firewall', 'label' => 'Site firewall', 'status' => 'unknown', 'detail' => 'Not observed', 'team' => $fwTeam],
+            'wan_edge' => ['key' => 'wan_edge', 'label' => 'WAN edge reachability', 'status' => 'unknown', 'detail' => 'Not observed', 'team' => $wanTeam],
+            'remote' => ['key' => 'remote', 'label' => 'Remote destination', 'status' => 'unknown', 'detail' => 'Not observed', 'team' => $wanTeam],
         ];
 
         // 1. Evaluate L2/L3 nodes from LanTopologyCorrelator
@@ -109,55 +111,84 @@ final class ResponsibilityDetector
                 if ($stageKey === null) {
                     continue;
                 }
-                $loss = (float) ($h['loss'] ?? 0.0);
-                $isRateLimit = ($h['loss_classification'] ?? '') === 'icmp_rate_limit';
-                $hStatus = ($loss >= 5.0 && ! $isRateLimit) ? 'degraded' : (! empty($h['latency_spike']) ? 'warning' : 'healthy');
+                $hStatus = LossClassification::isForwardingLoss($h, 5.0)
+                    ? 'degraded'
+                    : (! empty($h['latency_spike']) ? 'warning' : 'healthy');
+                $effLoss = array_key_exists('forwarding_loss_pct', $h) && is_numeric($h['forwarding_loss_pct'])
+                    ? (float) $h['forwarding_loss_pct']
+                    : (float) ($h['loss'] ?? 0.0);
                 $detail = $hStatus === 'degraded'
-                    ? sprintf('%.0f%% packet loss', $loss)
+                    ? sprintf('%.0f%% packet loss', $effLoss)
                     : ($hStatus === 'warning' ? sprintf('%.1f ms latency', (float) ($h['avg'] ?? 0.0)) : 'Healthy');
                 $stages[$stageKey] = self::mergeStage($stages[$stageKey], $hStatus, $detail);
             }
         }
 
-        // 3. Evaluate Remote destination from MTR summary / final hop
-        $e2eLoss = (float) ($summary['end_to_end_loss'] ?? 0.0);
-        $traceStatus = strtolower((string) ($summary['status'] ?? 'healthy'));
-        $avgRtt = (float) ($summary['avg_rtt'] ?? 0.0);
-        if ($hops !== []) {
-            $last = $hops[count($hops) - 1];
-            if ($e2eLoss <= 0.0 && isset($last['loss'])) {
-                $e2eLoss = (float) $last['loss'];
-            }
-            if ($avgRtt <= 0.0 && isset($last['avg'])) {
-                $avgRtt = (float) $last['avg'];
-            }
-        }
+        // 3. Evaluate Remote destination ONLY when telemetry is actually present (never default missing telemetry to healthy)
+        $hasRemoteTelemetry = array_key_exists('status', $summary)
+            || array_key_exists('end_to_end_loss', $summary)
+            || array_key_exists('destination_reached', $summary)
+            || $hops !== [];
 
-        if ($traceStatus === 'unreachable' || $e2eLoss >= 100.0) {
-            $stages['remote']['status'] = 'degraded';
-            $stages['remote']['detail'] = 'Unreachable (100% loss)';
-        } elseif ($e2eLoss >= 5.0 || $traceStatus === 'degraded') {
-            $stages['remote']['status'] = 'degraded';
-            $stages['remote']['detail'] = $e2eLoss >= 1.0
-                ? sprintf('%s%% packet loss', rtrim(rtrim(number_format($e2eLoss, 1), '0'), '.'))
-                : sprintf('Degraded (%.1f ms)', $avgRtt);
-        } elseif ($traceStatus === 'warning' || $e2eLoss >= 1.0) {
-            $stages['remote']['status'] = 'warning';
-            $stages['remote']['detail'] = $e2eLoss >= 1.0
-                ? sprintf('%.1f%% packet loss', $e2eLoss)
-                : sprintf('Elevated latency (%.1f ms)', $avgRtt);
-        } else {
-            $stages['remote']['status'] = 'healthy';
-            $stages['remote']['detail'] = 'Healthy';
+        if ($hasRemoteTelemetry) {
+            $e2eLoss = array_key_exists('end_to_end_loss', $summary) && is_numeric($summary['end_to_end_loss'])
+                ? (float) $summary['end_to_end_loss']
+                : null;
+            $traceStatus = isset($summary['status']) ? strtolower(trim((string) $summary['status'])) : '';
+            $destReached = array_key_exists('destination_reached', $summary) ? (bool) $summary['destination_reached'] : null;
+            $avgRtt = array_key_exists('avg_rtt', $summary) && is_numeric($summary['avg_rtt']) ? (float) $summary['avg_rtt'] : 0.0;
+
+            if ($hops !== []) {
+                $last = $hops[count($hops) - 1];
+                if ($e2eLoss === null && isset($last['loss']) && is_numeric($last['loss'])) {
+                    $e2eLoss = (float) $last['loss'];
+                }
+                if ($avgRtt <= 0.0 && isset($last['avg']) && is_numeric($last['avg'])) {
+                    $avgRtt = (float) $last['avg'];
+                }
+            }
+
+            $e2eVal = $e2eLoss ?? 0.0;
+            if ($traceStatus === 'unreachable' || $destReached === false || $e2eVal >= 100.0) {
+                $stages['remote']['status'] = 'degraded';
+                $stages['remote']['detail'] = 'Unreachable (100% loss)';
+            } elseif ($e2eVal >= 5.0 || $traceStatus === 'degraded') {
+                $stages['remote']['status'] = 'degraded';
+                $stages['remote']['detail'] = $e2eVal >= 1.0
+                    ? sprintf('%s%% packet loss', rtrim(rtrim(number_format($e2eVal, 1), '0'), '.'))
+                    : sprintf('Degraded (%.1f ms)', $avgRtt);
+            } elseif ($traceStatus === 'warning' || $e2eVal >= 1.0) {
+                $stages['remote']['status'] = 'warning';
+                $stages['remote']['detail'] = $e2eVal >= 1.0
+                    ? sprintf('%.1f%% packet loss', $e2eVal)
+                    : sprintf('Elevated latency (%.1f ms)', $avgRtt);
+            } elseif ($traceStatus === 'healthy' || $e2eLoss !== null) {
+                $stages['remote']['status'] = 'healthy';
+                $stages['remote']['detail'] = 'Healthy';
+            }
         }
 
         // 4. Determine first degraded/warning boundary stage in order: Access -> Dist -> Core -> Firewall -> WAN Edge -> Remote
         $firstFaultStage = null;
+        $observedStagesCount = 0;
         foreach (['access', 'distribution', 'core', 'firewall', 'wan_edge', 'remote'] as $k) {
-            if (in_array($stages[$k]['status'], ['degraded', 'warning'], true)) {
-                $firstFaultStage = $stages[$k];
-                break;
+            if (! in_array($stages[$k]['status'], ['unknown', 'not_applicable'], true)) {
+                $observedStagesCount++;
             }
+            if ($firstFaultStage === null && in_array($stages[$k]['status'], ['degraded', 'warning'], true)) {
+                $firstFaultStage = $stages[$k];
+            }
+        }
+
+        if ($observedStagesCount === 0) {
+            return [
+                'stages' => array_values($stages),
+                'recommended_team' => 'Insufficient evidence',
+                'escalation_required' => false,
+                'evidence_sufficient' => false,
+                'severity' => 'unknown',
+                'summary' => 'No LAN or MTR telemetry was observed for this path. Run an MTR trace and verify LibreNMS topology polling before escalating.',
+            ];
         }
 
         if ($firstFaultStage === null) {
@@ -165,6 +196,7 @@ final class ResponsibilityDetector
                 'stages' => array_values($stages),
                 'recommended_team' => 'No escalation required',
                 'escalation_required' => false,
+                'evidence_sufficient' => true,
                 'severity' => 'healthy',
                 'summary' => 'Observed LAN, firewall, WAN edge, and destination telemetry all appear healthy.',
             ];
@@ -172,32 +204,41 @@ final class ResponsibilityDetector
 
         $recTeam = $firstFaultStage['team'];
         $sev = $firstFaultStage['status'];
-        $lanAllClean = ! in_array($stages['access']['status'], ['degraded', 'warning'], true)
-            && ! in_array($stages['distribution']['status'], ['degraded', 'warning'], true)
-            && ! in_array($stages['core']['status'], ['degraded', 'warning'], true);
+        $lanStages = [$stages['access']['status'], $stages['distribution']['status'], $stages['core']['status']];
+        $lanObservedCount = count(array_filter($lanStages, static fn (string $s): bool => ! in_array($s, ['unknown', 'not_applicable'], true)));
+        $lanVerifiedHealthy = $lanObservedCount > 0 && count(array_filter($lanStages, static fn (string $s): bool => in_array($s, ['degraded', 'warning'], true))) === 0;
 
         if (in_array($firstFaultStage['key'], ['access', 'distribution', 'core'], true)) {
+            $evidenceSufficient = true;
             $narrative = sprintf(
                 'Fault detected in %s (%s). Investigate local LAN switching/uplinks before escalating to WAN.',
                 strtolower($firstFaultStage['label']),
                 $firstFaultStage['detail']
             );
         } elseif ($firstFaultStage['key'] === 'firewall') {
+            $evidenceSufficient = $lanVerifiedHealthy;
+            $narrative = $lanVerifiedHealthy
+                ? sprintf('Observed LAN stages appear healthy; degradation begins at %s (%s). Security / firewall investigation is recommended.', strtolower($firstFaultStage['label']), $firstFaultStage['detail'])
+                : sprintf('Degradation observed at %s (%s), but local LAN stages were not observed. Verify LAN uplink health alongside firewall investigation.', strtolower($firstFaultStage['label']), $firstFaultStage['detail']);
+        } elseif (! $lanVerifiedHealthy && $stages['wan_edge']['status'] !== 'healthy' && $stages['firewall']['status'] !== 'healthy') {
+            // Destination is unreachable/degraded, but zero LAN/firewall/WAN-edge stages were verified healthy -> Insufficient evidence!
+            $recTeam = 'Insufficient evidence';
+            $evidenceSufficient = false;
             $narrative = sprintf(
-                'Local LAN stages appear healthy; degradation begins at %s (%s). Security / firewall investigation is recommended.',
-                strtolower($firstFaultStage['label']),
-                $firstFaultStage['detail']
+                'Destination shows %s, but local LAN and site boundary stages were not observed. Collect LAN/switch telemetry before escalating to %s.',
+                strtolower($firstFaultStage['detail']),
+                $wanTeam
             );
         } else {
-            $narrative = $lanAllClean
-                ? 'Available LAN telemetry does not show an obvious fault. Further WAN investigation is recommended.'
-                : sprintf('Degradation observed at %s (%s). Further WAN investigation is recommended.', strtolower($firstFaultStage['label']), $firstFaultStage['detail']);
+            $evidenceSufficient = true;
+            $narrative = 'Available LAN telemetry does not show an obvious fault. Further WAN investigation is recommended.';
         }
 
         return [
             'stages' => array_values($stages),
             'recommended_team' => $recTeam,
-            'escalation_required' => true,
+            'escalation_required' => $evidenceSufficient,
+            'evidence_sufficient' => $evidenceSufficient,
             'severity' => $sev,
             'summary' => $narrative,
         ];
@@ -284,7 +325,7 @@ final class ResponsibilityDetector
      */
     private static function mergeStage(array $current, string $newStatus, string $newDetail): array
     {
-        $rank = ['not_observed' => 0, 'healthy' => 1, 'warning' => 2, 'degraded' => 3];
+        $rank = ['unknown' => 0, 'not_observed' => 0, 'not_applicable' => 0, 'healthy' => 1, 'warning' => 2, 'degraded' => 3];
         if (($rank[$newStatus] ?? 0) >= ($rank[$current['status']] ?? 0)) {
             $current['status'] = $newStatus;
             $current['detail'] = $newDetail;
