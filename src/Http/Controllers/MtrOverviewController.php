@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
+use LibreNMS\Plugins\Mtr\Services\BidirectionalMtrService;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\GlobalHealthMapService;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
@@ -496,6 +497,35 @@ final class MtrOverviewController extends Controller
             'defaultProtocol' => (string) $settings['default_protocol'],
             'defaultCount' => (int) $settings['default_count'],
         ]);
+    }
+
+    public function runBidirectional(Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $user = (string) ($request->user()?->username ?? 'user');
+        $src = trim((string) $request->input('source_vantage', 'local'));
+        $dst = trim((string) $request->input('remote_vantage', ''));
+        $options = [
+            'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
+            'count' => (int) $request->input('count', SettingsStore::get('default_count', 10)),
+            'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
+            'packet_size' => $request->filled('packet_size') ? (int) $request->input('packet_size') : null,
+            'ip_version' => (string) $request->input('ip_version', 'auto'),
+            'tos' => $request->filled('tos') ? (int) $request->input('tos') : 0,
+            'resolve_dns' => $request->has('resolve_dns') ? (bool) $request->boolean('resolve_dns') : (bool) SettingsStore::get('resolve_dns', true),
+        ];
+
+        try {
+            $service->assertRateLimit($user, false, $src, $dst);
+            $service->assertVantageAccess($request->user(), $src);
+            $service->assertVantageAccess($request->user(), $dst);
+            $res = BidirectionalMtrService::run($service, $src, $dst, $user, $options);
+
+            return response()->json($res);
+        } catch (RuntimeException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        }
     }
 
     public function runMeshPair(Request $request, MtrDataService $service): JsonResponse

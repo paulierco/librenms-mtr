@@ -69,6 +69,7 @@
      data-snapshots-url="{{ route('mtr_plugin.device.snapshots', ['device' => $device->device_id]) }}"
      data-analytics-url="{{ route('mtr_plugin.device.analytics', ['device' => $device->device_id]) }}"
      data-compare-url="{{ route('mtr_plugin.device.compare', ['device' => $device->device_id]) }}"
+     data-bidir-url="{{ route('mtr_plugin.bidirectional') }}"
      data-device-id="{{ $device->device_id }}"
      data-csrf="{{ csrf_token() }}">
 
@@ -198,6 +199,11 @@
             <button type="button" id="mtr-qos-matrix-btn" class="btn btn-default btn-sm" title="Run Best Effort (CS0), Voice (EF), and Video (AF41) back-to-back and compare side-by-side">
                 <i class="fa fa-columns"></i> QoS
             </button>
+            @if (count($vantages) > 1)
+                <button type="button" id="mtr-bidir-toggle-btn" class="btn btn-default btn-sm" title="Run coordinated Forward &amp; Reverse MTR between two probes to detect asymmetric routing">
+                    <i class="fa fa-exchange"></i> Bidir
+                </button>
+            @endif
             <button type="button" id="mtr-baseline-btn" class="btn btn-default btn-sm" title="Run MTR and pin as baseline">
                 <i class="fa fa-bookmark-o"></i> Baseline
             </button>
@@ -233,6 +239,30 @@
                     </label>
                 @endforeach
             </div>
+        </div>
+    @endif
+
+    @if (count($vantages) > 1)
+        <div class="mtr-vpicker-bar" id="mtr-bidir-panel" style="display: none; border-left: 3px solid #337ab7;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+                <strong><i class="fa fa-exchange"></i> Bidirectional MTR (Forward vs. Reverse Path Asymmetry)</strong>
+                <div class="form-inline" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                    <select id="mtr-bidir-src" class="form-control input-sm">
+                        @foreach ($vantages as $vi => $v)
+                            <option value="{{ $v['id'] }}" {{ $vi === 0 ? 'selected' : '' }}>Probe A: {{ $v['name'] }}</option>
+                        @endforeach
+                    </select>
+                    <span style="font-weight: 700;">⇄</span>
+                    <select id="mtr-bidir-dst" class="form-control input-sm">
+                        @foreach ($vantages as $vi => $v)
+                            <option value="{{ $v['id'] }}" {{ $vi === 1 ? 'selected' : '' }}>Probe B: {{ $v['name'] }}</option>
+                        @endforeach
+                    </select>
+                    <button type="button" id="mtr-bidir-run-btn" class="btn btn-primary btn-sm"><i class="fa fa-play"></i> Run Bidirectional</button>
+                    <button type="button" id="mtr-bidir-close-btn" class="btn btn-default btn-xs">Close</button>
+                </div>
+            </div>
+            <div id="mtr-bidir-result" style="display: none;"></div>
         </div>
     @endif
 
@@ -1278,6 +1308,110 @@
             if (countEl && opt.dataset.count) countEl.value = opt.dataset.count;
             if (sizeEl && opt.dataset.size) sizeEl.value = opt.dataset.size;
             if (tosEl && opt.dataset.tos !== undefined) tosEl.value = opt.dataset.tos;
+        });
+    }
+
+    const bidirToggle = document.getElementById('mtr-bidir-toggle-btn');
+    const bidirPanel = document.getElementById('mtr-bidir-panel');
+    const bidirClose = document.getElementById('mtr-bidir-close-btn');
+    const bidirRun = document.getElementById('mtr-bidir-run-btn');
+    const bidirRes = document.getElementById('mtr-bidir-result');
+    const bidirUrl = app.dataset.bidirUrl || '';
+
+    if (bidirToggle && bidirPanel) {
+        bidirToggle.addEventListener('click', () => {
+            bidirPanel.style.display = bidirPanel.style.display === 'none' ? 'block' : 'none';
+        });
+    }
+    if (bidirClose && bidirPanel) {
+        bidirClose.addEventListener('click', () => { bidirPanel.style.display = 'none'; });
+    }
+    if (bidirRun && bidirRes && bidirUrl) {
+        bidirRun.addEventListener('click', async () => {
+            const src = document.getElementById('mtr-bidir-src')?.value || '';
+            const dst = document.getElementById('mtr-bidir-dst')?.value || '';
+            if (!src || !dst || src === dst) {
+                bidirRes.style.display = 'block';
+                bidirRes.innerHTML = '<div class="alert alert-warning" style="margin:0;padding:8px 10px;">Select two distinct probes (Probe A and Probe B).</div>';
+                return;
+            }
+            bidirRun.disabled = true;
+            bidirRun.innerHTML = '<i class="fa fa-spinner fa-spin"></i> Running...';
+            bidirRes.style.display = 'block';
+            bidirRes.innerHTML = '<div style="padding:10px;opacity:0.8;"><i class="fa fa-spinner fa-spin"></i> Running coordinated Forward &amp; Reverse MTR between probes...</div>';
+
+            try {
+                const res = await fetch(bidirUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({
+                        source_vantage: src,
+                        remote_vantage: dst,
+                        protocol: document.getElementById('mtr-protocol')?.value || 'icmp',
+                        count: Number(document.getElementById('mtr-count')?.value || 10),
+                        port: Number(document.getElementById('mtr-port')?.value || 443),
+                        tos: Number(document.getElementById('mtr-tos')?.value || 0),
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    bidirRes.innerHTML = '<div class="alert alert-danger" style="margin:0;padding:8px 10px;">' + esc(data.error || 'Bidirectional MTR failed.') + '</div>';
+                    return;
+                }
+                const cmp = data.comparison || {};
+                const srcName = (data.source_node && data.source_node.name) || src;
+                const dstName = (data.remote_node && data.remote_node.name) || dst;
+                const fwdCol = cmp.forward_status !== 'healthy' ? '#ef4444' : '#38bdf8';
+                const revCol = cmp.reverse_status !== 'healthy' ? '#ef4444' : '#38bdf8';
+
+                const badges = [];
+                if (cmp.asymmetric_routing) badges.push('<span class="label label-warning">Asymmetric Routing (' + Number(cmp.symmetry_pct || 0).toFixed(0) + '% overlap)</span>');
+                else badges.push('<span class="label label-success">Symmetric Path</span>');
+                if (cmp.different_isps) badges.push('<span class="label label-warning">Different Transit ISPs</span>');
+                if (cmp.hop_count_diff > 0) badges.push('<span class="label label-info">Hop Count Diff: ' + cmp.hop_count_diff + '</span>');
+                if (cmp.one_way_degradation) badges.push('<span class="label label-danger">One-Way Degradation (' + esc(String(cmp.degradation_direction || '').replace('_', ' ')) + ')</span>');
+
+                const diagram = '<div style="background:#0f172a;color:#e2e8f0;border-radius:8px;padding:12px;margin-bottom:10px;">' +
+                    '<svg viewBox="0 0 760 116" style="width:100%;max-width:760px;height:auto;display:block;margin:0 auto;">' +
+                    '<rect x="14" y="28" width="176" height="60" rx="10" fill="#1e3a5f" stroke="#38bdf8" stroke-width="1.4" />' +
+                    '<text x="102" y="63" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">' + esc(srcName.slice(0, 22)) + '</text>' +
+                    '<rect x="570" y="28" width="176" height="60" rx="10" fill="#1e3a5f" stroke="#38bdf8" stroke-width="1.4" />' +
+                    '<text x="658" y="63" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="600">' + esc(dstName.slice(0, 22)) + '</text>' +
+                    '<line x1="190" y1="42" x2="570" y2="42" stroke="' + fwdCol + '" stroke-width="2" />' +
+                    '<polygon points="570,42 560,37 560,47" fill="' + fwdCol + '" />' +
+                    '<rect x="275" y="24" width="210" height="32" rx="14" fill="#0f2942" stroke="' + fwdCol + '" stroke-width="1.4" />' +
+                    '<text x="380" y="44" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="600">Forward MTR: ' + Number(cmp.forward_rtt_ms || 0).toFixed(1) + ' ms · ' + Number(cmp.forward_loss_pct || 0).toFixed(1) + '%</text>' +
+                    '<line x1="570" y1="76" x2="190" y2="76" stroke="' + revCol + '" stroke-width="2" />' +
+                    '<polygon points="190,76 200,71 200,81" fill="' + revCol + '" />' +
+                    '<rect x="275" y="60" width="210" height="32" rx="14" fill="#0f2942" stroke="' + revCol + '" stroke-width="1.4" />' +
+                    '<text x="380" y="80" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="600">Reverse MTR: ' + Number(cmp.reverse_rtt_ms || 0).toFixed(1) + ' ms · ' + Number(cmp.reverse_loss_pct || 0).toFixed(1) + '%</text>' +
+                    '</svg>' +
+                    '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' + badges.join(' ') + '</div>' +
+                    '<div style="margin-top:6px;font-size:12px;color:#cbd5e1;">' + esc(cmp.summary || '') + '</div></div>';
+
+                const renderHopsCol = (title, traceObj, uniqueSet) => {
+                    const hs = (traceObj && Array.isArray(traceObj.hops)) ? traceObj.hops : [];
+                    return '<div class="col-md-6"><strong style="font-size:12px;">' + esc(title) + ' (' + hs.length + ' hops)</strong>' +
+                        '<table class="table table-condensed table-striped" style="font-size:11.5px;margin-top:4px;margin-bottom:0;"><thead><tr><th>#</th><th>Host / IP</th><th>Owner</th><th>Loss</th><th>Avg</th></tr></thead><tbody>' +
+                        hs.map(h => {
+                            const isDiv = h.ip && uniqueSet.has(String(h.ip).toLowerCase());
+                            return '<tr style="' + (isDiv ? 'background:rgba(240,173,78,0.12);' : '') + '"><td>' + esc(h.hop) + '</td><td class="mtr-mono">' + esc(h.ip || h.host) + (isDiv ? ' <span class="label label-warning" style="font-size:9px;">asym</span>' : '') + '</td><td>' + esc(h.owner_label || '') + '</td><td>' + Number(h.loss || 0).toFixed(1) + '%</td><td class="mtr-mono">' + Number(h.avg || 0).toFixed(1) + 'ms</td></tr>';
+                        }).join('') +
+                        '</tbody></table></div>';
+                };
+                const fwdOnlySet = new Set((cmp.forward_only_hops || []).map(x => String(x).toLowerCase()));
+                const revOnlySet = new Set((cmp.reverse_only_hops || []).map(x => String(x).toLowerCase()));
+
+                bidirRes.innerHTML = diagram + '<div class="row">' +
+                    renderHopsCol('Forward: ' + srcName + ' → ' + dstName, data.forward, fwdOnlySet) +
+                    renderHopsCol('Reverse: ' + dstName + ' → ' + srcName, data.reverse, revOnlySet) +
+                    '</div>';
+            } catch (e) {
+                bidirRes.innerHTML = '<div class="alert alert-danger" style="margin:0;padding:8px 10px;">Bidirectional MTR request failed.</div>';
+            } finally {
+                bidirRun.disabled = false;
+                bidirRun.innerHTML = '<i class="fa fa-play"></i> Run Bidirectional';
+            }
         });
     }
 

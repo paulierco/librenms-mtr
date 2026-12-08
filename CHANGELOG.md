@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.5.0 — Bidirectional MTR (Coordinated Forward vs. Reverse Path Asymmetry)
+- **Bidirectional MTR Engine (`BidirectionalMtrService`):** Runs coordinated Forward (`Probe A → Probe B`) and Reverse (`Probe B → Probe A`) traces and compares both paths to automatically detect **asymmetric routing**, **different ISP transit providers / ASNs**, **hop count differences**, **latency asymmetry** (e.g. `24 ms` forward vs. `70 ms` reverse), and **one-way degradation** (`forward_only` vs. `reverse_only`).
+- **Exposed Directly in Device `MTR` Sessions (`⇄ Bidir`):** Added a `⇄ Bidir` button and interactive panel right inside the **Device `MTR` Tab** featuring an **SVG Bidirectional Flow Diagram**, asymmetry badges, and a **Side-by-Side Forward vs. Reverse Hop Table** highlighting diverging hops (`asym`).
+- **API Endpoint:** Added `POST /plugin/mtr/bidirectional` with per-probe RBAC and multi-tier rate-limit enforcement.
+
 ## 3.4.0 — Global Network Health Map (LibreNMS Location Coordinates)
 - **Global Network Health Map (`/plugin/mtr/map`):** Integrates LibreNMS `locations` (`lat`, `lng`) coordinates with live MTR telemetry on an air-gapped inline SVG world map (zero external CDN/tile servers required).
 - **Inter-Region WAN Circuits & ISP Filtering:** Renders curved Bézier WAN arcs between probe locations and monitored branches colored by health (`Healthy` / `Degraded` / `Critical`) with latency & loss tooltips, regional incident halos, and an **ISP / Carrier ASN filter**.

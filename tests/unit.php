@@ -15,10 +15,12 @@ require_once __DIR__.'/../src/Services/LibreNmsMetricsCorrelator.php';
 require_once __DIR__.'/../src/Services/AdaptiveBaselineEngine.php';
 require_once __DIR__.'/../src/Services/AdaptiveProbingPolicy.php';
 require_once __DIR__.'/../src/Services/GlobalHealthMapService.php';
+require_once __DIR__.'/../src/Services/BidirectionalMtrService.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
 use LibreNMS\Plugins\Mtr\Services\AdaptiveProbingPolicy;
+use LibreNMS\Plugins\Mtr\Services\BidirectionalMtrService;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\GlobalHealthMapService;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
@@ -927,5 +929,32 @@ ok(isset($mapData['available_isps']['AS1299']) && isset($mapData['available_isps
 
 $mapFiltered = GlobalHealthMapService::buildMapData($mapSnaps, $mapLocs, $mapDevLocs, $mapVantages, 'AS1299');
 ok(count($mapFiltered['links']) === 1 && $mapFiltered['links'][0]['target_name'] === 'Singapore', 'filters Global Health Map circuits by specific ISP/ASN');
+
+// 39. Bidirectional MTR (Asymmetric Routing, ISP Diff, Hop Diff, One-Way Degradation)
+$fwdTrace = [
+    'summary' => ['status' => 'healthy', 'avg_rtt' => 24.0, 'end_to_end_loss' => 0.0],
+    'hops' => [
+        ['hop' => 1, 'host' => 'gw-ro', 'ip' => '10.20.0.1', 'loss' => 0.0, 'avg' => 1.0, 'is_timeout' => false],
+        ['hop' => 2, 'host' => 'arelion', 'ip' => '198.51.100.1', 'asn' => 'AS1299', 'owner_label' => 'ISP: AS1299 · Arelion', 'loss' => 0.0, 'avg' => 18.0, 'is_timeout' => false],
+        ['hop' => 3, 'host' => 'fra-probe', 'ip' => '10.10.0.5', 'loss' => 0.0, 'avg' => 24.0, 'is_timeout' => false],
+    ],
+];
+$revTrace = [
+    'summary' => ['status' => 'degraded', 'avg_rtt' => 70.0, 'end_to_end_loss' => 10.0],
+    'hops' => [
+        ['hop' => 1, 'host' => 'gw-fra', 'ip' => '10.10.0.1', 'loss' => 0.0, 'avg' => 1.0, 'is_timeout' => false],
+        ['hop' => 2, 'host' => 'lumen-1', 'ip' => '203.0.113.1', 'asn' => 'AS3356', 'owner_label' => 'ISP: AS3356 · Lumen', 'loss' => 10.0, 'avg' => 45.0, 'is_timeout' => false],
+        ['hop' => 3, 'host' => 'lumen-2', 'ip' => '203.0.113.2', 'asn' => 'AS3356', 'owner_label' => 'ISP: AS3356 · Lumen', 'loss' => 10.0, 'avg' => 62.0, 'is_timeout' => false],
+        ['hop' => 4, 'host' => 'lumen-3', 'ip' => '203.0.113.3', 'asn' => 'AS3356', 'owner_label' => 'ISP: AS3356 · Lumen', 'loss' => 10.0, 'avg' => 68.0, 'is_timeout' => false],
+        ['hop' => 5, 'host' => 'ro-probe', 'ip' => '10.20.0.5', 'loss' => 10.0, 'avg' => 70.0, 'is_timeout' => false],
+    ],
+];
+$biCmp = BidirectionalMtrService::compare($fwdTrace, $revTrace);
+ok($biCmp['asymmetric_routing'] === true && $biCmp['different_isps'] === true, 'detects asymmetric routing and different transit ISPs between forward and reverse paths');
+ok($biCmp['hop_count_diff'] === 2 && $biCmp['rtt_diff_ms'] === 46.0, 'calculates hop count difference and 46ms RTT asymmetry');
+ok($biCmp['one_way_degradation'] === true && $biCmp['degradation_direction'] === 'reverse_only', 'identifies reverse-only one-way degradation');
+
+$symCmp = BidirectionalMtrService::compare($fwdTrace, $fwdTrace);
+ok($symCmp['asymmetric_routing'] === false && $symCmp['different_isps'] === false && $symCmp['one_way_degradation'] === false, 'reports symmetric healthy path when forward and reverse match');
 
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -59,6 +59,9 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::post('/mesh/run', [MtrOverviewController::class, 'runMeshPair'])
         ->name('mesh.run');
 
+    Route::post('/bidirectional', [MtrOverviewController::class, 'runBidirectional'])
+        ->name('bidirectional');
+
     Route::post('/run', [MtrOverviewController::class, 'runAdHoc'])
         ->name('run');
 
