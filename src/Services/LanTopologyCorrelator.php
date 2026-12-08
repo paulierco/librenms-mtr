@@ -69,26 +69,30 @@ final class LanTopologyCorrelator
             $macs = [];
             $seedDeviceIds = [];
             if ($targetIp !== '') {
-                $arpRows = DB::table('ipv4_mac')
-                    ->where('ipv4_address', $targetIp)
-                    ->limit(10)
-                    ->get(['device_id', 'port_id', 'mac_address', 'ipv4_address', 'context_name']);
-                foreach ($arpRows as $r) {
-                    $mac = self::normalizeMac((string) ($r->mac_address ?? ''));
-                    if ($mac === '') {
-                        continue;
+                try {
+                    $arpRows = DB::table('ipv4_mac')
+                        ->where('ipv4_address', $targetIp)
+                        ->limit(10)
+                        ->get(['device_id', 'port_id', 'mac_address', 'ipv4_address', 'context_name']);
+                    foreach ($arpRows as $r) {
+                        $mac = self::normalizeMac((string) ($r->mac_address ?? ''));
+                        if ($mac === '') {
+                            continue;
+                        }
+                        $macs[$mac] = true;
+                        $did = (int) ($r->device_id ?? 0);
+                        if ($did > 0) {
+                            $seedDeviceIds[$did] = true;
+                        }
+                        $context['arp'][] = [
+                            'device_id' => $did,
+                            'port_id' => (int) ($r->port_id ?? 0),
+                            'mac_address' => $mac,
+                            'ipv4_address' => (string) ($r->ipv4_address ?? $targetIp),
+                        ];
                     }
-                    $macs[$mac] = true;
-                    $did = (int) ($r->device_id ?? 0);
-                    if ($did > 0) {
-                        $seedDeviceIds[$did] = true;
-                    }
-                    $context['arp'][] = [
-                        'device_id' => $did,
-                        'port_id' => (int) ($r->port_id ?? 0),
-                        'mac_address' => $mac,
-                        'ipv4_address' => (string) ($r->ipv4_address ?? $targetIp),
-                    ];
+                } catch (Throwable $e) {
+                    $telemetry->recordFailure('ipv4_mac', 'ARP table query failed: '.mb_strimwidth($e->getMessage(), 0, 120, '…'), $e);
                 }
             }
 
@@ -106,67 +110,75 @@ final class LanTopologyCorrelator
 
             // 2. Query FDB (`ports_fdb`) for discovered MAC(s)
             if ($macs !== []) {
-                $rawMacVariants = [];
-                foreach (array_keys($macs) as $m) {
-                    $rawMacVariants[] = $m;
-                    $rawMacVariants[] = str_replace(':', '', $m);
-                }
-                $fdbRows = DB::table('ports_fdb')
-                    ->whereIn('mac_address', array_values(array_unique($rawMacVariants)))
-                    ->limit(40)
-                    ->get(['device_id', 'port_id', 'mac_address', 'vlan_id']);
-                foreach ($fdbRows as $r) {
-                    $did = (int) ($r->device_id ?? 0);
-                    if ($did > 0) {
-                        $seedDeviceIds[$did] = true;
+                try {
+                    $rawMacVariants = [];
+                    foreach (array_keys($macs) as $m) {
+                        $rawMacVariants[] = $m;
+                        $rawMacVariants[] = str_replace(':', '', $m);
                     }
-                    $context['fdb'][] = [
-                        'device_id' => $did,
-                        'port_id' => (int) ($r->port_id ?? 0),
-                        'mac_address' => self::normalizeMac((string) ($r->mac_address ?? '')),
-                        'vlan_id' => (int) ($r->vlan_id ?? 0),
-                    ];
+                    $fdbRows = DB::table('ports_fdb')
+                        ->whereIn('mac_address', array_values(array_unique($rawMacVariants)))
+                        ->limit(40)
+                        ->get(['device_id', 'port_id', 'mac_address', 'vlan_id']);
+                    foreach ($fdbRows as $r) {
+                        $did = (int) ($r->device_id ?? 0);
+                        if ($did > 0) {
+                            $seedDeviceIds[$did] = true;
+                        }
+                        $context['fdb'][] = [
+                            'device_id' => $did,
+                            'port_id' => (int) ($r->port_id ?? 0),
+                            'mac_address' => self::normalizeMac((string) ($r->mac_address ?? '')),
+                            'vlan_id' => (int) ($r->vlan_id ?? 0),
+                        ];
+                    }
+                } catch (Throwable $e) {
+                    $telemetry->recordFailure('ports_fdb', 'FDB table query failed: '.mb_strimwidth($e->getMessage(), 0, 120, '…'), $e);
                 }
             }
 
             // 3. Expand LLDP / CDP neighbor graph up to 3 hops around seed devices
             $frontier = array_keys($seedDeviceIds);
             $visited = $seedDeviceIds;
-            for ($depth = 0; $depth < 3 && $frontier !== []; $depth++) {
-                $linkRows = DB::table('links')
-                    ->where(static function ($q) use ($frontier): void {
-                        $q->whereIn('local_device_id', $frontier)
-                            ->orWhereIn('remote_device_id', $frontier);
-                    })
-                    ->limit(250)
-                    ->get(['local_device_id', 'local_port_id', 'remote_device_id', 'remote_port_id', 'remote_hostname', 'remote_port', 'protocol', 'active']);
+            try {
+                for ($depth = 0; $depth < 3 && $frontier !== []; $depth++) {
+                    $linkRows = DB::table('links')
+                        ->where(static function ($q) use ($frontier): void {
+                            $q->whereIn('local_device_id', $frontier)
+                                ->orWhereIn('remote_device_id', $frontier);
+                        })
+                        ->limit(250)
+                        ->get(['local_device_id', 'local_port_id', 'remote_device_id', 'remote_port_id', 'remote_hostname', 'remote_port', 'protocol', 'active']);
 
-                $nextFrontier = [];
-                foreach ($linkRows as $l) {
-                    if (isset($l->active) && (int) $l->active === 0) {
-                        continue;
+                    $nextFrontier = [];
+                    foreach ($linkRows as $l) {
+                        if (isset($l->active) && (int) $l->active === 0) {
+                            continue;
+                        }
+                        $ld = (int) ($l->local_device_id ?? 0);
+                        $rd = (int) ($l->remote_device_id ?? 0);
+                        $context['links'][] = [
+                            'local_device_id' => $ld,
+                            'local_port_id' => (int) ($l->local_port_id ?? 0),
+                            'remote_device_id' => $rd,
+                            'remote_port_id' => (int) ($l->remote_port_id ?? 0),
+                            'remote_hostname' => (string) ($l->remote_hostname ?? ''),
+                            'remote_port' => (string) ($l->remote_port ?? ''),
+                            'protocol' => strtolower((string) ($l->protocol ?? 'lldp')),
+                        ];
+                        if ($ld > 0 && ! isset($visited[$ld])) {
+                            $visited[$ld] = true;
+                            $nextFrontier[] = $ld;
+                        }
+                        if ($rd > 0 && ! isset($visited[$rd])) {
+                            $visited[$rd] = true;
+                            $nextFrontier[] = $rd;
+                        }
                     }
-                    $ld = (int) ($l->local_device_id ?? 0);
-                    $rd = (int) ($l->remote_device_id ?? 0);
-                    $context['links'][] = [
-                        'local_device_id' => $ld,
-                        'local_port_id' => (int) ($l->local_port_id ?? 0),
-                        'remote_device_id' => $rd,
-                        'remote_port_id' => (int) ($l->remote_port_id ?? 0),
-                        'remote_hostname' => (string) ($l->remote_hostname ?? ''),
-                        'remote_port' => (string) ($l->remote_port ?? ''),
-                        'protocol' => strtolower((string) ($l->protocol ?? 'lldp')),
-                    ];
-                    if ($ld > 0 && ! isset($visited[$ld])) {
-                        $visited[$ld] = true;
-                        $nextFrontier[] = $ld;
-                    }
-                    if ($rd > 0 && ! isset($visited[$rd])) {
-                        $visited[$rd] = true;
-                        $nextFrontier[] = $rd;
-                    }
+                    $frontier = $nextFrontier;
                 }
-                $frontier = $nextFrontier;
+            } catch (Throwable $e) {
+                $telemetry->recordFailure('links', 'LLDP/CDP links query failed: '.mb_strimwidth($e->getMessage(), 0, 120, '…'), $e);
             }
 
             $allDeviceIds = array_keys($visited);
@@ -344,7 +356,7 @@ final class LanTopologyCorrelator
                 }
             }
         } catch (Throwable $e) {
-            $telemetry->recordFailure('topology_db', 'LibreNMS Layer 2 topology tables could not be queried', $e);
+            $telemetry->recordFailure('topology_db', 'LibreNMS Layer 2 topology query failed: '.mb_strimwidth($e->getMessage(), 0, 140, '…'), $e);
         }
 
         $combined = self::buildCombinedPath($trace, $context);

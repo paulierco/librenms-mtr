@@ -1,5 +1,8 @@
 # Changelog
 
+## 4.10.1 — Granular Per-Table L2 Topology Error Isolation & Diagnostics
+- **Per-Table Query Isolation (`LanTopologyCorrelator`):** Isolated `ipv4_mac`, `ports_fdb`, and `links` into individual `try/catch` blocks with concise SQL error diagnostics so one unavailable table never aborts the rest of the Layer 2 topology walk.
+
 ## 4.10.0 — Healthy vs. Degraded Snapshot Telemetry Comparison & Graylog Deep-Link
 - **Before vs. During Incident Telemetry Comparison (`SnapshotStore::diff` & Device `MTR` Tab — 3.4):** Automatically compares preserved incident telemetry across any two snapshots — **End-to-end loss**, **Average latency**, **LACP active members**, **CRC error delta**, **Uplink utilization**, **STP topology changes**, and **Optical RX power** — highlighting every worsened metric in the Device `MTR` Tab Compare panel, REST API `/api/v1/mtr/compare`, and MCP `mtr_compare_paths`.
 - **Graylog Event Deep-Link (3.3):** Added a 1-click **Graylog** button on correlated switch health cards inside **L2/L3 Path** linking straight to that switch's LibreNMS Graylog tab (`/device/device=<id>/tab=graylog/`) without duplicating Graylog client code.
