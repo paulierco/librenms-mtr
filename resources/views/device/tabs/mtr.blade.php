@@ -1130,11 +1130,26 @@
             ).join('') || '<span style="opacity:0.7;">Hop sequence changed</span>';
             const rttD = Number(ev.rtt_delta_ms || 0);
             const rttCol = rttD > 10 ? '#d9534f' : (rttD < -5 ? '#5cb85c' : 'inherit');
-            const ecmpTag = ev.is_ecmp_only ? ' <span class="label label-info" style="font-size:10px;" title="All changed hops are known ECMP load-balanced routers">ECMP Load-Balance</span>' : '';
+            let clsTag = '';
+            if (ev.classification === 'provider_change' || ev.provider_changed) {
+                clsTag = ' <span class="label label-danger" style="font-size:10px;" title="Transit ASN / ISP provider changed">Unexpected Provider Change</span>';
+            } else if (ev.is_ecmp_only || ev.classification === 'expected_ecmp') {
+                clsTag = ' <span class="label label-info" style="font-size:10px;" title="All changed hops are expected ECMP load-balanced alternatives">Expected ECMP</span>';
+            } else {
+                clsTag = ' <span class="label label-warning" style="font-size:10px;">Route Change</span>';
+            }
+            const persTag = ev.persistence === 'persistent'
+                ? ' <span class="label label-danger" style="font-size:9.5px;" title="Confirmed across repeated consecutive traces">Persistent</span>'
+                : (ev.persistence === 'temporary'
+                    ? ' <span class="label label-default" style="font-size:9.5px;" title="Reverted on the following trace">Temporary Flap</span>'
+                    : '');
+            const asnHtml = (ev.provider_changed && ev.prev_asn_path && ev.curr_asn_path)
+                ? '<div style="font-size:11px;margin-bottom:3px;opacity:0.9;"><span class="mtr-mono">' + esc(ev.prev_asn_path) + '</span> → <strong class="mtr-mono" style="color:#d9534f;">' + esc(ev.curr_asn_path) + '</strong></div>'
+                : '';
             return '<tr>' +
                 '<td class="mtr-mono">' + esc(String(ev.timestamp || '').slice(0, 19)) + '</td>' +
-                '<td>' + esc(ev.vantage_name || ev.vantage_id) + ecmpTag + '</td>' +
-                '<td>' + hopsHtml + '</td>' +
+                '<td>' + esc(ev.vantage_name || ev.vantage_id) + clsTag + persTag + '</td>' +
+                '<td>' + asnHtml + hopsHtml + '</td>' +
                 '<td class="text-right mtr-mono" style="color:' + rttCol + ';font-weight:600;">' + (rttD >= 0 ? '+' : '') + rttD.toFixed(1) + ' ms</td>' +
                 '<td class="text-right"><button type="button" class="btn btn-xs btn-default mtr-flip-diff" data-base="' + esc(ev.prev_snapshot_id) + '" data-cmp="' + esc(ev.snapshot_id) + '"><i class="fa fa-exchange"></i> Diff</button></td>' +
                 '</tr>';

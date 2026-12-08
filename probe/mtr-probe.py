@@ -303,6 +303,7 @@ def build_mtr_argv(
     packet_size: int | None = None,
     ip_version: str = "auto",
     tos: int = 0,
+    local_port: int | None = None,
 ) -> list[str]:
     clean_target = validate_target(target)
     proto = protocol.lower().strip() if isinstance(protocol, str) else "icmp"
@@ -331,8 +332,12 @@ def build_mtr_argv(
         argv.extend(["-Q", str(tos_val)])
     if proto == "tcp":
         argv.extend(["-T", "-P", str(tcp_port)])
+        if local_port is not None:
+            argv.extend(["-L", str(max(1024, min(65535, int(local_port))))])
     elif proto == "udp":
         argv.append("-u")
+        if local_port is not None:
+            argv.extend(["-L", str(max(1024, min(65535, int(local_port))))])
     argv.extend(["--", clean_target])
     return argv
 
@@ -470,6 +475,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
                 packet_size=int(psize_raw) if psize_raw is not None and str(psize_raw).strip() != "" else None,
                 ip_version=str(req.get("ip_version", "auto")),
                 tos=int(req.get("tos", 0) or 0),
+                local_port=int(req["local_port"]) if req.get("local_port") is not None and str(req.get("local_port")).strip() != "" else None,
             )
             timeout = max(5, min(120, int(req.get("timeout", 30))))
         except (ValueError, TypeError, json.JSONDecodeError) as exc:

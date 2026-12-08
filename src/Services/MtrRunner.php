@@ -61,6 +61,9 @@ final class MtrRunner
             : null;
         $ipVersion = self::normalizeIpVersion((string) ($options['ip_version'] ?? 'auto'));
         $tos = isset($options['tos']) && is_numeric($options['tos']) ? self::normalizeTos((int) $options['tos']) : 0;
+        $localPort = ! empty($options['flow_consistent'])
+            ? SettingsStore::clampInt((int) ($options['local_port'] ?? 33434), 1024, 65535)
+            : (isset($options['local_port']) && is_numeric($options['local_port']) ? SettingsStore::clampInt((int) $options['local_port'], 1024, 65535) : null);
         $vantageId = trim((string) ($options['vantage'] ?? 'local'));
 
         $startedAt = microtime(true);
@@ -83,6 +86,7 @@ final class MtrRunner
                 'packet_size' => $packetSize,
                 'ip_version' => $ipVersion,
                 'tos' => $tos,
+                'local_port' => $localPort,
                 'timeout' => $timeout,
             ], $requestUser);
             $vantageName = $vantage['name'];
@@ -101,7 +105,8 @@ final class MtrRunner
                 $timeout,
                 $packetSize,
                 $ipVersion,
-                $tos
+                $tos,
+                $localPort
             );
         }
 
@@ -134,6 +139,8 @@ final class MtrRunner
             }
         }
 
+        $fps = RouteFingerprintAnalyzer::fingerprint($analysis['hops']);
+
         return [
             'ok' => true,
             'target' => $validatedTarget,
@@ -145,12 +152,16 @@ final class MtrRunner
             'ip_version' => $ipVersion,
             'tos' => $tos,
             'dscp_label' => self::dscpLabel($tos),
+            'local_port' => $localPort,
             'count' => $count,
             'max_hops' => $maxHops,
             'resolve_dns' => $resolveDns,
             'duration_ms' => $durationMs,
             'source_host' => $parsed['src'],
-            'path_hash' => self::computePathHash($analysis['hops']),
+            'path_hash' => $fps['strict_hash'],
+            'normalized_path_hash' => $fps['normalized_hash'],
+            'router_identity_hash' => $fps['router_identity_hash'],
+            'asn_path_hash' => $fps['asn_path_hash'],
             'hops' => $analysis['hops'],
             'summary' => $analysis['summary'],
             'captured_at' => gmdate('c'),
@@ -936,7 +947,8 @@ final class MtrRunner
         bool $resolveDns,
         ?int $packetSize = null,
         string $ipVersion = 'auto',
-        int $tos = 0
+        int $tos = 0,
+        ?int $localPort = null
     ): array {
         $argv = [
             $binary,
@@ -980,8 +992,16 @@ final class MtrRunner
             $argv[] = '-T';
             $argv[] = '-P';
             $argv[] = (string) $tcpPort;
+            if ($localPort !== null && $localPort >= 1024 && $localPort <= 65535) {
+                $argv[] = '-L';
+                $argv[] = (string) $localPort;
+            }
         } elseif ($protocol === 'udp') {
             $argv[] = '-u';
+            if ($localPort !== null && $localPort >= 1024 && $localPort <= 65535) {
+                $argv[] = '-L';
+                $argv[] = (string) $localPort;
+            }
         }
 
         $argv[] = '--';
@@ -1077,13 +1097,14 @@ final class MtrRunner
         int $timeout,
         ?int $packetSize = null,
         string $ipVersion = 'auto',
-        int $tos = 0
+        int $tos = 0,
+        ?int $localPort = null
     ): string {
         if (! is_file($binary) || ! is_executable($binary)) {
             throw new RuntimeException("MTR binary is not executable: {$binary}");
         }
 
-        $argv = self::buildArgv($binary, $target, $protocol, $count, $maxHops, $tcpPort, $resolveDns, $packetSize, $ipVersion, $tos);
+        $argv = self::buildArgv($binary, $target, $protocol, $count, $maxHops, $tcpPort, $resolveDns, $packetSize, $ipVersion, $tos, $localPort);
 
         return $this->runProcess($argv, $timeout);
     }

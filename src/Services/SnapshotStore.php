@@ -713,65 +713,30 @@ final class SnapshotStore
         }
 
         $heatmapRuns = [];
-        $pathChangeEvents = [];
-        $prevHash = null;
-        $prevFull = null;
-        $pathChanges = 0;
-        // Chronological order (oldest -> newest) for heatmap & path-change counting
+        $chronologicalRuns = [];
+        // Chronological order (oldest -> newest) for heatmap & multi-level route fingerprint analysis
         foreach (array_reverse($heatmapIds) as $id) {
             $full = $this->find($id);
             if ($full === null || ! is_array($full['payload']['hops'] ?? null)) {
                 continue;
             }
             $hops = $full['payload']['hops'];
-            $hash = (string) ($full['payload']['path_hash'] ?? MtrRunner::computePathHash($hops));
-            $changed = ($prevHash !== null && $hash !== $prevHash);
-            if ($changed && $prevFull !== null) {
-                $pathChanges++;
-                $prevHops = is_array($prevFull['payload']['hops'] ?? null) ? $prevFull['payload']['hops'] : [];
-                $prevByHop = [];
-                foreach ($prevHops as $ph) {
-                    $prevByHop[(int) ($ph['hop'] ?? 0)] = $ph;
-                }
-                $currByHop = [];
-                foreach ($hops as $ch) {
-                    $currByHop[(int) ($ch['hop'] ?? 0)] = $ch;
-                }
-                $maxH = max(
-                    $prevByHop !== [] ? max(array_keys($prevByHop)) : 0,
-                    $currByHop !== [] ? max(array_keys($currByHop)) : 0
-                );
-                $changedHops = [];
-                for ($hi = 1; $hi <= $maxH; $hi++) {
-                    $pIp = (string) ($prevByHop[$hi]['ip'] ?? '');
-                    $cIp = (string) ($currByHop[$hi]['ip'] ?? '');
-                    if ($pIp !== $cIp) {
-                        $changedHops[] = [
-                            'hop' => $hi,
-                            'from_host' => (string) ($prevByHop[$hi]['host'] ?? '—'),
-                            'to_host' => (string) ($currByHop[$hi]['host'] ?? '—'),
-                        ];
-                    }
-                }
-                $pathChangeEvents[] = [
-                    'timestamp' => (string) ($full['created_at'] ?? ''),
-                    'vantage_id' => (string) ($full['vantage_id'] ?? 'local'),
-                    'vantage_name' => (string) ($full['vantage_name'] ?? 'Local Poller'),
-                    'prev_snapshot_id' => (int) ($prevFull['id'] ?? 0),
-                    'snapshot_id' => $id,
-                    'rtt_delta_ms' => round(((float) ($full['avg_rtt'] ?? 0.0)) - ((float) ($prevFull['avg_rtt'] ?? 0.0)), 1),
-                    'changed_hops' => array_slice($changedHops, 0, 5),
-                ];
-            }
-            $prevHash = $hash;
-            $prevFull = $full;
-
+            $fp = RouteFingerprintAnalyzer::fingerprint($hops);
+            $chronologicalRuns[] = [
+                'id' => $id,
+                'created_at' => (string) ($full['created_at'] ?? ''),
+                'vantage_id' => (string) ($full['vantage_id'] ?? 'local'),
+                'vantage_name' => (string) ($full['vantage_name'] ?? 'Local Poller'),
+                'avg_rtt' => (float) ($full['avg_rtt'] ?? 0.0),
+                'hops' => $hops,
+            ];
             $heatmapRuns[] = [
                 'id' => $id,
                 'created_at' => (string) ($full['created_at'] ?? ''),
                 'status' => (string) ($full['status'] ?? 'healthy'),
-                'path_hash' => $hash,
-                'path_changed' => $changed,
+                'path_hash' => $fp['strict_hash'],
+                'normalized_path_hash' => $fp['normalized_hash'],
+                'path_changed' => false,
                 'hops' => array_map(static fn (array $h): array => [
                     'hop' => (int) ($h['hop'] ?? 0),
                     'host' => (string) ($h['host'] ?? '???'),
@@ -783,45 +748,17 @@ final class SnapshotStore
             ];
         }
 
-        // ECMP / Multi-Path Flow Variance detection across runs
-        $ipsPerHop = [];
-        $hostsPerHop = [];
-        foreach ($heatmapRuns as $run) {
-            foreach ((array) ($run['hops'] ?? []) as $h) {
-                $hn = (int) ($h['hop'] ?? 0);
-                $ip = trim((string) ($h['ip'] ?? ''));
-                if ($hn <= 0 || $ip === '') {
-                    continue;
-                }
-                $ipsPerHop[$hn][$ip] = true;
-                $hostsPerHop[$hn][$ip] = (string) ($h['host'] ?? $ip);
+        $routeAnalysis = RouteFingerprintAnalyzer::analyzeHistory($chronologicalRuns);
+        $changedIds = [];
+        foreach ($routeAnalysis['events'] as $ev) {
+            if (empty($ev['is_ecmp_only'])) {
+                $changedIds[(int) ($ev['snapshot_id'] ?? 0)] = true;
             }
         }
-        $ecmpHops = [];
-        $ecmpHopNumbers = [];
-        foreach ($ipsPerHop as $hn => $ipMap) {
-            if (count($ipMap) >= 2) {
-                $ecmpHopNumbers[$hn] = true;
-                $ecmpHops[] = [
-                    'hop' => $hn,
-                    'path_count' => count($ipMap),
-                    'ips' => array_keys($ipMap),
-                    'hosts' => array_values($hostsPerHop[$hn]),
-                ];
-            }
+        foreach ($heatmapRuns as &$hr) {
+            $hr['path_changed'] = isset($changedIds[(int) $hr['id']]);
         }
-        foreach ($pathChangeEvents as &$ev) {
-            $chList = (array) ($ev['changed_hops'] ?? []);
-            $allEcmp = $chList !== [];
-            foreach ($chList as $ch) {
-                if (! isset($ecmpHopNumbers[(int) ($ch['hop'] ?? 0)])) {
-                    $allEcmp = false;
-                    break;
-                }
-            }
-            $ev['is_ecmp_only'] = $allEcmp && count($heatmapRuns) >= 3;
-        }
-        unset($ev);
+        unset($hr);
 
         $adaptiveRows = array_values(array_filter(
             $summaryRows,
@@ -831,9 +768,11 @@ final class SnapshotStore
         return [
             'vantage_traces' => $vantageTraces,
             'heatmap_runs' => $heatmapRuns,
-            'path_changes' => $pathChanges,
-            'path_change_events' => array_reverse($pathChangeEvents),
-            'ecmp_hops' => $ecmpHops,
+            'path_changes' => $routeAnalysis['real_change_count'],
+            'transient_ignored_count' => $routeAnalysis['transient_ignored_count'],
+            'path_change_events' => $routeAnalysis['events'],
+            'ecmp_hops' => $routeAnalysis['expected_ecmp_hops'],
+            'fingerprint_history' => $routeAnalysis['fingerprint_history'],
             'multi_vantage_correlation' => MtrRunner::correlateMultiVantage($vantageTraces),
             'adaptive_series' => AdaptiveBaselineEngine::buildAdaptiveSeries($adaptiveRows),
         ];

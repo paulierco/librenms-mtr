@@ -16,6 +16,7 @@ require_once __DIR__.'/../src/Services/AdaptiveBaselineEngine.php';
 require_once __DIR__.'/../src/Services/AdaptiveProbingPolicy.php';
 require_once __DIR__.'/../src/Services/GlobalHealthMapService.php';
 require_once __DIR__.'/../src/Services/BidirectionalMtrService.php';
+require_once __DIR__.'/../src/Services/RouteFingerprintAnalyzer.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
@@ -31,6 +32,7 @@ use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
+use LibreNMS\Plugins\Mtr\Services\RouteFingerprintAnalyzer;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 
@@ -956,5 +958,50 @@ ok($biCmp['one_way_degradation'] === true && $biCmp['degradation_direction'] ===
 
 $symCmp = BidirectionalMtrService::compare($fwdTrace, $fwdTrace);
 ok($symCmp['asymmetric_routing'] === false && $symCmp['different_isps'] === false && $symCmp['one_way_degradation'] === false, 'reports symmetric healthy path when forward and reverse match');
+
+// 40. Better ECMP, Multi-Level Route Fingerprints & Paris-Style Flow-Consistent Probing
+$pathNormal = [
+    ['hop' => 1, 'host' => 'xe-0-0-1.core-rtr-01.corp.net', 'ip' => '10.0.0.1', 'kind' => 'internal', 'is_timeout' => false],
+    ['hop' => 2, 'host' => 'isp-a.net', 'ip' => '198.51.100.1', 'asn' => 'AS1299', 'is_timeout' => false],
+    ['hop' => 3, 'host' => 'dst.net', 'ip' => '1.1.1.1', 'is_timeout' => false],
+];
+$pathWithTimeout = [
+    ['hop' => 1, 'host' => 'xe-0-0-1.core-rtr-01.corp.net', 'ip' => '10.0.0.1', 'kind' => 'internal', 'is_timeout' => false],
+    ['hop' => 2, 'host' => '???', 'ip' => '', 'is_timeout' => true],
+    ['hop' => 3, 'host' => 'isp-a.net', 'ip' => '198.51.100.1', 'asn' => 'AS1299', 'is_timeout' => false],
+    ['hop' => 4, 'host' => 'dst.net', 'ip' => '1.1.1.1', 'is_timeout' => false],
+];
+$pathSameRouterOtherIf = [
+    ['hop' => 1, 'host' => 'xe-0-0-2.core-rtr-01.corp.net', 'ip' => '10.0.0.2', 'kind' => 'internal', 'is_timeout' => false],
+    ['hop' => 2, 'host' => 'isp-a.net', 'ip' => '198.51.100.1', 'asn' => 'AS1299', 'is_timeout' => false],
+    ['hop' => 3, 'host' => 'dst.net', 'ip' => '1.1.1.1', 'is_timeout' => false],
+];
+$pathIspB = [
+    ['hop' => 1, 'host' => 'xe-0-0-1.core-rtr-01.corp.net', 'ip' => '10.0.0.1', 'kind' => 'internal', 'is_timeout' => false],
+    ['hop' => 2, 'host' => 'isp-b.net', 'ip' => '203.0.113.1', 'asn' => 'AS3356', 'is_timeout' => false],
+    ['hop' => 3, 'host' => 'dst.net', 'ip' => '1.1.1.1', 'is_timeout' => false],
+];
+
+$fp1 = RouteFingerprintAnalyzer::fingerprint($pathNormal);
+$fp2 = RouteFingerprintAnalyzer::fingerprint($pathWithTimeout);
+$fp3 = RouteFingerprintAnalyzer::fingerprint($pathSameRouterOtherIf);
+$fp4 = RouteFingerprintAnalyzer::fingerprint($pathIspB);
+
+ok($fp1['strict_hash'] !== $fp2['strict_hash'] && $fp1['normalized_hash'] === $fp2['normalized_hash'], 'normalized_hash ignores transient ??? timeouts that change strict_hash');
+ok($fp1['router_identity_hash'] === $fp3['router_identity_hash'], 'router_identity_hash matches same router across different interfaces (xe-0-0-1 vs xe-0-0-2)');
+ok($fp1['asn_path_hash'] !== $fp4['asn_path_hash'], 'asn_path_hash detects ISP provider switch (AS1299 -> AS3356)');
+
+$histAnalysis = RouteFingerprintAnalyzer::analyzeHistory([
+    ['id' => 1, 'created_at' => '2026-12-08T08:00:00Z', 'avg_rtt' => 42.0, 'vantage_id' => 'local', 'vantage_name' => 'Local', 'hops' => $pathNormal],
+    ['id' => 2, 'created_at' => '2026-12-08T08:05:00Z', 'avg_rtt' => 42.5, 'vantage_id' => 'local', 'vantage_name' => 'Local', 'hops' => $pathWithTimeout],
+    ['id' => 3, 'created_at' => '2026-12-08T08:10:00Z', 'avg_rtt' => 89.0, 'vantage_id' => 'local', 'vantage_name' => 'Local', 'hops' => $pathIspB],
+    ['id' => 4, 'created_at' => '2026-12-08T08:15:00Z', 'avg_rtt' => 88.5, 'vantage_id' => 'local', 'vantage_name' => 'Local', 'hops' => $pathIspB],
+]);
+ok($histAnalysis['transient_ignored_count'] === 1 && $histAnalysis['real_change_count'] === 1, 'suppresses transient timeout false positive and counts 1 real provider change');
+ok($histAnalysis['events'][0]['classification'] === 'provider_change' && $histAnalysis['events'][0]['persistence'] === 'persistent' && $histAnalysis['events'][0]['rtt_delta_ms'] === 46.5, 'classifies confirmed ISP switch as persistent provider_change with +46.5ms RTT impact');
+ok(count($histAnalysis['fingerprint_history']) === 2, 'builds deduplicated route fingerprint history');
+
+$parisArgv = MtrRunner::buildArgv('/usr/bin/mtr', '1.1.1.1', 'tcp', 10, 30, 443, false, null, '4', 0, 33434);
+ok(in_array('-L', $parisArgv, true) && in_array('33434', $parisArgv, true), 'supports Paris-style flow-consistent probing via -L local port lock');
 
 echo "\nAll {$passed} unit assertions passed.\n";

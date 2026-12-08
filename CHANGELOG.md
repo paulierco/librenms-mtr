@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.0 — Better ECMP, Multi-Level Route Fingerprinting & Paris-Style Flow-Consistent Probing
+- **Multi-Level Route Fingerprinting (`RouteFingerprintAnalyzer`):** Computes 4 distinct hashes per trace — **`strict_hash`**, **`normalized_hash`** (suppresses false-positive route changes caused by transient `???` non-responding hops), **`router_identity_hash`** (interface-independent router identity via LibreNMS `device_id` or stripped rDNS interface prefixes), and **`asn_path_hash`** (detects ISP provider switches like `AS1299 → AS3356`).
+- **Expected ECMP Recognition, Persistence & Fingerprint History:** Learns expected ECMP alternatives across runs, distinguishes **`Unexpected Provider Change`**, **`Route Change`**, and **`Expected ECMP`**, confirms **`Persistent`** vs. **`Temporary Flap`** transitions across repeated traces, and builds a deduplicated **Route Fingerprint History**.
+- **Optional Paris-Style Flow-Consistent Probing (`-L`):** Added `flow_consistent` / `local_port` support in `MtrRunner` and `probe/mtr-probe.py` to lock the source port (`-L`) on TCP/UDP probes and preserve the 5-tuple flow identifier across ECMP routers.
+- **Route-Flip Timeline UI:** Upgraded the **Device `MTR` Tab** Path Change History with **Unexpected Provider Change**, **Persistent / Temporary Flap**, **Expected ECMP**, ASN path transition (`Corporate WAN → ISP A → ISP B`), and latency impact badges.
+
 ## 3.5.0 — Bidirectional MTR (Coordinated Forward vs. Reverse Path Asymmetry)
 - **Bidirectional MTR Engine (`BidirectionalMtrService`):** Runs coordinated Forward (`Probe A → Probe B`) and Reverse (`Probe B → Probe A`) traces and compares both paths to automatically detect **asymmetric routing**, **different ISP transit providers / ASNs**, **hop count differences**, **latency asymmetry** (e.g. `24 ms` forward vs. `70 ms` reverse), and **one-way degradation** (`forward_only` vs. `reverse_only`).
 - **Exposed Directly in Device `MTR` Sessions (`⇄ Bidir`):** Added a `⇄ Bidir` button and interactive panel right inside the **Device `MTR` Tab** featuring an **SVG Bidirectional Flow Diagram**, asymmetry badges, and a **Side-by-Side Forward vs. Reverse Hop Table** highlighting diverging hops (`asym`).
