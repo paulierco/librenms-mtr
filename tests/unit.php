@@ -1656,4 +1656,38 @@ ok(
     '2.7: emits classification_source (librenms_device_group) and classification_confidence (high) provenance'
 );
 
+// 3.4 (v4.10.0): Healthy vs Degraded snapshot telemetry comparison
+$beforeSnap = [
+    'id' => 10, 'avg_rtt' => 2.1, 'end_to_end_loss' => 0.0, 'created_at' => '2026-12-08T10:00:00Z',
+    'payload' => [
+        'hops' => [],
+        'incident_telemetry' => [
+            'device_health_card' => [
+                'interface' => ['crc_errors' => 0, 'max_util_pct' => 32.0],
+                'lacp' => ['active_members' => 4, 'total_members' => 4, 'label' => '4 / 4'],
+                'stp' => ['topology_changes' => 0],
+            ],
+        ],
+    ],
+];
+$duringSnap = [
+    'id' => 11, 'avg_rtt' => 24.7, 'end_to_end_loss' => 18.0, 'created_at' => '2026-12-08T10:20:00Z',
+    'payload' => [
+        'hops' => [],
+        'incident_telemetry' => [
+            'device_health_card' => [
+                'interface' => ['crc_errors' => 1247, 'max_util_pct' => 87.0],
+                'lacp' => ['active_members' => 3, 'total_members' => 4, 'label' => '3 / 4'],
+                'stp' => ['topology_changes' => 3],
+            ],
+        ],
+    ],
+];
+$cmpDiff = SnapshotStore::diff($beforeSnap, $duringSnap);
+ok(
+    count($cmpDiff['telemetry_comparison']['rows']) === 6
+    && count($cmpDiff['telemetry_comparison']['worsened_metrics']) === 6,
+    '3.4: compares before-incident vs during-incident telemetry (loss, RTT, LACP, CRC, util, STP) and highlights all 6 worsened metrics'
+);
+
 echo "\nAll {$passed} unit assertions passed.\n";

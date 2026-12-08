@@ -1183,6 +1183,8 @@ final class SnapshotStore
             ];
         }
 
+        $telemetryComparison = self::buildTelemetryComparison($baseSnapshot, $compareSnapshot);
+
         return [
             'base_id' => (int) ($baseSnapshot['id'] ?? 0),
             'compare_id' => (int) ($compareSnapshot['id'] ?? 0),
@@ -1191,7 +1193,90 @@ final class SnapshotStore
             'path_changed' => $pathChanged,
             'end_to_end_rtt_delta_ms' => round((float) ($compareSnapshot['avg_rtt'] ?? 0.0) - (float) ($baseSnapshot['avg_rtt'] ?? 0.0), 2),
             'end_to_end_loss_delta_pct' => round((float) ($compareSnapshot['end_to_end_loss'] ?? 0.0) - (float) ($baseSnapshot['end_to_end_loss'] ?? 0.0), 1),
+            'telemetry_comparison' => $telemetryComparison,
             'rows' => $rows,
+        ];
+    }
+
+    /**
+     * 3.4: Compare preserved before-incident vs during-incident telemetry across two snapshots
+     * (end-to-end loss, average latency, LACP active members, CRC errors, uplink utilization,
+     * STP topology changes, and optical RX power) and highlight what changed.
+     *
+     * @param array<string, mixed> $baseSnapshot
+     * @param array<string, mixed> $compareSnapshot
+     * @return array{rows: array<int, array<string, mixed>>, changed_count: int, worsened_metrics: array<int, string>}
+     */
+    public static function buildTelemetryComparison(array $baseSnapshot, array $compareSnapshot): array
+    {
+        $extract = static function (array $snap): array {
+            $payload = is_array($snap['payload'] ?? null) ? $snap['payload'] : [];
+            $it = is_array($payload['incident_telemetry'] ?? null) ? $payload['incident_telemetry'] : [];
+            $hc = is_array($it['device_health_card'] ?? null) ? $it['device_health_card'] : [];
+            $ifc = is_array($hc['interface'] ?? null) ? $hc['interface'] : [];
+            $lacp = is_array($hc['lacp'] ?? null) ? $hc['lacp'] : null;
+            $stp = is_array($hc['stp'] ?? null) ? $hc['stp'] : null;
+            $opt = is_array($hc['optical'] ?? null) ? $hc['optical'] : null;
+
+            return [
+                'loss' => round((float) ($snap['end_to_end_loss'] ?? ($payload['summary']['end_to_end_loss'] ?? 0.0)), 1),
+                'rtt' => round((float) ($snap['avg_rtt'] ?? ($payload['summary']['avg_rtt'] ?? 0.0)), 1),
+                'lacp_active' => $lacp !== null && isset($lacp['active_members']) ? (int) $lacp['active_members'] : null,
+                'lacp_total' => $lacp !== null && isset($lacp['total_members']) ? (int) $lacp['total_members'] : null,
+                'lacp_label' => $lacp !== null && isset($lacp['label']) ? (string) $lacp['label'] : null,
+                'crc' => isset($ifc['crc_errors']) && is_numeric($ifc['crc_errors']) ? (int) $ifc['crc_errors'] : null,
+                'util' => isset($ifc['max_util_pct']) && is_numeric($ifc['max_util_pct']) ? round((float) $ifc['max_util_pct'], 1) : null,
+                'stp_tc' => $stp !== null && isset($stp['topology_changes']) ? (int) $stp['topology_changes'] : null,
+                'rx_dbm' => $opt !== null && isset($opt['rx_dbm']) && is_numeric($opt['rx_dbm']) ? round((float) $opt['rx_dbm'], 1) : null,
+            ];
+        };
+
+        $a = $extract($baseSnapshot);
+        $b = $extract($compareSnapshot);
+
+        $rows = [];
+        $worsened = [];
+
+        $addRow = static function (string $metric, string $before, string $during, bool $changed, bool $isWorse) use (&$rows, &$worsened): void {
+            $rows[] = [
+                'metric' => $metric,
+                'before' => $before,
+                'during' => $during,
+                'changed' => $changed,
+                'worsened' => $isWorse,
+            ];
+            if ($isWorse) {
+                $worsened[] = "{$metric}: {$before} -> {$during}";
+            }
+        };
+
+        $addRow('End-to-end loss', $a['loss'].'%', $b['loss'].'%', $a['loss'] !== $b['loss'], $b['loss'] > $a['loss']);
+        $addRow('Average latency', $a['rtt'].' ms', $b['rtt'].' ms', abs($b['rtt'] - $a['rtt']) >= 0.5, ($b['rtt'] - $a['rtt']) >= max(5.0, $a['rtt'] * 0.25));
+
+        if ($a['lacp_label'] !== null || $b['lacp_label'] !== null) {
+            $bLacp = $a['lacp_label'] ?? '—';
+            $dLacp = $b['lacp_label'] ?? '—';
+            $worse = ($a['lacp_active'] !== null && $b['lacp_active'] !== null && $b['lacp_active'] < $a['lacp_active'])
+                || ($b['lacp_active'] !== null && $b['lacp_total'] !== null && $b['lacp_active'] < $b['lacp_total']);
+            $addRow('LACP active members', $bLacp, $dLacp, $bLacp !== $dLacp, $worse);
+        }
+        if ($a['crc'] !== null || $b['crc'] !== null) {
+            $addRow('CRC error delta', $a['crc'] !== null ? number_format($a['crc']) : '—', $b['crc'] !== null ? number_format($b['crc']) : '—', $a['crc'] !== $b['crc'], ($b['crc'] ?? 0) > ($a['crc'] ?? 0));
+        }
+        if ($a['util'] !== null || $b['util'] !== null) {
+            $addRow('Uplink utilization', $a['util'] !== null ? $a['util'].'%' : '—', $b['util'] !== null ? $b['util'].'%' : '—', $a['util'] !== $b['util'], ($b['util'] ?? 0.0) >= 80.0 && ($b['util'] ?? 0.0) > ($a['util'] ?? 0.0));
+        }
+        if ($a['stp_tc'] !== null || $b['stp_tc'] !== null) {
+            $addRow('STP topology changes', $a['stp_tc'] !== null ? (string) $a['stp_tc'] : '—', $b['stp_tc'] !== null ? (string) $b['stp_tc'] : '—', $a['stp_tc'] !== $b['stp_tc'], ($b['stp_tc'] ?? 0) > ($a['stp_tc'] ?? 0));
+        }
+        if ($a['rx_dbm'] !== null || $b['rx_dbm'] !== null) {
+            $addRow('Optical RX power', $a['rx_dbm'] !== null ? $a['rx_dbm'].' dBm' : '—', $b['rx_dbm'] !== null ? $b['rx_dbm'].' dBm' : '—', $a['rx_dbm'] !== $b['rx_dbm'], $a['rx_dbm'] !== null && $b['rx_dbm'] !== null && ($a['rx_dbm'] - $b['rx_dbm']) >= 3.0);
+        }
+
+        return [
+            'rows' => $rows,
+            'changed_count' => count(array_filter($rows, static fn (array $r): bool => $r['changed'])),
+            'worsened_metrics' => $worsened,
         ];
     }
 

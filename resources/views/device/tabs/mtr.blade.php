@@ -1602,10 +1602,14 @@
                     const isDeg = diag.severity === 'critical' || diag.severity === 'warning';
                     const rowHtml = (label, val, color) => '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(48,54,61,0.45);font-size:13px;"><span style="color:#8b949e;">' + esc(label) + '</span><span style="font-weight:600;color:' + color + ';">' + esc(val) + '</span></div>';
                     html += '<div style="margin-top:14px;background:#1b2028;border:1px solid #30363d;border-radius:10px;padding:14px 16px;">';
-                    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">';
+                    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">';
                     html += '<div><div style="font-size:15px;font-weight:700;color:#e6edf3;"><i class="fa fa-sitemap" style="margin-right:6px;"></i>' + esc(hc.hostname || 'Switch') + '</div>';
                     html += '<div style="font-size:12px;color:#8b949e;">' + esc((ifc.ifName ? 'Interface ' + ifc.ifName : 'Device telemetry') + (ifc.speed_human ? ' · ' + ifc.speed_human : '')) + '</div></div>';
-                    html += '<span style="font-size:11px;font-weight:600;padding:3px 10px;border-radius:12px;background:' + (isDeg ? 'rgba(248,81,73,0.22);color:#ff7b72;' : 'rgba(63,185,80,0.22);color:#3fb950;') + '">' + (isDeg ? 'Degraded' : 'Healthy') + '</span>';
+                    html += '<div style="display:flex;align-items:center;gap:6px;">';
+                    if (hc.device_id) {
+                        html += '<a href="/device/device=' + encodeURIComponent(hc.device_id) + '/tab=graylog/" target="_blank" class="btn btn-default btn-xs" style="background:#21262d;border-color:#30363d;color:#c9d1d9;" title="Open Graylog events for this switch"><i class="fa fa-file-text-o"></i> Graylog</a>';
+                    }
+                    html += '<span style="font-size:11px;font-weight:600;padding:3px 10px;border-radius:12px;background:' + (isDeg ? 'rgba(248,81,73,0.22);color:#ff7b72;' : 'rgba(63,185,80,0.22);color:#3fb950;') + '">' + (isDeg ? 'Degraded' : 'Healthy') + '</span></div>';
                     html += '</div>';
                     if (ifc.oper_status) {
                         const up = String(ifc.oper_status).toLowerCase() === 'up';
@@ -2372,10 +2376,19 @@
         if (!data.ok || !data.diff) return;
         const d = data.diff;
         out.style.display = 'block';
+        let tcHtml = '';
+        if (d.telemetry_comparison && Array.isArray(d.telemetry_comparison.rows) && d.telemetry_comparison.rows.length > 0) {
+            tcHtml = '<div style="margin:8px 0 10px;background:#14171c;color:#e6edf3;border:1px solid #2b313a;border-radius:8px;padding:10px 14px;">' +
+                '<div style="font-size:12px;font-weight:700;margin-bottom:6px;">Before vs. During Incident Telemetry Comparison</div>' +
+                '<table class="table table-condensed" style="margin:0;color:#e6edf3;font-size:12px;background:transparent;"><thead><tr style="border-bottom:1px solid #2b313a;"><th style="border:none;color:#8b949e;">Measurement</th><th style="border:none;color:#8b949e;">Before (#' + esc(d.base_id) + ')</th><th style="border:none;color:#8b949e;">During (#' + esc(d.compare_id) + ')</th></tr></thead><tbody>' +
+                d.telemetry_comparison.rows.map(r => '<tr style="' + (r.worsened ? 'background:rgba(248,81,73,0.12);' : '') + '"><td style="border-color:#2b313a;">' + esc(r.metric) + '</td><td style="border-color:#2b313a;">' + esc(r.before) + '</td><td style="border-color:#2b313a;font-weight:' + (r.changed ? '700' : '400') + ';color:' + (r.worsened ? '#ff7b72' : '#e6edf3') + ';">' + esc(r.during) + '</td></tr>').join('') +
+                '</tbody></table></div>';
+        }
         out.innerHTML = '<div style="margin-bottom:6px;"><strong>Diff #' + esc(d.base_id) + ' vs #' + esc(d.compare_id) + '</strong> · ' +
             (d.path_changed ? '<span class="label label-warning">Path Changed</span>' : '<span class="label label-success">Same Path</span>') +
             ' · RTT Delta: <strong class="mtr-mono">' + (d.end_to_end_rtt_delta_ms >= 0 ? '+' : '') + esc(d.end_to_end_rtt_delta_ms) + ' ms</strong>' +
             ' · Loss Delta: <strong class="mtr-mono">' + (d.end_to_end_loss_delta_pct >= 0 ? '+' : '') + esc(d.end_to_end_loss_delta_pct) + '%</strong></div>' +
+            tcHtml +
             '<table class="table table-condensed mtr-mono" style="margin:0;"><thead><tr><th>Hop</th><th>Base Host</th><th>Compare Host</th><th>RTT Delta</th><th>Loss Delta</th></tr></thead><tbody>' +
             d.rows.map(r => '<tr class="' + (r.path_changed ? 'mtr-diff-changed' : '') + '"><td>' + esc(r.hop) + '</td><td>' + esc(r.base_host) + '</td><td>' + esc(r.compare_host) + '</td><td>' + (r.rtt_delta_ms === null ? '—' : ((r.rtt_delta_ms >= 0 ? '+' : '') + r.rtt_delta_ms + ' ms')) + '</td><td>' + (r.loss_delta_pct === null ? '—' : ((r.loss_delta_pct >= 0 ? '+' : '') + r.loss_delta_pct + '%')) + '</td></tr>').join('') +
             '</tbody></table>';

@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.10.0 — Healthy vs. Degraded Snapshot Telemetry Comparison & Graylog Deep-Link
+- **Before vs. During Incident Telemetry Comparison (`SnapshotStore::diff` & Device `MTR` Tab — 3.4):** Automatically compares preserved incident telemetry across any two snapshots — **End-to-end loss**, **Average latency**, **LACP active members**, **CRC error delta**, **Uplink utilization**, **STP topology changes**, and **Optical RX power** — highlighting every worsened metric in the Device `MTR` Tab Compare panel, REST API `/api/v1/mtr/compare`, and MCP `mtr_compare_paths`.
+- **Graylog Event Deep-Link (3.3):** Added a 1-click **Graylog** button on correlated switch health cards inside **L2/L3 Path** linking straight to that switch's LibreNMS Graylog tab (`/device/device=<id>/tab=graylog/`) without duplicating Graylog client code.
+
 ## 4.9.5 — Fix LibreNMS 26.x Schema Columns (`ports_statistics` Discards & `ports_stack` `high_port_id`/`low_port_id`)
 - **Schema Fix (`LanTopologyCorrelator`, `LibreNmsMetricsCorrelator`, `SiteWorkspaceService`):** Fixed SQL column mismatches against LibreNMS 26.x schema where `ifInDiscards_delta`/`ifOutDiscards_delta` reside in `ports_statistics` (not `ports`) and `ports_stack` uses `high_port_id`/`low_port_id` (not `port_id_high`/`port_id_low`). Resolves the `Partial telemetry (topology_db)` warning on live LibreNMS instances.
 
