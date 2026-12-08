@@ -231,8 +231,8 @@ Settings are saved directly to LibreNMS's `plugins.settings` column (with remote
 | Default TCP Port | `MTR_PLUGIN_DEFAULT_TCP_PORT` | `443` | Default TCP probe port |
 | Max Hops | `MTR_PLUGIN_MAX_HOPS` | `30` | Max TTL hops (`5–64`) |
 | Timeout (seconds) | `MTR_PLUGIN_TIMEOUT` | `30` | Execution timeout (`5–120`) |
-| Rate Limit / User / Min | `MTR_PLUGIN_RATE_LIMIT` | `15` | Max MTR runs per user per minute |
-| Allow custom targets | `MTR_PLUGIN_ALLOW_CUSTOM_TARGETS` | `true` | Allow non-admins to enter custom targets |
+| Rate Limit / User / Min | `MTR_PLUGIN_RATE_LIMIT` | `15` | Max MTR runs per user per minute (plus per-probe, per-target, and global limits; see `docs/SECURITY.md`) |
+| Allow custom targets | `MTR_PLUGIN_ALLOW_CUSTOM_TARGETS` | `false` | Allow non-admins to enter custom targets (disabled by default for enterprise / OT security) |
 | Resolve reverse DNS | `MTR_PLUGIN_RESOLVE_DNS` | `true` | Resolve reverse DNS (`mtr -b` vs `mtr -n`) |
 | Enrich LibreNMS inventory | `MTR_PLUGIN_ENRICH_LIBRENMS` | `true` | Match hop IPs to LibreNMS devices/interfaces |
 | Enrich public ISP ASN | `MTR_PLUGIN_ENRICH_ASN` | `true` | Lookup public IP ASNs via Team Cymru DNS |

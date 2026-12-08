@@ -47,8 +47,16 @@ final class SettingsStore
             'default_tcp_port' => self::clampInt((int) self::cfg($k.'.default_tcp_port', 443), 1, 65535),
             'max_hops' => self::clampInt((int) self::cfg($k.'.max_hops', 30), 5, 64),
             'timeout' => self::clampInt((int) self::cfg($k.'.timeout', 30), 5, 120),
-            'rate_limit_per_minute' => self::clampInt((int) self::cfg($k.'.rate_limit_per_minute', 15), 1, 120),
-            'allow_custom_targets' => (bool) self::cfg($k.'.allow_custom_targets', true),
+            'rate_limit_per_minute' => self::clampInt((int) self::cfg($k.'.rate_limit_per_minute', 15), 1, 300),
+            'rate_limit_per_probe' => self::clampInt((int) self::cfg($k.'.rate_limit_per_probe', 60), 1, 600),
+            'rate_limit_per_target' => self::clampInt((int) self::cfg($k.'.rate_limit_per_target', 20), 1, 300),
+            'rate_limit_global' => self::clampInt((int) self::cfg($k.'.rate_limit_global', 120), 1, 2000),
+            'allow_custom_targets' => (bool) self::cfg($k.'.allow_custom_targets', false),
+            'require_https_probes' => (bool) self::cfg($k.'.require_https_probes', false),
+            'require_probe_secret' => (bool) self::cfg($k.'.require_probe_secret', true),
+            'enforce_secret_expiry' => (bool) self::cfg($k.'.enforce_secret_expiry', true),
+            'target_allow_cidrs' => trim((string) self::cfg($k.'.target_allow_cidrs', '')),
+            'target_deny_cidrs' => trim((string) self::cfg($k.'.target_deny_cidrs', '')),
             'resolve_dns' => (bool) self::cfg($k.'.resolve_dns', true),
             'enrich_librenms' => (bool) self::cfg($k.'.enrich_librenms', true),
             'enrich_asn' => (bool) self::cfg($k.'.enrich_asn', true),
@@ -141,7 +149,22 @@ final class SettingsStore
             $defaults['timeout'] = self::clampInt((int) $stored['timeout'], 5, 120);
         }
         if (isset($stored['rate_limit_per_minute']) && is_numeric($stored['rate_limit_per_minute'])) {
-            $defaults['rate_limit_per_minute'] = self::clampInt((int) $stored['rate_limit_per_minute'], 1, 120);
+            $defaults['rate_limit_per_minute'] = self::clampInt((int) $stored['rate_limit_per_minute'], 1, 300);
+        }
+        if (isset($stored['rate_limit_per_probe']) && is_numeric($stored['rate_limit_per_probe'])) {
+            $defaults['rate_limit_per_probe'] = self::clampInt((int) $stored['rate_limit_per_probe'], 1, 600);
+        }
+        if (isset($stored['rate_limit_per_target']) && is_numeric($stored['rate_limit_per_target'])) {
+            $defaults['rate_limit_per_target'] = self::clampInt((int) $stored['rate_limit_per_target'], 1, 300);
+        }
+        if (isset($stored['rate_limit_global']) && is_numeric($stored['rate_limit_global'])) {
+            $defaults['rate_limit_global'] = self::clampInt((int) $stored['rate_limit_global'], 1, 2000);
+        }
+        if (isset($stored['target_allow_cidrs']) && is_string($stored['target_allow_cidrs'])) {
+            $defaults['target_allow_cidrs'] = trim($stored['target_allow_cidrs']);
+        }
+        if (isset($stored['target_deny_cidrs']) && is_string($stored['target_deny_cidrs'])) {
+            $defaults['target_deny_cidrs'] = trim($stored['target_deny_cidrs']);
         }
         if (isset($stored['snapshot_retention_days']) && is_numeric($stored['snapshot_retention_days'])) {
             $defaults['snapshot_retention_days'] = self::clampInt((int) $stored['snapshot_retention_days'], 1, 365);
@@ -149,7 +172,7 @@ final class SettingsStore
         if (isset($stored['snapshot_max_per_device']) && is_numeric($stored['snapshot_max_per_device'])) {
             $defaults['snapshot_max_per_device'] = self::clampInt((int) $stored['snapshot_max_per_device'], 10, 1000);
         }
-        foreach (['device_tab', 'allow_custom_targets', 'resolve_dns', 'enrich_librenms', 'enrich_asn', 'schedule_enabled', 'schedule_as_baseline'] as $boolKey) {
+        foreach (['device_tab', 'allow_custom_targets', 'require_https_probes', 'require_probe_secret', 'enforce_secret_expiry', 'resolve_dns', 'enrich_librenms', 'enrich_asn', 'schedule_enabled', 'schedule_as_baseline'] as $boolKey) {
             if (array_key_exists($boolKey, $stored)) {
                 $defaults[$boolKey] = (bool) $stored[$boolKey];
             }
@@ -232,7 +255,15 @@ final class SettingsStore
             $next['default_tcp_port'] = self::clampInt((int) ($input['default_tcp_port'] ?? 443), 1, 65535);
             $next['max_hops'] = self::clampInt((int) ($input['max_hops'] ?? 30), 5, 64);
             $next['timeout'] = self::clampInt((int) ($input['timeout'] ?? 30), 5, 120);
-            $next['rate_limit_per_minute'] = self::clampInt((int) ($input['rate_limit_per_minute'] ?? 15), 1, 120);
+            $next['rate_limit_per_minute'] = self::clampInt((int) ($input['rate_limit_per_minute'] ?? 15), 1, 300);
+            $next['rate_limit_per_probe'] = self::clampInt((int) ($input['rate_limit_per_probe'] ?? 60), 1, 600);
+            $next['rate_limit_per_target'] = self::clampInt((int) ($input['rate_limit_per_target'] ?? 20), 1, 300);
+            $next['rate_limit_global'] = self::clampInt((int) ($input['rate_limit_global'] ?? 120), 1, 2000);
+            $next['require_https_probes'] = ! empty($input['require_https_probes']);
+            $next['require_probe_secret'] = ! array_key_exists('require_probe_secret', $input) || ! empty($input['require_probe_secret']);
+            $next['enforce_secret_expiry'] = ! array_key_exists('enforce_secret_expiry', $input) || ! empty($input['enforce_secret_expiry']);
+            $next['target_allow_cidrs'] = substr(trim((string) ($input['target_allow_cidrs'] ?? '')), 0, 1000);
+            $next['target_deny_cidrs'] = substr(trim((string) ($input['target_deny_cidrs'] ?? '')), 0, 1000);
             $next['snapshot_retention_days'] = self::clampInt((int) ($input['snapshot_retention_days'] ?? 30), 1, 365);
             $next['rollup_retention_days'] = self::clampInt((int) ($input['rollup_retention_days'] ?? 365), 30, 1825);
             $next['baseline_retention_days'] = self::clampInt((int) ($input['baseline_retention_days'] ?? 0), 0, 730);
@@ -625,6 +656,18 @@ final class SettingsStore
             $pollerGroup = ($pgRaw !== null && $pgRaw !== '' && is_numeric($pgRaw))
                 ? max(0, (int) $pgRaw)
                 : null;
+            $segment = strtolower(trim((string) ($item['segment'] ?? 'general')));
+            if (! array_key_exists($segment, ProbeSecurityPolicy::SEGMENTS)) {
+                $segment = 'general';
+            }
+            $expiresAt = trim((string) ($item['secret_expires_at'] ?? ''));
+            if ($expiresAt !== '' && ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $expiresAt)) {
+                $expiresAt = '';
+            }
+            $rotatedAt = trim((string) ($item['secret_rotated_at'] ?? ''));
+            if ($rotatedAt !== '' && ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $rotatedAt)) {
+                $rotatedAt = '';
+            }
             $clean[] = [
                 'id' => substr($id, 0, 48),
                 'name' => substr($name, 0, 80),
@@ -633,6 +676,15 @@ final class SettingsStore
                 'poller_group' => $pollerGroup,
                 'verify_ssl' => ! array_key_exists('verify_ssl', $item) || ! empty($item['verify_ssl']),
                 'enabled' => ! array_key_exists('enabled', $item) || ! empty($item['enabled']),
+                'segment' => $segment,
+                'allowed_roles' => substr(trim((string) ($item['allowed_roles'] ?? '')), 0, 255),
+                'allow_cidrs' => substr(trim((string) ($item['allow_cidrs'] ?? '')), 0, 500),
+                'deny_cidrs' => substr(trim((string) ($item['deny_cidrs'] ?? '')), 0, 500),
+                'secret_expires_at' => $expiresAt,
+                'secret_rotated_at' => $rotatedAt,
+                'ca_cert_path' => self::sanitizeDbPath((string) ($item['ca_cert_path'] ?? '')),
+                'client_cert_path' => self::sanitizeDbPath((string) ($item['client_cert_path'] ?? '')),
+                'client_key_path' => self::sanitizeDbPath((string) ($item['client_key_path'] ?? '')),
             ];
             if (count($clean) >= 30) {
                 break;
@@ -677,8 +729,10 @@ final class SettingsStore
         $stored = [];
         foreach ($sanitized as $v) {
             $enc = '';
+            $rotatedAt = (string) ($existingById[$v['id']]['secret_rotated_at'] ?? $v['secret_rotated_at'] ?? '');
             if ($v['secret'] !== '') {
                 $enc = self::encryptSecret($v['secret']);
+                $rotatedAt = gmdate('Y-m-d');
             } elseif (! empty($existingById[$v['id']]['secret_encrypted'])) {
                 $enc = (string) $existingById[$v['id']]['secret_encrypted'];
             }
@@ -690,6 +744,15 @@ final class SettingsStore
                 'poller_group' => $v['poller_group'],
                 'verify_ssl' => $v['verify_ssl'],
                 'enabled' => $v['enabled'],
+                'segment' => $v['segment'],
+                'allowed_roles' => $v['allowed_roles'],
+                'allow_cidrs' => $v['allow_cidrs'],
+                'deny_cidrs' => $v['deny_cidrs'],
+                'secret_expires_at' => $v['secret_expires_at'],
+                'secret_rotated_at' => $rotatedAt,
+                'ca_cert_path' => $v['ca_cert_path'],
+                'client_cert_path' => $v['client_cert_path'],
+                'client_key_path' => $v['client_key_path'],
             ];
         }
 
@@ -894,31 +957,54 @@ final class SettingsStore
         $serviceUnit = is_file($pkgRoot.'/deploy/librenms-mtr-probe.service')
             ? rtrim((string) file_get_contents($pkgRoot.'/deploy/librenms-mtr-probe.service'))
             : '# deploy/librenms-mtr-probe.service not found in package';
+        $probeSha = hash('sha256', $probePy."\n");
+        $svcSha = hash('sha256', $serviceUnit."\n");
 
         return <<<BASH
 # 1. Install mtr-tiny (or: sudo dnf install -y mtr on RHEL/Rocky)
 sudo apt-get update && sudo apt-get install -y mtr-tiny
 
-# 2. Write probe agent & systemd service (offline / air-gapped, no GitHub needed)
-sudo mkdir -p /opt/librenms-mtr-probe
+# 2. Create dedicated unprivileged service account (never runs as nobody)
+id -u librenms-mtr-probe >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin librenms-mtr-probe
+sudo mkdir -p /opt/librenms-mtr-probe /var/log/librenms-mtr-probe
+sudo chown librenms-mtr-probe:librenms-mtr-probe /var/log/librenms-mtr-probe
+
+# 3. Write version-pinned probe agent & hardened systemd service (offline / air-gapped)
 cat <<'MTR_PROBE_EOF' | sudo tee /opt/librenms-mtr-probe/mtr-probe.py > /dev/null
 {$probePy}
 MTR_PROBE_EOF
+echo "{$probeSha}  /opt/librenms-mtr-probe/mtr-probe.py" | sha256sum -c -
 sudo chmod 755 /opt/librenms-mtr-probe/mtr-probe.py
 
 cat <<'MTR_SVC_EOF' | sudo tee /etc/systemd/system/librenms-mtr-probe.service > /dev/null
 {$serviceUnit}
 MTR_SVC_EOF
+echo "{$svcSha}  /etc/systemd/system/librenms-mtr-probe.service" | sha256sum -c -
 
-# 3. Generate a shared HMAC secret and start the service (port 8765)
+# 4. Generate a unique per-probe HMAC secret (90-day expiry recommended) and start the service
 SECRET=$(openssl rand -hex 32)
-echo "MTR_PROBE_SECRET=\${SECRET}" | sudo tee /etc/default/librenms-mtr-probe > /dev/null
-sudo chmod 600 /etc/default/librenms-mtr-probe
+cat <<EOF | sudo tee /etc/default/librenms-mtr-probe > /dev/null
+MTR_PROBE_SECRET=\${SECRET}
+MTR_PROBE_REQUIRE_NONCE=1
+MTR_PROBE_AUDIT_LOG=/var/log/librenms-mtr-probe/audit.log
+# Optional HTTPS + Mutual TLS (recommended for enterprise / OT):
+# MTR_PROBE_TLS_CERT=/etc/librenms-mtr-probe/server.crt
+# MTR_PROBE_TLS_KEY=/etc/librenms-mtr-probe/server.key
+# MTR_PROBE_TLS_CLIENT_CA=/etc/librenms-mtr-probe/client-ca.crt
+# Optional target CIDR restrictions on this probe:
+# MTR_PROBE_ALLOW_CIDRS=10.0.0.0/8,192.168.0.0/16
+# MTR_PROBE_DENY_CIDRS=127.0.0.0/8,169.254.0.0/16,::1/128
+# Optional secret rotation / expiration:
+# MTR_PROBE_SECRET_PREVIOUS=
+# MTR_PROBE_SECRET_EXPIRES_AT=
+EOF
+sudo chown root:librenms-mtr-probe /etc/default/librenms-mtr-probe
+sudo chmod 640 /etc/default/librenms-mtr-probe
 sudo systemctl daemon-reload && sudo systemctl enable --now librenms-mtr-probe
 
-# 4. Verify health & print the secret to paste below
+# 5. Verify health & print the unique secret to paste into LibreNMS
 curl -s http://127.0.0.1:8765/health && echo ""
-echo "Shared secret to paste in LibreNMS: \${SECRET}"
+echo "Unique probe secret to paste in LibreNMS: \${SECRET}"
 BASH;
     }
 

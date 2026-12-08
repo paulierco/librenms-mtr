@@ -35,7 +35,7 @@ final class MtrDataService
         $settings = SettingsStore::all();
         $defaultTarget = $this->resolveDeviceTarget($device);
         $quickTargets = $this->quickTargetsForDevice($device, $defaultTarget);
-        $vantages = $this->availableVantages($settings);
+        $vantages = $this->availableVantages($settings, $request->user());
         $defaultVantage = $this->resolveDefaultVantageForDevice($device, $settings);
         $pinnedVantages = SettingsStore::getDeviceVantages((int) $device->device_id);
         $snapshots = $this->snapshots->listForDevice((int) $device->device_id, 50);
@@ -93,13 +93,36 @@ final class MtrDataService
         $thresholds = SettingsStore::resolveThresholds((int) $device->device_id, $resolvedTarget);
         $vantageId = (string) ($options['vantage'] ?? 'local');
         $histBaseline = $this->snapshots->historicalBaselineStats((int) $device->device_id, $resolvedTarget, $vantageId);
-        $options = array_merge($thresholds, ['historical_baseline' => $histBaseline], $options);
+        $options = array_merge($thresholds, ['historical_baseline' => $histBaseline, 'user' => $triggeredBy], $options);
 
-        $trace = $this->runner->run($resolvedTarget, $options);
+        try {
+            $trace = $this->runner->run($resolvedTarget, $options);
+        } catch (RuntimeException $e) {
+            ProbeSecurityPolicy::recordAudit([
+                'user' => $triggeredBy,
+                'target' => $resolvedTarget,
+                'vantage_id' => $vantageId,
+                'protocol' => (string) ($options['protocol'] ?? 'icmp'),
+                'count' => (int) ($options['count'] ?? 10),
+                'outcome' => 'error',
+                'reason' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
         $enriched = $this->enricher->enrich($trace['hops']);
         $trace['hops'] = $enriched['hops'];
         $trace['internal_count'] = $enriched['internal_count'];
         $trace['isp_count'] = $enriched['isp_count'];
+
+        ProbeSecurityPolicy::recordAudit([
+            'user' => $triggeredBy,
+            'target' => (string) ($trace['target'] ?? $resolvedTarget),
+            'vantage_id' => (string) ($trace['vantage_id'] ?? $vantageId),
+            'protocol' => (string) ($trace['protocol'] ?? 'icmp'),
+            'count' => (int) ($trace['count'] ?? 10),
+            'outcome' => 'ok',
+            'duration_ms' => (int) ($trace['duration_ms'] ?? 0),
+        ]);
 
         $inMaint = SettingsStore::isDeviceInMaintenance((int) $device->device_id);
         $trace['in_maintenance'] = $inMaint;
@@ -164,7 +187,7 @@ final class MtrDataService
             $resolvedTarget = $this->resolveDeviceTarget($device);
         }
 
-        $rawResults = $this->runner->runMulti($resolvedTarget, $vantageIds, $options);
+        $rawResults = $this->runner->runMulti($resolvedTarget, $vantageIds, array_merge(['user' => $triggeredBy], $options));
         $finalResults = [];
         $okCount = 0;
 
@@ -227,12 +250,42 @@ final class MtrDataService
      * @param array<string, mixed>|null $settings
      * @return array<int, string>
      */
-    public function allEnabledVantageIds(?array $settings = null): array
+    public function allEnabledVantageIds(?array $settings = null, ?object $user = null): array
     {
         return array_map(
             static fn (array $v): string => (string) $v['id'],
-            $this->availableVantages($settings)
+            $this->availableVantages($settings, $user)
         );
+    }
+
+    /**
+     * Assert that the user is authorized to invoke the given vantage ID.
+     *
+     * @param array<string, mixed>|null $settings
+     */
+    public function assertVantageAccess(?object $user, string $vantageId, ?array $settings = null): void
+    {
+        $vid = trim($vantageId);
+        if ($vid === '' || $vid === 'local' || $vid === '__all__') {
+            return;
+        }
+        $cfg = $settings ?? SettingsStore::all();
+        foreach ((array) ($cfg['vantages'] ?? []) as $v) {
+            if (is_array($v) && ($v['id'] ?? '') === $vid) {
+                if (! ProbeSecurityPolicy::canUserAccessVantage($user, $v)) {
+                    ProbeSecurityPolicy::recordAudit([
+                        'user' => (string) ($user?->username ?? 'anonymous'),
+                        'vantage_id' => $vid,
+                        'segment' => (string) ($v['segment'] ?? 'general'),
+                        'outcome' => 'denied_rbac',
+                        'reason' => "User not authorized for probe '{$v['name']}'",
+                    ]);
+                    throw new RuntimeException("You are not authorized to run MTR from probe '{$v['name']}'.");
+                }
+
+                return;
+            }
+        }
     }
 
     /**
@@ -246,12 +299,35 @@ final class MtrDataService
         $thresholds = SettingsStore::resolveThresholds(null, $target);
         $vantageId = (string) ($options['vantage'] ?? 'local');
         $histBaseline = $this->snapshots->historicalBaselineStats(null, $target, $vantageId);
-        $options = array_merge($thresholds, ['historical_baseline' => $histBaseline], $options);
-        $trace = $this->runner->run($target, $options);
+        $options = array_merge($thresholds, ['historical_baseline' => $histBaseline, 'user' => $triggeredBy], $options);
+        try {
+            $trace = $this->runner->run($target, $options);
+        } catch (RuntimeException $e) {
+            ProbeSecurityPolicy::recordAudit([
+                'user' => $triggeredBy,
+                'target' => $target,
+                'vantage_id' => $vantageId,
+                'protocol' => (string) ($options['protocol'] ?? 'icmp'),
+                'count' => (int) ($options['count'] ?? 10),
+                'outcome' => 'error',
+                'reason' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
         $enriched = $this->enricher->enrich($trace['hops']);
         $trace['hops'] = $enriched['hops'];
         $trace['internal_count'] = $enriched['internal_count'];
         $trace['isp_count'] = $enriched['isp_count'];
+
+        ProbeSecurityPolicy::recordAudit([
+            'user' => $triggeredBy,
+            'target' => (string) ($trace['target'] ?? $target),
+            'vantage_id' => (string) ($trace['vantage_id'] ?? $vantageId),
+            'protocol' => (string) ($trace['protocol'] ?? 'icmp'),
+            'count' => (int) ($trace['count'] ?? 10),
+            'outcome' => 'ok',
+            'duration_ms' => (int) ($trace['duration_ms'] ?? 0),
+        ]);
 
         $snapshotId = null;
         if ($saveSnapshot) {
@@ -282,7 +358,7 @@ final class MtrDataService
     public function runMultiAdHoc(string $target, array $vantageIds, array $options, string $triggeredBy, bool $saveSnapshot = true, ?string $label = null, string $triggerType = 'manual'): array
     {
         $thresholds = SettingsStore::resolveThresholds(null, $target);
-        $options = array_merge($thresholds, $options);
+        $options = array_merge($thresholds, ['user' => $triggeredBy], $options);
         $rawResults = $this->runner->runMulti($target, $vantageIds, $options);
         $final = [];
         $okCount = 0;
@@ -362,56 +438,59 @@ final class MtrDataService
     }
 
     /**
-     * Enforce per-user rate limit (requests per minute).
+     * Enforce multi-dimensional rate limits (per-user, per-probe, per-target, and global).
      */
-    public function assertRateLimit(string $userKey, bool $isLiveTick = false): void
+    public function assertRateLimit(string $userKey, bool $isLiveTick = false, string $vantageId = 'local', string $target = ''): void
     {
-        $limit = $isLiveTick
-            ? 120
-            : SettingsStore::clampInt((int) SettingsStore::get('rate_limit_per_minute', 15), 1, 120);
-        if (! class_exists(Cache::class)) {
-            return;
-        }
         try {
-            $prefix = $isLiveTick ? 'librenms_mtr_live_rl_' : 'librenms_mtr_rl_';
-            $cacheKey = $prefix.sha1($userKey).'_'.date('YmdHi');
-            $hits = (int) Cache::get($cacheKey, 0);
-            if ($hits >= $limit) {
-                throw new RuntimeException("Rate limit exceeded ({$limit} MTR runs/minute). Please wait a moment.");
-            }
-            Cache::put($cacheKey, $hits + 1, 65);
+            ProbeSecurityPolicy::assertRateLimits($userKey, $vantageId, $target, $isLiveTick);
         } catch (RuntimeException $e) {
+            ProbeSecurityPolicy::recordAudit([
+                'user' => $userKey,
+                'target' => $target,
+                'vantage_id' => $vantageId,
+                'outcome' => 'rate_limited',
+                'reason' => $e->getMessage(),
+            ]);
             throw $e;
-        } catch (Throwable) {
-            // Non-fatal if cache store is unavailable.
         }
     }
 
     /**
-     * Available vantage points (Local Poller + enabled remote probes).
+     * Available vantage points (Local Poller + enabled remote probes authorized for the user).
      *
      * @param array<string, mixed>|null $settings
-     * @return array<int, array{id: string, name: string, is_local: bool}>
+     * @return array<int, array<string, mixed>>
      */
-    public function availableVantages(?array $settings = null): array
+    public function availableVantages(?array $settings = null, ?object $user = null): array
     {
         $cfg = $settings ?? SettingsStore::all();
         $list = [[
             'id' => 'local',
             'name' => 'Local Poller ('.(gethostname() ?: 'localhost').')',
+            'segment' => 'general',
             'is_local' => true,
         ]];
 
         foreach ((array) ($cfg['vantages'] ?? []) as $v) {
-            if (is_array($v) && ! empty($v['enabled'])) {
-                $pg = $v['poller_group'] ?? null;
-                $list[] = [
-                    'id' => (string) $v['id'],
-                    'name' => (string) $v['name'].($pg !== null ? " [Poller Group {$pg}]" : ''),
-                    'poller_group' => $pg,
-                    'is_local' => false,
-                ];
+            if (! is_array($v) || empty($v['enabled'])) {
+                continue;
             }
+            if ($user !== null && ! ProbeSecurityPolicy::canUserAccessVantage($user, $v)) {
+                continue;
+            }
+            $pg = $v['poller_group'] ?? null;
+            $seg = (string) ($v['segment'] ?? 'general');
+            $segLabel = $seg !== 'general' && isset(ProbeSecurityPolicy::SEGMENTS[$seg])
+                ? ' ['.ProbeSecurityPolicy::SEGMENTS[$seg].']'
+                : '';
+            $list[] = [
+                'id' => (string) $v['id'],
+                'name' => (string) $v['name'].$segLabel.($pg !== null ? " [Poller Group {$pg}]" : ''),
+                'poller_group' => $pg,
+                'segment' => $seg,
+                'is_local' => false,
+            ];
         }
 
         return $list;

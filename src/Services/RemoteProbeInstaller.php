@@ -24,7 +24,8 @@ final class RemoteProbeInstaller
     }
 
     /**
-     * Build the remote bash installation script (base64-encoded files, zero quoting issues).
+     * Build the remote bash installation script (base64-encoded + SHA-256 verified artifacts,
+     * dedicated `librenms-mtr-probe` service account, zero quoting issues).
      */
     public static function buildRemoteScript(
         string $probePyContent,
@@ -36,6 +37,8 @@ final class RemoteProbeInstaller
     ): string {
         $probeB64 = base64_encode($probePyContent);
         $svcB64 = base64_encode($serviceUnitContent);
+        $probeSha = hash('sha256', $probePyContent);
+        $svcSha = hash('sha256', $serviceUnitContent);
         $port = SettingsStore::clampInt($probePort, 1024, 65535);
         $sudoPassB64 = ($useSudo && $sudoPassword !== null && $sudoPassword !== '')
             ? base64_encode($sudoPassword)
@@ -65,13 +68,27 @@ trap 'rm -rf "\$STAGE_DIR"' EXIT
 
 echo '{$probeB64}' | base64 -d > "\$STAGE_DIR/mtr-probe.py"
 echo '{$svcB64}' | base64 -d > "\$STAGE_DIR/librenms-mtr-probe.service"
-printf 'MTR_PROBE_PORT=%s\nMTR_PROBE_SECRET=%s\n' '{$port}' '{$secret}' > "\$STAGE_DIR/librenms-mtr-probe.env"
 
-run_root mkdir -p /opt/librenms-mtr-probe
+# Verify pinned SHA-256 artifact checksums before installation
+if command -v sha256sum >/dev/null 2>&1; then
+  printf '%s  %s\n' '{$probeSha}' "\$STAGE_DIR/mtr-probe.py" | sha256sum -c -
+  printf '%s  %s\n' '{$svcSha}' "\$STAGE_DIR/librenms-mtr-probe.service" | sha256sum -c -
+fi
+
+printf 'MTR_PROBE_PORT=%s\nMTR_PROBE_SECRET=%s\nMTR_PROBE_REQUIRE_NONCE=1\nMTR_PROBE_AUDIT_LOG=/var/log/librenms-mtr-probe/audit.log\n' '{$port}' '{$secret}' > "\$STAGE_DIR/librenms-mtr-probe.env"
+
+# Create dedicated unprivileged service account (never runs as nobody)
+if ! id -u librenms-mtr-probe >/dev/null 2>&1; then
+  run_root useradd --system --no-create-home --shell /usr/sbin/nologin librenms-mtr-probe
+fi
+
+run_root mkdir -p /opt/librenms-mtr-probe /var/log/librenms-mtr-probe
+run_root chown librenms-mtr-probe:librenms-mtr-probe /var/log/librenms-mtr-probe
 run_root install -m 755 "\$STAGE_DIR/mtr-probe.py" /opt/librenms-mtr-probe/mtr-probe.py
 run_root rm -f /etc/systemd/system/librenms-mtr-probe.service
 run_root install -m 644 "\$STAGE_DIR/librenms-mtr-probe.service" /etc/systemd/system/librenms-mtr-probe.service
-run_root install -m 600 "\$STAGE_DIR/librenms-mtr-probe.env" /etc/default/librenms-mtr-probe
+run_root install -m 640 "\$STAGE_DIR/librenms-mtr-probe.env" /etc/default/librenms-mtr-probe
+run_root chown root:librenms-mtr-probe /etc/default/librenms-mtr-probe
 
 run_root systemctl daemon-reload
 run_root systemctl unmask librenms-mtr-probe >/dev/null 2>&1 || true
@@ -90,7 +107,82 @@ BASH;
     }
 
     /**
-     * Execute remote SSH installation and optionally return the generated shared secret.
+     * Persistent known_hosts file path for SSH host-key verification (never /dev/null).
+     */
+    public static function knownHostsPath(): string
+    {
+        if (function_exists('storage_path')) {
+            try {
+                $path = storage_path('app/librenms-mtr/ssh_known_hosts');
+                $dir = dirname($path);
+                if (! is_dir($dir)) {
+                    @mkdir($dir, 0750, true);
+                }
+
+                return $path;
+            } catch (\Throwable) {
+                // Fallback below
+            }
+        }
+
+        return sys_get_temp_dir().'/librenms-mtr-ssh-known-hosts';
+    }
+
+    /**
+     * Verify a remote host's SSH key fingerprint via ssh-keyscan + ssh-keygen before connecting.
+     */
+    public static function verifyHostKeyFingerprint(string $host, int $sshPort, string $expectedFingerprint, string $knownHostsFile): void
+    {
+        $cleanFp = trim($expectedFingerprint);
+        if ($cleanFp === '') {
+            return;
+        }
+        if (! preg_match('/^SHA256:[A-Za-z0-9+\/=]{32,64}$/', $cleanFp)) {
+            throw new RuntimeException('Expected SSH host key fingerprint must be in SHA256:<base64> format.');
+        }
+
+        $keyscan = '/usr/bin/ssh-keyscan';
+        $keygen = '/usr/bin/ssh-keygen';
+        if (! is_file($keyscan) || ! is_file($keygen)) {
+            throw new RuntimeException('ssh-keyscan / ssh-keygen not available on LibreNMS server for host-key verification.');
+        }
+
+        $scanProc = @proc_open([$keyscan, '-p', (string) $sshPort, '-T', '5', $host], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (! is_resource($scanProc)) {
+            throw new RuntimeException('Failed to run ssh-keyscan for host key verification.');
+        }
+        fclose($pipes[0]);
+        $keys = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($scanProc);
+
+        if (trim($keys) === '') {
+            throw new RuntimeException("Could not retrieve SSH host keys from {$host}:{$sshPort}.");
+        }
+
+        $genProc = @proc_open([$keygen, '-lf', '-'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $gpipes);
+        if (! is_resource($genProc)) {
+            throw new RuntimeException('Failed to run ssh-keygen for fingerprint verification.');
+        }
+        fwrite($gpipes[0], $keys);
+        fclose($gpipes[0]);
+        $fpOut = (string) stream_get_contents($gpipes[1]);
+        fclose($gpipes[1]);
+        fclose($gpipes[2]);
+        proc_close($genProc);
+
+        if (! str_contains($fpOut, $cleanFp)) {
+            throw new RuntimeException("SSH host key fingerprint mismatch for {$host}:{$sshPort}! Refusing to connect.");
+        }
+
+        // Pin verified host keys into persistent known_hosts
+        @file_put_contents($knownHostsFile, $keys."\n", FILE_APPEND | LOCK_EX);
+        @chmod($knownHostsFile, 0600);
+    }
+
+    /**
+     * Execute remote SSH installation and return the generated unique secret.
      *
      * @return array{ok: bool, secret: string, url: string, output: string, error?: string}
      */
@@ -100,7 +192,8 @@ BASH;
         string $password,
         int $sshPort = 22,
         int $probePort = 8765,
-        ?string $sharedSecret = null
+        ?string $sharedSecret = null,
+        ?string $expectedHostKeyFingerprint = null
     ): array {
         $cleanHost = MtrRunner::validateTarget($host);
         $cleanUser = self::validateUsername($username);
@@ -151,10 +244,22 @@ BASH;
             file_put_contents($askpass, "#!/bin/sh\ncat ".escapeshellarg($passFile)."\n");
             chmod($askpass, 0700);
 
+            $knownHostsFile = self::knownHostsPath();
+            if (! is_file($knownHostsFile)) {
+                @touch($knownHostsFile);
+                @chmod($knownHostsFile, 0600);
+            }
+
+            $strictMode = 'accept-new';
+            if ($expectedHostKeyFingerprint !== null && trim($expectedHostKeyFingerprint) !== '') {
+                self::verifyHostKeyFingerprint($cleanHost, $cleanSshPort, $expectedHostKeyFingerprint, $knownHostsFile);
+                $strictMode = 'yes';
+            }
+
             $argv = [
                 $sshBin,
-                '-o', 'StrictHostKeyChecking=accept-new',
-                '-o', 'UserKnownHostsFile=/dev/null',
+                '-o', 'StrictHostKeyChecking='.$strictMode,
+                '-o', 'UserKnownHostsFile='.$knownHostsFile,
                 '-o', 'ConnectTimeout=10',
                 '-o', 'PubkeyAuthentication=no',
                 '-o', 'PreferredAuthentications=password,keyboard-interactive',

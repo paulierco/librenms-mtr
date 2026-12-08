@@ -65,7 +65,7 @@ final class MtrTargetController extends Controller
         return view('mtr::target.show', [
             'target' => $target,
             'label' => $label,
-            'vantages' => $service->availableVantages($settings),
+            'vantages' => $service->availableVantages($settings, $request->user()),
             'vantageSummaries' => $vantageSummaries,
             'snapshots' => $snapshots,
             'latestSnapshot' => $latestSnapshot,

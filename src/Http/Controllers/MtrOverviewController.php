@@ -10,6 +10,7 @@ use Illuminate\Routing\Controller;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
+use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 use RuntimeException;
@@ -38,7 +39,7 @@ final class MtrOverviewController extends Controller
         $search = trim((string) $request->query('q', ''));
         $settings = SettingsStore::all();
         $store = $service->snapshotStore();
-        $vantages = $service->availableVantages($settings);
+        $vantages = $service->availableVantages($settings, $request->user());
 
         if ($triggerFilter !== null) {
             $viewMode = 'history';
@@ -187,10 +188,36 @@ final class MtrOverviewController extends Controller
             'confirm_repeat' => $request->boolean('confirm_repeat', false),
         ];
 
+        // Enforce custom-target restriction for non-admins (default: disabled for enterprise/OT safety)
+        $settings = SettingsStore::all();
+        if (empty($settings['allow_custom_targets']) && ! SettingsStore::isAdminUser($request->user())) {
+            $configuredTargets = [];
+            foreach ((array) ($settings['external_targets'] ?? []) as $ext) {
+                if (is_array($ext) && ! empty($ext['enabled']) && ! empty($ext['target'])) {
+                    $configuredTargets[strtolower(trim((string) $ext['target']))] = true;
+                }
+            }
+            if (! isset($configuredTargets[strtolower($target)])) {
+                ProbeSecurityPolicy::recordAudit([
+                    'user' => $user,
+                    'target' => $target,
+                    'vantage_id' => $vantage,
+                    'outcome' => 'denied_policy',
+                    'reason' => 'Custom ad-hoc targets are restricted to admins',
+                ]);
+
+                return response()->json([
+                    'ok' => false,
+                    'error' => 'Custom ad-hoc targets are disabled for non-admin users. Only configured External Targets may be probed.',
+                ], 403);
+            }
+        }
+
         try {
-            $service->assertRateLimit($user, $isLive);
+            $service->assertRateLimit($user, $isLive, $vantage, $target);
+            $service->assertVantageAccess($request->user(), $vantage, $settings);
             if ($vantage === '__all__') {
-                $result = $service->runMultiAdHoc($target, $service->allEnabledVantageIds(), $options, $user, $save, $label, $triggerType);
+                $result = $service->runMultiAdHoc($target, $service->allEnabledVantageIds($settings, $request->user()), $options, $user, $save, $label, $triggerType);
 
                 return response()->json($result, $result['ok'] ? 200 : 422);
             }

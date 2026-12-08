@@ -4,6 +4,15 @@
     $externalTargetsList = $settings['external_targets'] ?? [];
     $groupsCatalog = $availableGroups ?? [];
     $devicesCatalog = $availableDevices ?? [];
+    $dupSecretMap = array_flip($duplicateSecretIds ?? []);
+    $segmentsCatalog = $segments ?? [
+        'general' => 'General',
+        'corporate_it' => 'Corporate IT',
+        'wan_backbone' => 'WAN Backbone',
+        'datacenter' => 'Datacenter',
+        'internal_ot' => 'Internal OT',
+        'internet_facing' => 'Internet-Facing',
+    ];
 @endphp
 
 <style>
@@ -104,10 +113,50 @@
                 <div class="row">
                     <div class="col-sm-12 form-group" style="margin-bottom: 0;">
                         <label class="checkbox-inline"><input type="checkbox" name="device_tab" value="1" {{ ! empty($settings['device_tab']) ? 'checked' : '' }}> Show MTR tab on device pages</label>
-                        <label class="checkbox-inline"><input type="checkbox" name="allow_custom_targets" value="1" {{ ! empty($settings['allow_custom_targets']) ? 'checked' : '' }}> Allow custom targets for non-admins</label>
+                        <label class="checkbox-inline"><input type="checkbox" name="allow_custom_targets" value="1" {{ ! empty($settings['allow_custom_targets']) ? 'checked' : '' }}> Allow custom targets for non-admins <small style="opacity:0.7;">(disabled by default for OT/Enterprise)</small></label>
                         <label class="checkbox-inline"><input type="checkbox" name="resolve_dns" value="1" {{ ! empty($settings['resolve_dns']) ? 'checked' : '' }}> Resolve reverse DNS</label>
                         <label class="checkbox-inline"><input type="checkbox" name="enrich_librenms" value="1" {{ ! empty($settings['enrich_librenms']) ? 'checked' : '' }}> Enrich LibreNMS inventory</label>
                         <label class="checkbox-inline"><input type="checkbox" name="enrich_asn" value="1" {{ ! empty($settings['enrich_asn']) ? 'checked' : '' }}> Enrich public ISP ASN</label>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
+            <div class="panel-heading"><strong><i class="fa fa-shield"></i> Probe Security, CIDR Policy &amp; Multi-Tier Rate Limiting</strong></div>
+            <div class="panel-body">
+                <div class="row">
+                    <div class="col-sm-3 form-group">
+                        <label>Per-Probe Limit / Min</label>
+                        <input type="number" name="rate_limit_per_probe" min="1" max="600" class="form-control input-sm" value="{{ $settings['rate_limit_per_probe'] ?? 60 }}">
+                    </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Per-Target Limit / Min</label>
+                        <input type="number" name="rate_limit_per_target" min="1" max="300" class="form-control input-sm" value="{{ $settings['rate_limit_per_target'] ?? 20 }}">
+                    </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Global Limit / Min</label>
+                        <input type="number" name="rate_limit_global" min="1" max="2000" class="form-control input-sm" value="{{ $settings['rate_limit_global'] ?? 120 }}">
+                    </div>
+                    <div class="col-sm-3 form-group" style="padding-top: 22px;">
+                        <label class="checkbox-inline" title="Reject remote probes using plaintext http://"><input type="checkbox" name="require_https_probes" value="1" {{ ! empty($settings['require_https_probes']) ? 'checked' : '' }}> Require HTTPS probes</label>
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-sm-6 form-group">
+                        <label>Global Target CIDR Allowlist <small style="font-weight:normal;opacity:0.75;">(optional; comma-separated)</small></label>
+                        <input type="text" name="target_allow_cidrs" class="form-control input-sm" style="font-family:monospace;" placeholder="e.g. 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16" value="{{ $settings['target_allow_cidrs'] ?? '' }}">
+                    </div>
+                    <div class="col-sm-6 form-group">
+                        <label>Global Target CIDR Denylist <small style="font-weight:normal;opacity:0.75;">(optional; blocks loopback/link-local/OT)</small></label>
+                        <input type="text" name="target_deny_cidrs" class="form-control input-sm" style="font-family:monospace;" placeholder="e.g. 127.0.0.0/8, 169.254.0.0/16, ::1/128" value="{{ $settings['target_deny_cidrs'] ?? '' }}">
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-sm-12 form-group" style="margin-bottom: 0;">
+                        <label class="checkbox-inline"><input type="checkbox" name="require_probe_secret" value="1" {{ ! array_key_exists('require_probe_secret', $settings) || ! empty($settings['require_probe_secret']) ? 'checked' : '' }}> Require mandatory unique HMAC secret per remote probe</label>
+                        <label class="checkbox-inline"><input type="checkbox" name="enforce_secret_expiry" value="1" {{ ! array_key_exists('enforce_secret_expiry', $settings) || ! empty($settings['enforce_secret_expiry']) ? 'checked' : '' }}> Enforce probe secret expiration dates</label>
+                        <span style="font-size: 11px; opacity: 0.75; margin-left: 8px;">Audit log: <code>storage/app/librenms-mtr/audit.log</code></span>
                     </div>
                 </div>
             </div>
@@ -466,7 +515,12 @@
                             <label>Poller Group (opt)</label>
                             <input type="number" id="ssh-poller-group" class="form-control input-sm" min="0" placeholder="e.g. 2">
                         </div>
-                        <div class="col-sm-5 form-group" style="padding-top: 22px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                    <div class="row">
+                        <div class="col-sm-6 form-group" style="margin-bottom: 8px;">
+                            <label>Expected SSH Host Key Fingerprint <small style="font-weight:normal;opacity:0.75;">(recommended: <code>ssh-keyscan host | ssh-keygen -lf -</code>)</small></label>
+                            <input type="text" id="ssh-host-fp" class="form-control input-sm" style="font-family:monospace;" placeholder="SHA256:... (optional — pins key in persistent known_hosts)">
+                        </div>
+                        <div class="col-sm-6 form-group" style="padding-top: 22px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px;">
                             <label class="checkbox-inline" style="margin: 0;"><input type="checkbox" id="ssh-auto-reg" checked> Auto-register mtr-poller</label>
                             <button type="button" id="mtr-ssh-install-btn" class="btn btn-primary btn-sm"><i class="fa fa-rocket"></i> Install &amp; Start Probe</button>
                         </div>
@@ -494,22 +548,68 @@
                     </div>
                 </div>
                 <p class="help-block" style="margin-top: 0;">Run <code>probe/mtr-probe.py</code> on each remote LibreNMS poller (port <code>8765</code>) and register it below. Set an optional <strong>Poller Grp</strong> ID to auto-select that poller for devices in that LibreNMS Poller Group.</p>
+                @if (! empty($duplicateSecretIds))
+                    <div class="alert alert-warning" style="padding: 7px 10px; font-size: 12px; margin-bottom: 10px;">
+                        <i class="fa fa-exclamation-triangle"></i> <strong>Security Warning:</strong> Duplicate HMAC secrets detected across probes: <code>{{ implode(', ', $duplicateSecretIds) }}</code>. Assign a unique secret to each remote probe.
+                    </div>
+                @endif
                 <div id="mtr-vantages-container">
                     @foreach ($vantagesList as $i => $v)
-                        <div class="mtr-vantage-row" style="margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid rgba(128,128,128,0.15);">
+                        @php
+                            $vId = (string) ($v['id'] ?? '');
+                            $vExp = (string) ($v['secret_expires_at'] ?? '');
+                            $vExpDays = \LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy::daysUntilExpiry($vExp);
+                        @endphp
+                        <div class="mtr-vantage-row" style="margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid rgba(128,128,128,0.18);">
                             <div class="row">
-                                <div class="col-sm-2"><input type="text" data-field="vantage_id" name="vantage_id[{{ $i }}]" class="form-control input-sm" placeholder="id (e.g. lon-01)" value="{{ $v['id'] ?? '' }}"></div>
+                                <div class="col-sm-2"><input type="text" data-field="vantage_id" name="vantage_id[{{ $i }}]" class="form-control input-sm" placeholder="id (e.g. lon-01)" value="{{ $vId }}"></div>
                                 <div class="col-sm-2"><input type="text" data-field="vantage_name" name="vantage_name[{{ $i }}]" class="form-control input-sm" placeholder="Display Name" value="{{ $v['name'] ?? '' }}"></div>
-                                <div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[{{ $i }}]" class="form-control input-sm" placeholder="http://10.42.0.5:8765" value="{{ $v['url'] ?? '' }}"></div>
-                                <div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[{{ $i }}]" class="form-control input-sm" placeholder="Shared secret"></div>
+                                <div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[{{ $i }}]" class="form-control input-sm" placeholder="https://10.42.0.5:8765" value="{{ $v['url'] ?? '' }}"></div>
+                                <div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[{{ $i }}]" class="form-control input-sm" placeholder="{{ ! empty($v['secret']) ? '•••• (leave blank to keep)' : 'Unique HMAC secret' }}"></div>
                                 <div class="col-sm-1"><input type="number" min="0" data-field="vantage_poller_group" name="vantage_poller_group[{{ $i }}]" class="form-control input-sm" placeholder="Grp" title="Optional LibreNMS Poller Group ID for auto-selection" value="{{ $v['poller_group'] ?? '' }}"></div>
                                 <div class="col-sm-2 text-right" style="padding-top: 3px; white-space: nowrap;">
                                     <label class="checkbox-inline" style="margin-right: 4px;"><input type="checkbox" data-field="vantage_enabled" name="vantage_enabled[{{ $i }}]" value="1" {{ ! empty($v['enabled']) ? 'checked' : '' }}> On</label>
-                                    <label class="checkbox-inline" style="margin-right: 6px;"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[{{ $i }}]" value="1" {{ ! empty($v['verify_ssl']) ? 'checked' : '' }}> SSL</label>
+                                    <label class="checkbox-inline" style="margin-right: 6px;"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[{{ $i }}]" value="1" {{ ! empty($v['verify_ssl']) ? 'checked' : '' }}> TLS</label>
                                     <button type="button" class="btn btn-xs btn-default mtr-test-vantage" title="Test remote poller health & HMAC"><i class="fa fa-plug"></i></button>
                                     <button type="button" class="btn btn-xs btn-danger mtr-remove-vantage" title="Remove remote poller"><i class="fa fa-trash"></i></button>
                                 </div>
                             </div>
+                            <div class="row" style="margin-top: 5px;">
+                                <div class="col-sm-2">
+                                    <select data-field="vantage_segment" name="vantage_segment[{{ $i }}]" class="form-control input-sm" title="Network Segment">
+                                        @foreach ($segmentsCatalog as $segKey => $segName)
+                                            <option value="{{ $segKey }}" {{ ($v['segment'] ?? 'general') === $segKey ? 'selected' : '' }}>{{ $segName }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-sm-2"><input type="text" data-field="vantage_allowed_roles" name="vantage_allowed_roles[{{ $i }}]" class="form-control input-sm" placeholder="Roles/users (opt)" title="Authorized LibreNMS roles or usernames (blank = all users; admins always allowed)" value="{{ $v['allowed_roles'] ?? '' }}"></div>
+                                <div class="col-sm-3"><input type="text" data-field="vantage_allow_cidrs" name="vantage_allow_cidrs[{{ $i }}]" class="form-control input-sm" style="font-family:monospace;" placeholder="Allow CIDRs (opt)" title="Comma-separated permitted destination CIDRs for this probe" value="{{ $v['allow_cidrs'] ?? '' }}"></div>
+                                <div class="col-sm-3"><input type="text" data-field="vantage_deny_cidrs" name="vantage_deny_cidrs[{{ $i }}]" class="form-control input-sm" style="font-family:monospace;" placeholder="Deny CIDRs (opt)" title="Comma-separated blocked destination CIDRs for this probe" value="{{ $v['deny_cidrs'] ?? '' }}"></div>
+                                <div class="col-sm-2">
+                                    <input type="date" data-field="vantage_secret_expires_at" name="vantage_secret_expires_at[{{ $i }}]" class="form-control input-sm" title="Optional HMAC secret expiration date" value="{{ $vExp }}">
+                                </div>
+                            </div>
+                            <details style="margin-top: 4px; font-size: 11px;">
+                                <summary style="cursor: pointer; opacity: 0.78;">
+                                    mTLS / CA Certificates &amp; Credential Status
+                                    @if (isset($dupSecretMap[$vId]))
+                                        <span class="label label-danger" style="margin-left: 4px;">Duplicate Secret</span>
+                                    @endif
+                                    @if ($vExpDays !== null && $vExpDays < 0)
+                                        <span class="label label-danger" style="margin-left: 4px;">Secret Expired</span>
+                                    @elseif ($vExpDays !== null && $vExpDays <= 14)
+                                        <span class="label label-warning" style="margin-left: 4px;">Expires in {{ $vExpDays }}d</span>
+                                    @endif
+                                    @if (! empty($v['client_cert_path']))
+                                        <span class="label label-success" style="margin-left: 4px;">mTLS</span>
+                                    @endif
+                                </summary>
+                                <div class="row" style="margin-top: 5px;">
+                                    <div class="col-sm-4"><input type="text" data-field="vantage_ca_cert_path" name="vantage_ca_cert_path[{{ $i }}]" class="form-control input-sm" style="font-family:monospace;" placeholder="CA bundle PEM path (opt)" value="{{ $v['ca_cert_path'] ?? '' }}"></div>
+                                    <div class="col-sm-4"><input type="text" data-field="vantage_client_cert_path" name="vantage_client_cert_path[{{ $i }}]" class="form-control input-sm" style="font-family:monospace;" placeholder="mTLS client cert PEM path (opt)" value="{{ $v['client_cert_path'] ?? '' }}"></div>
+                                    <div class="col-sm-4"><input type="text" data-field="vantage_client_key_path" name="vantage_client_key_path[{{ $i }}]" class="form-control input-sm" style="font-family:monospace;" placeholder="mTLS client key PEM path (opt)" value="{{ $v['client_key_path'] ?? '' }}"></div>
+                                </div>
+                            </details>
                             <div class="mtr-vantage-status" style="font-size: 11px; margin-top: 4px; display: none;"></div>
                         </div>
                     @endforeach
@@ -602,6 +702,9 @@
                 const urlVal = (row.querySelector('[data-field="vantage_url"]')?.value || '').trim();
                 const secVal = (row.querySelector('[data-field="vantage_secret"]')?.value || '').trim();
                 const sslVal = !!row.querySelector('[data-field="vantage_verify_ssl"]')?.checked;
+                const caVal = (row.querySelector('[data-field="vantage_ca_cert_path"]')?.value || '').trim();
+                const ccVal = (row.querySelector('[data-field="vantage_client_cert_path"]')?.value || '').trim();
+                const ckVal = (row.querySelector('[data-field="vantage_client_key_path"]')?.value || '').trim();
                 tBtn.disabled = true;
                 statusEl.style.display = 'block';
                 statusEl.innerHTML = '<span style="opacity:0.75;"><i class="fa fa-spinner fa-spin"></i> Testing remote poller...</span>';
@@ -609,7 +712,7 @@
                     const res = await fetch(root.dataset.testVantageUrl, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': root.dataset.csrf },
-                        body: JSON.stringify({ id: idVal, url: urlVal, secret: secVal, verify_ssl: sslVal })
+                        body: JSON.stringify({ id: idVal, url: urlVal, secret: secVal, verify_ssl: sslVal, ca_cert_path: caVal, client_cert_path: ccVal, client_key_path: ckVal })
                     });
                     const data = await res.json();
                     statusEl.innerHTML = data.ok
@@ -634,14 +737,27 @@
                 '<div class="row">' +
                 '<div class="col-sm-2"><input type="text" data-field="vantage_id" name="vantage_id[' + idx + ']" class="form-control input-sm" placeholder="id (e.g. lon-01)"></div>' +
                 '<div class="col-sm-2"><input type="text" data-field="vantage_name" name="vantage_name[' + idx + ']" class="form-control input-sm" placeholder="Display Name"></div>' +
-                '<div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[' + idx + ']" class="form-control input-sm" placeholder="http://10.42.0.5:8765"></div>' +
-                '<div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[' + idx + ']" class="form-control input-sm" placeholder="Shared secret"></div>' +
+                '<div class="col-sm-3"><input type="text" data-field="vantage_url" name="vantage_url[' + idx + ']" class="form-control input-sm" placeholder="https://10.42.0.5:8765"></div>' +
+                '<div class="col-sm-2"><input type="password" data-field="vantage_secret" name="vantage_secret[' + idx + ']" class="form-control input-sm" placeholder="Unique HMAC secret"></div>' +
                 '<div class="col-sm-1"><input type="number" min="0" data-field="vantage_poller_group" name="vantage_poller_group[' + idx + ']" class="form-control input-sm" placeholder="Grp" title="Optional LibreNMS Poller Group ID"></div>' +
                 '<div class="col-sm-2 text-right" style="padding-top:3px;white-space:nowrap;">' +
                 '<label class="checkbox-inline" style="margin-right:4px;"><input type="checkbox" data-field="vantage_enabled" name="vantage_enabled[' + idx + ']" value="1" checked> On</label>' +
-                '<label class="checkbox-inline" style="margin-right:6px;"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[' + idx + ']" value="1" checked> SSL</label>' +
+                '<label class="checkbox-inline" style="margin-right:6px;"><input type="checkbox" data-field="vantage_verify_ssl" name="vantage_verify_ssl[' + idx + ']" value="1" checked> TLS</label>' +
                 '<button type="button" class="btn btn-xs btn-default mtr-test-vantage" title="Test remote poller health & HMAC"><i class="fa fa-plug"></i></button> ' +
                 '<button type="button" class="btn btn-xs btn-danger mtr-remove-vantage" title="Remove remote poller"><i class="fa fa-trash"></i></button></div></div>' +
+                '<div class="row" style="margin-top:5px;">' +
+                '<div class="col-sm-2"><select data-field="vantage_segment" name="vantage_segment[' + idx + ']" class="form-control input-sm">' +
+                '<option value="general">General</option><option value="corporate_it">Corporate IT</option><option value="wan_backbone">WAN Backbone</option>' +
+                '<option value="datacenter">Datacenter</option><option value="internal_ot">Internal OT</option><option value="internet_facing">Internet-Facing</option></select></div>' +
+                '<div class="col-sm-2"><input type="text" data-field="vantage_allowed_roles" name="vantage_allowed_roles[' + idx + ']" class="form-control input-sm" placeholder="Roles/users (opt)"></div>' +
+                '<div class="col-sm-3"><input type="text" data-field="vantage_allow_cidrs" name="vantage_allow_cidrs[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="Allow CIDRs (opt)"></div>' +
+                '<div class="col-sm-3"><input type="text" data-field="vantage_deny_cidrs" name="vantage_deny_cidrs[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="Deny CIDRs (opt)"></div>' +
+                '<div class="col-sm-2"><input type="date" data-field="vantage_secret_expires_at" name="vantage_secret_expires_at[' + idx + ']" class="form-control input-sm" title="Secret expiry date"></div></div>' +
+                '<details style="margin-top:4px;font-size:11px;"><summary style="cursor:pointer;opacity:0.78;">mTLS / CA Certificates</summary>' +
+                '<div class="row" style="margin-top:5px;">' +
+                '<div class="col-sm-4"><input type="text" data-field="vantage_ca_cert_path" name="vantage_ca_cert_path[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="CA bundle PEM path (opt)"></div>' +
+                '<div class="col-sm-4"><input type="text" data-field="vantage_client_cert_path" name="vantage_client_cert_path[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="mTLS client cert PEM path (opt)"></div>' +
+                '<div class="col-sm-4"><input type="text" data-field="vantage_client_key_path" name="vantage_client_key_path[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="mTLS client key PEM path (opt)"></div></div></details>' +
                 '<div class="mtr-vantage-status" style="font-size:11px;margin-top:4px;display:none;"></div>';
             container.appendChild(row);
             reindexVantages();
@@ -887,6 +1003,7 @@
                         display_name: (document.getElementById('ssh-display-name')?.value || '').trim(),
                         vantage_id: (document.getElementById('ssh-vantage-id')?.value || '').trim(),
                         poller_group: (document.getElementById('ssh-poller-group')?.value || '').trim(),
+                        expected_host_key_fingerprint: (document.getElementById('ssh-host-fp')?.value || '').trim(),
                         auto_register: !!document.getElementById('ssh-auto-reg')?.checked
                     })
                 });

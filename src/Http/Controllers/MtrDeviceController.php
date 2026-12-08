@@ -36,17 +36,19 @@ final class MtrDeviceController extends Controller
 
         $user = (string) ($request->user()?->username ?? 'user');
         $target = trim((string) $request->input('target', ''));
-        $allowCustom = (bool) SettingsStore::get('allow_custom_targets', true);
+        $allowCustom = (bool) SettingsStore::get('allow_custom_targets', false);
 
-        if ($target !== '' && ! $allowCustom && ! Gate::allows('update', $device)) {
+        if ($target !== '' && ! $allowCustom && ! Gate::allows('update', $device) && ! SettingsStore::isAdminUser($request->user())) {
             $target = '';
         }
 
         try {
             $isLive = $request->boolean('live', false);
-            $service->assertRateLimit($user, $isLive);
+            $vantageReq = (string) $request->input('vantage', 'local');
+            $service->assertRateLimit($user, $isLive, $vantageReq, $target !== '' ? $target : (string) $device->hostname);
+            $service->assertVantageAccess($request->user(), $vantageReq);
             $options = [
-                'vantage' => (string) $request->input('vantage', 'local'),
+                'vantage' => $vantageReq,
                 'protocol' => (string) $request->input('protocol', SettingsStore::get('default_protocol', 'icmp')),
                 'count' => (int) $request->input('count', $isLive ? 1 : SettingsStore::get('default_count', 10)),
                 'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
@@ -62,7 +64,11 @@ final class MtrDeviceController extends Controller
 
             $requestedVantages = $request->input('vantages');
             if ($options['vantage'] === '__all__') {
-                $requestedVantages = $service->allEnabledVantageIds();
+                $requestedVantages = $service->allEnabledVantageIds(null, $request->user());
+            } elseif (is_array($requestedVantages)) {
+                foreach ($requestedVantages as $rv) {
+                    $service->assertVantageAccess($request->user(), (string) $rv);
+                }
             }
 
             if (is_array($requestedVantages) && count($requestedVantages) > 1) {

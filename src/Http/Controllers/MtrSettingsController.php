@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
@@ -34,6 +35,8 @@ final class MtrSettingsController extends Controller
             'availableDevices' => SettingsStore::availableDevices(),
             'probeInstallScript' => SettingsStore::probeInstallScript(),
             'storageInfo' => (new SnapshotStore())->storageInfo(),
+            'duplicateSecretIds' => ProbeSecurityPolicy::findDuplicateSecrets((array) ($settings['vantages'] ?? [])),
+            'segments' => ProbeSecurityPolicy::SEGMENTS,
             'embedded' => false,
         ]);
     }
@@ -51,6 +54,14 @@ final class MtrSettingsController extends Controller
         $pollerGroups = (array) $request->input('vantage_poller_group', []);
         $verifySsls = (array) $request->input('vantage_verify_ssl', []);
         $enableds = (array) $request->input('vantage_enabled', []);
+        $segments = (array) $request->input('vantage_segment', []);
+        $allowedRoles = (array) $request->input('vantage_allowed_roles', []);
+        $allowCidrs = (array) $request->input('vantage_allow_cidrs', []);
+        $denyCidrs = (array) $request->input('vantage_deny_cidrs', []);
+        $secretExpires = (array) $request->input('vantage_secret_expires_at', []);
+        $caCerts = (array) $request->input('vantage_ca_cert_path', []);
+        $clientCerts = (array) $request->input('vantage_client_cert_path', []);
+        $clientKeys = (array) $request->input('vantage_client_key_path', []);
 
         foreach ($names as $i => $name) {
             $nameStr = trim((string) $name);
@@ -66,6 +77,14 @@ final class MtrSettingsController extends Controller
                 'poller_group' => $pollerGroups[$i] ?? null,
                 'verify_ssl' => ! empty($verifySsls[$i]),
                 'enabled' => ! empty($enableds[$i]),
+                'segment' => trim((string) ($segments[$i] ?? 'general')),
+                'allowed_roles' => trim((string) ($allowedRoles[$i] ?? '')),
+                'allow_cidrs' => trim((string) ($allowCidrs[$i] ?? '')),
+                'deny_cidrs' => trim((string) ($denyCidrs[$i] ?? '')),
+                'secret_expires_at' => trim((string) ($secretExpires[$i] ?? '')),
+                'ca_cert_path' => trim((string) ($caCerts[$i] ?? '')),
+                'client_cert_path' => trim((string) ($clientCerts[$i] ?? '')),
+                'client_key_path' => trim((string) ($clientKeys[$i] ?? '')),
             ];
         }
 
@@ -121,6 +140,14 @@ final class MtrSettingsController extends Controller
             'max_hops' => (int) $request->input('max_hops', 30),
             'timeout' => (int) $request->input('timeout', 30),
             'rate_limit_per_minute' => (int) $request->input('rate_limit_per_minute', 15),
+            'rate_limit_per_probe' => (int) $request->input('rate_limit_per_probe', 60),
+            'rate_limit_per_target' => (int) $request->input('rate_limit_per_target', 20),
+            'rate_limit_global' => (int) $request->input('rate_limit_global', 120),
+            'require_https_probes' => $request->boolean('require_https_probes'),
+            'require_probe_secret' => $request->boolean('require_probe_secret'),
+            'enforce_secret_expiry' => $request->boolean('enforce_secret_expiry'),
+            'target_allow_cidrs' => (string) $request->input('target_allow_cidrs', ''),
+            'target_deny_cidrs' => (string) $request->input('target_deny_cidrs', ''),
             'snapshot_retention_days' => (int) $request->input('snapshot_retention_days', 30),
             'rollup_retention_days' => (int) $request->input('rollup_retention_days', 365),
             'baseline_retention_days' => (int) $request->input('baseline_retention_days', 0),
@@ -152,9 +179,18 @@ final class MtrSettingsController extends Controller
             'vantages' => $vantages,
         ]);
 
+        $statusMsg = 'MTR settings saved to LibreNMS database.';
+        if ($saved) {
+            $fresh = SettingsStore::all(true);
+            $dups = ProbeSecurityPolicy::findDuplicateSecrets((array) ($fresh['vantages'] ?? []));
+            if ($dups !== []) {
+                $statusMsg .= ' Warning: duplicate HMAC secret detected on probes: '.implode(', ', $dups).'. Each remote probe should have its own unique secret.';
+            }
+        }
+
         return redirect()
             ->back()
-            ->with($saved ? 'mtr_status' : 'mtr_error', $saved ? 'MTR settings saved to LibreNMS database.' : 'Failed to save settings (ensure plugin "mtr" is enabled in LibreNMS).');
+            ->with($saved ? 'mtr_status' : 'mtr_error', $saved ? $statusMsg : 'Failed to save settings (ensure plugin "mtr" is enabled in LibreNMS).');
     }
 
     public function test(Request $request, MtrRunner $runner): JsonResponse
@@ -181,17 +217,30 @@ final class MtrSettingsController extends Controller
         $secret = trim((string) $request->input('secret', ''));
         $verifySsl = $request->has('verify_ssl') ? $request->boolean('verify_ssl') : true;
 
-        // If secret field is blank in the UI, fall back to the stored encrypted secret for this vantage ID.
-        if ($secret === '' && $id !== '') {
+        $tlsOptions = [
+            'ca_cert_path' => trim((string) $request->input('ca_cert_path', '')),
+            'client_cert_path' => trim((string) $request->input('client_cert_path', '')),
+            'client_key_path' => trim((string) $request->input('client_key_path', '')),
+        ];
+
+        // If secret or mTLS fields are blank in the UI, fall back to the stored settings for this vantage ID.
+        if ($id !== '') {
             foreach ((array) SettingsStore::get('vantages', []) as $v) {
-                if (is_array($v) && ($v['id'] ?? '') === $id && ! empty($v['secret'])) {
-                    $secret = (string) $v['secret'];
+                if (is_array($v) && ($v['id'] ?? '') === $id) {
+                    if ($secret === '' && ! empty($v['secret'])) {
+                        $secret = (string) $v['secret'];
+                    }
+                    foreach (['ca_cert_path', 'client_cert_path', 'client_key_path'] as $tk) {
+                        if ($tlsOptions[$tk] === '' && ! empty($v[$tk])) {
+                            $tlsOptions[$tk] = (string) $v[$tk];
+                        }
+                    }
                     break;
                 }
             }
         }
 
-        $res = $runner->testRemoteVantage($url, $secret, $verifySsl);
+        $res = $runner->testRemoteVantage($url, $secret, $verifySsl, $tlsOptions);
 
         return response()->json($res, $res['ok'] ? 200 : 422);
     }
@@ -210,9 +259,10 @@ final class MtrSettingsController extends Controller
         $vantageId = trim((string) $request->input('vantage_id', '')) ?: $displayName;
         $pollerGroup = $request->input('poller_group');
         $autoRegister = $request->has('auto_register') ? $request->boolean('auto_register') : true;
+        $expectedFingerprint = trim((string) $request->input('expected_host_key_fingerprint', '')) ?: null;
 
         try {
-            $res = $installer->install($host, $sshUser, $sshPass, $sshPort, $probePort);
+            $res = $installer->install($host, $sshUser, $sshPass, $sshPort, $probePort, null, $expectedFingerprint);
         } catch (RuntimeException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         }
@@ -229,8 +279,10 @@ final class MtrSettingsController extends Controller
                 'url' => $res['url'],
                 'secret' => $res['secret'],
                 'poller_group' => ($pollerGroup !== null && $pollerGroup !== '' && is_numeric($pollerGroup)) ? (int) $pollerGroup : null,
-                'verify_ssl' => false,
+                'verify_ssl' => true,
                 'enabled' => true,
+                'segment' => 'general',
+                'secret_expires_at' => gmdate('Y-m-d', time() + (90 * 86400)),
             ];
             $all['vantages'] = $vantages;
             $registered = SettingsStore::save($all);

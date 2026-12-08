@@ -6,6 +6,7 @@ namespace LibreNMS\Plugins\Mtr\Hooks;
 
 use App\Models\User;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 
@@ -34,6 +35,8 @@ final class MtrSettingsHook extends \App\Plugins\Hooks\SettingsHook
             'availableDevices' => SettingsStore::availableDevices(),
             'probeInstallScript' => SettingsStore::probeInstallScript(),
             'storageInfo' => (new SnapshotStore())->storageInfo(),
+            'duplicateSecretIds' => ProbeSecurityPolicy::findDuplicateSecrets((array) ($all['vantages'] ?? [])),
+            'segments' => ProbeSecurityPolicy::SEGMENTS,
             'embedded' => true,
         ];
     }

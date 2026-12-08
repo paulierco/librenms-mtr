@@ -8,12 +8,14 @@ require_once __DIR__.'/../src/Services/HopEnricher.php';
 require_once __DIR__.'/../src/Services/SnapshotStore.php';
 require_once __DIR__.'/../src/Services/MtrDataService.php';
 require_once __DIR__.'/../src/Services/MtrJobQueue.php';
+require_once __DIR__.'/../src/Services/ProbeSecurityPolicy.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
@@ -499,5 +501,100 @@ $sinNormal = MtrRunner::analyzeHops([
     ['hop' => 1, 'host' => 'sin-gw', 'ip' => '203.0.113.1', 'loss' => 0.0, 'snt' => 20, 'last' => 170.0, 'avg' => 170.0, 'best' => 168.0, 'wrst' => 172.0, 'stdev' => 1.1, 'is_timeout' => false],
 ], null, null, '203.0.113.1', 30, ['samples' => 10, 'baseline_rtt_ms' => 168.0, 'baseline_rtt_stdev' => 1.5, 'dynamic_warn_rtt_ms' => 226.8, 'hop_deltas' => [1 => 168.0]]);
 ok($sinNormal['summary']['status'] === 'healthy' && empty($sinNormal['hops'][0]['latency_spike']), 'keeps 170ms FRA->SIN link healthy against its 168ms historical baseline');
+
+// 31. Remote Probe Security Hardening (CIDR allow/deny, RBAC, duplicate secrets, expiry, multi-tier rate limits, nonce signing, audit log, installer hardening)
+ok(SettingsStore::get('allow_custom_targets') === false, 'allow_custom_targets defaults to false (secure default for enterprise/OT)');
+
+ok(ProbeSecurityPolicy::ipMatchesCidr('10.50.1.20', '10.50.0.0/16'), 'IPv4 CIDR match succeeds');
+ok(! ProbeSecurityPolicy::ipMatchesCidr('10.51.1.20', '10.50.0.0/16'), 'IPv4 CIDR mismatch rejected');
+ok(ProbeSecurityPolicy::ipMatchesCidr('2001:db8:abcd::5', '2001:db8:abcd::/48'), 'IPv6 CIDR match succeeds');
+
+$otProbe = ['id' => 'ot-01', 'name' => 'Internal OT', 'segment' => 'internal_ot', 'allow_cidrs' => '10.50.0.0/16', 'deny_cidrs' => '10.50.99.0/24', 'allowed_roles' => 'ot-engineers,alice'];
+ProbeSecurityPolicy::assertTargetAllowed('10.50.1.5', $otProbe, ['target_allow_cidrs' => '', 'target_deny_cidrs' => '127.0.0.0/8']);
+ok(true, 'permits target inside OT probe CIDR allowlist');
+
+$cidrBlocked = false;
+try {
+    ProbeSecurityPolicy::assertTargetAllowed('10.50.99.5', $otProbe, ['target_allow_cidrs' => '', 'target_deny_cidrs' => '']);
+} catch (RuntimeException) {
+    $cidrBlocked = true;
+}
+ok($cidrBlocked, 'blocks target inside probe CIDR denylist');
+
+$outsideBlocked = false;
+try {
+    ProbeSecurityPolicy::assertTargetAllowed('8.8.8.8', $otProbe, ['target_allow_cidrs' => '', 'target_deny_cidrs' => '']);
+} catch (RuntimeException) {
+    $outsideBlocked = true;
+}
+ok($outsideBlocked, 'blocks target outside probe CIDR allowlist');
+
+// RBAC per probe
+$otUser = new class {
+    public string $username = 'bob';
+    public function hasRole(string $r): bool { return $r === 'ot-engineers'; }
+};
+$itUser = new class {
+    public string $username = 'charlie';
+    public function hasRole(string $r): bool { return $r === 'it-ops'; }
+};
+ok(ProbeSecurityPolicy::canUserAccessVantage($otUser, $otProbe), 'authorizes user with matching OT role');
+ok(! ProbeSecurityPolicy::canUserAccessVantage($itUser, $otProbe), 'denies user without matching OT role');
+
+// Duplicate secrets & expiry
+$dups = ProbeSecurityPolicy::findDuplicateSecrets([
+    ['id' => 'p1', 'secret' => 'shared-secret-12345678'],
+    ['id' => 'p2', 'secret' => 'shared-secret-12345678'],
+    ['id' => 'p3', 'secret' => 'unique-secret-87654321'],
+]);
+ok(in_array('p1', $dups, true) && in_array('p2', $dups, true) && ! in_array('p3', $dups, true), 'detects duplicate HMAC secrets across remote probes');
+ok(ProbeSecurityPolicy::isSecretExpired('2020-01-01', 1700000000), 'detects expired probe secret');
+ok(! ProbeSecurityPolicy::isSecretExpired('2099-01-01', 1700000000), 'accepts non-expired probe secret');
+
+// V2 nonce HMAC signature differs from legacy and matches expected digest
+$sigV2 = MtrRunner::signPayload('{"target":"1.1.1.1"}', '1700000000', 'my-secret', 'nonce1234567890ab');
+$expectedV2 = hash_hmac('sha256', '1700000000.nonce1234567890ab.{"target":"1.1.1.1"}', 'my-secret');
+ok($sigV2 === $expectedV2, 'signPayload computes V2 nonce-bound HMAC-SHA256');
+
+// Remote vantage policy enforcement (HTTPS & expiry)
+$httpsRejected = false;
+try {
+    MtrRunner::validateRemoteVantagePolicy(
+        ['id' => 'p1', 'name' => 'P1', 'url' => 'http://10.0.0.5:8765', 'secret' => 'abc12345678901234'],
+        ['require_https_probes' => true, 'require_probe_secret' => true, 'enforce_secret_expiry' => true]
+    );
+} catch (RuntimeException) {
+    $httpsRejected = true;
+}
+ok($httpsRejected, 'rejects plaintext http:// probe when require_https_probes is enabled');
+
+// Multi-dimensional rate limit check (per-target limit = 2)
+$rlCounters = [];
+$rlFn = static function (string $k) use (&$rlCounters): int {
+    $rlCounters[$k] = ($rlCounters[$k] ?? 0) + 1;
+    return $rlCounters[$k];
+};
+$rlCfg = ['rate_limit_per_minute' => 10, 'rate_limit_per_probe' => 10, 'rate_limit_per_target' => 2, 'rate_limit_global' => 10];
+ProbeSecurityPolicy::assertRateLimits('u1', 'p1', '10.0.0.1', false, $rlCfg, $rlFn);
+ProbeSecurityPolicy::assertRateLimits('u2', 'p2', '10.0.0.1', false, $rlCfg, $rlFn);
+$targetRlHit = false;
+try {
+    ProbeSecurityPolicy::assertRateLimits('u3', 'p3', '10.0.0.1', false, $rlCfg, $rlFn);
+} catch (RuntimeException) {
+    $targetRlHit = true;
+}
+ok($targetRlHit, 'enforces per-target rate limit across distinct users and probes');
+
+// Structured audit trail
+$tmpAudit = sys_get_temp_dir().'/librenms-mtr-audit-test-'.getmypid().'.log';
+@unlink($tmpAudit);
+ProbeSecurityPolicy::recordAudit(['user' => 'alice', 'target' => '10.50.1.5', 'vantage_id' => 'ot-01', 'outcome' => 'ok'], $tmpAudit);
+$auditContent = is_file($tmpAudit) ? (string) file_get_contents($tmpAudit) : '';
+@unlink($tmpAudit);
+ok(str_contains($auditContent, '"user":"alice"') && str_contains($auditContent, '"vantage_id":"ot-01"'), 'writes structured JSONL audit log entry');
+
+// Hardened RemoteProbeInstaller script checks (dedicated user + SHA256 verification)
+$hardenedScript = RemoteProbeInstaller::buildRemoteScript("# probe\n", "[Unit]\n", 'secret1234567890', 8765, true);
+ok(str_contains($hardenedScript, 'librenms-mtr-probe') && str_contains($hardenedScript, 'sha256sum -c -') && str_contains($hardenedScript, 'MTR_PROBE_REQUIRE_NONCE=1'), 'remote installer script uses dedicated service account, SHA-256 verification, and nonce replay protection');
 
 echo "\nAll {$passed} unit assertions passed.\n";

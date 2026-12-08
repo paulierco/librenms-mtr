@@ -64,12 +64,15 @@ final class MtrRunner
         $vantageId = trim((string) ($options['vantage'] ?? 'local'));
 
         $startedAt = microtime(true);
+        $requestUser = trim((string) ($options['user'] ?? 'system')) ?: 'system';
 
         if ($vantageId !== '' && $vantageId !== 'local') {
             $vantage = $this->findVantage($vantageId, (array) $settings['vantages']);
             if ($vantage === null) {
                 throw new RuntimeException("Unknown or disabled vantage: {$vantageId}");
             }
+            self::validateRemoteVantagePolicy($vantage, $settings);
+            ProbeSecurityPolicy::assertTargetAllowed($validatedTarget, $vantage, $settings);
             $rawJson = $this->executeRemote($vantage, [
                 'target' => $validatedTarget,
                 'protocol' => $protocol,
@@ -81,11 +84,12 @@ final class MtrRunner
                 'ip_version' => $ipVersion,
                 'tos' => $tos,
                 'timeout' => $timeout,
-            ]);
+            ], $requestUser);
             $vantageName = $vantage['name'];
         } else {
             $vantageId = 'local';
             $vantageName = 'Local Poller ('.(gethostname() ?: 'localhost').')';
+            ProbeSecurityPolicy::assertTargetAllowed($validatedTarget, null, $settings);
             $rawJson = $this->executeLocal(
                 (string) $settings['mtr_binary'],
                 $validatedTarget,
@@ -200,6 +204,8 @@ final class MtrRunner
         ];
         $body = json_encode($payloadArr, JSON_UNESCAPED_SLASHES) ?: '{}';
 
+        $requestUser = trim((string) ($options['user'] ?? 'system')) ?: 'system';
+
         foreach ($uniqueIds as $vid) {
             if ($vid === 'local') {
                 continue;
@@ -209,15 +215,25 @@ final class MtrRunner
                 $results[$vid] = ['ok' => false, 'vantage_id' => $vid, 'vantage_name' => $vid, 'error' => "Unknown or disabled vantage: {$vid}"];
                 continue;
             }
+            try {
+                self::validateRemoteVantagePolicy($vantage, $settings);
+                ProbeSecurityPolicy::assertTargetAllowed($validatedTarget, $vantage, $settings);
+            } catch (RuntimeException $e) {
+                $results[$vid] = ['ok' => false, 'vantage_id' => $vid, 'vantage_name' => $vantage['name'], 'error' => $e->getMessage()];
+                continue;
+            }
 
             $ts = (string) time();
+            $nonce = bin2hex(random_bytes(16));
             $headers = [
                 'Content-Type: application/json',
                 'Accept: application/json',
                 'X-Mtr-Timestamp: '.$ts,
+                'X-Mtr-Nonce: '.$nonce,
+                'X-Mtr-User: '.$requestUser,
             ];
             if ($vantage['secret'] !== '') {
-                $headers[] = 'X-Mtr-Signature: '.self::signPayload($body, $ts, $vantage['secret']);
+                $headers[] = 'X-Mtr-Signature: '.self::signPayload($body, $ts, $vantage['secret'], $nonce);
             }
             $ch = curl_init(rtrim($vantage['url'], '/').'/run');
             if ($ch === false) {
@@ -231,9 +247,8 @@ final class MtrRunner
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_TIMEOUT => $timeout + 10,
                 CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_SSL_VERIFYPEER => (bool) $vantage['verify_ssl'],
-                CURLOPT_SSL_VERIFYHOST => $vantage['verify_ssl'] ? 2 : 0,
             ]);
+            self::applyTlsCurlOptions($ch, $vantage);
             curl_multi_add_handle($mh, $ch);
             $remoteHandles[$vid] = ['ch' => $ch, 'vantage' => $vantage];
         }
@@ -372,17 +387,19 @@ final class MtrRunner
 
     /**
      * Test connectivity to a remote `mtr-probe.py` vantage via GET /health
-     * and optionally verify HMAC signature via POST /verify.
+     * and optionally verify HMAC + nonce signature via POST /verify.
      *
+     * @param array<string, mixed> $tlsOptions Optional mTLS paths: ca_cert_path, client_cert_path, client_key_path
      * @return array{ok: bool, health: bool, hmac_verified: bool|null, message: string}
      */
-    public function testRemoteVantage(string $url, string $secret = '', bool $verifySsl = true): array
+    public function testRemoteVantage(string $url, string $secret = '', bool $verifySsl = true, array $tlsOptions = []): array
     {
         $base = rtrim(trim($url), '/');
         if ($base === '' || ! preg_match('#^https?://#i', $base)) {
             return ['ok' => false, 'health' => false, 'hmac_verified' => null, 'message' => 'Invalid URL (must start with http:// or https://).'];
         }
 
+        $tlsCfg = array_merge(['verify_ssl' => $verifySsl], $tlsOptions);
         $ch = curl_init($base.'/health');
         if ($ch === false) {
             return ['ok' => false, 'health' => false, 'hmac_verified' => null, 'message' => 'Failed to initialize cURL.'];
@@ -391,9 +408,8 @@ final class MtrRunner
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 5,
             CURLOPT_CONNECTTIMEOUT => 4,
-            CURLOPT_SSL_VERIFYPEER => $verifySsl,
-            CURLOPT_SSL_VERIFYHOST => $verifySsl ? 2 : 0,
         ]);
+        self::applyTlsCurlOptions($ch, $tlsCfg);
         $resp = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $err = curl_error($ch);
@@ -408,12 +424,13 @@ final class MtrRunner
         }
 
         if ($secret === '') {
-            return ['ok' => true, 'health' => true, 'hmac_verified' => null, 'message' => 'Reachable (/health OK; no secret provided to verify HMAC).'];
+            return ['ok' => false, 'health' => true, 'hmac_verified' => false, 'message' => 'Reachable (/health OK), but a unique HMAC secret is required for remote probes.'];
         }
 
         $body = '{"ping":true}';
         $ts = (string) time();
-        $sig = self::signPayload($body, $ts, $secret);
+        $nonce = bin2hex(random_bytes(16));
+        $sig = self::signPayload($body, $ts, $secret, $nonce);
 
         $vch = curl_init($base.'/verify');
         if ($vch === false) {
@@ -425,22 +442,25 @@ final class MtrRunner
             CURLOPT_HTTPHEADER => [
                 'Content-Type: application/json',
                 'X-Mtr-Timestamp: '.$ts,
+                'X-Mtr-Nonce: '.$nonce,
                 'X-Mtr-Signature: '.$sig,
             ],
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 5,
             CURLOPT_CONNECTTIMEOUT => 4,
-            CURLOPT_SSL_VERIFYPEER => $verifySsl,
-            CURLOPT_SSL_VERIFYHOST => $verifySsl ? 2 : 0,
         ]);
+        self::applyTlsCurlOptions($vch, $tlsCfg);
         $vResp = curl_exec($vch);
         $vCode = (int) curl_getinfo($vch, CURLINFO_HTTP_CODE);
 
         if ($vCode === 200) {
-            return ['ok' => true, 'health' => true, 'hmac_verified' => true, 'message' => 'Connected · HMAC verified'];
+            $tlsNote = str_starts_with(strtolower($base), 'https://') ? ' · TLS' : ' · HTTP (enable HTTPS recommended)';
+            $mtlsNote = ! empty($tlsOptions['client_cert_path']) ? ' + mTLS' : '';
+
+            return ['ok' => true, 'health' => true, 'hmac_verified' => true, 'message' => 'Connected · HMAC + Nonce verified'.$tlsNote.$mtlsNote];
         }
         if ($vCode === 401) {
-            return ['ok' => false, 'health' => true, 'hmac_verified' => false, 'message' => 'Reachable, but HMAC secret mismatch (HTTP 401).'];
+            return ['ok' => false, 'health' => true, 'hmac_verified' => false, 'message' => 'Reachable, but HMAC/nonce auth failed (HTTP 401): '.substr((string) $vResp, 0, 120)];
         }
         if ($vCode === 404) {
             return ['ok' => true, 'health' => true, 'hmac_verified' => null, 'message' => 'Reachable (/health OK; upgrade mtr-probe.py for HMAC /verify).'];
@@ -971,11 +991,13 @@ final class MtrRunner
     }
 
     /**
-     * Sign a payload for remote probe authentication.
+     * Sign a payload for remote probe authentication (supports V2 nonce replay protection).
      */
-    public static function signPayload(string $body, string $timestamp, string $secret): string
+    public static function signPayload(string $body, string $timestamp, string $secret, ?string $nonce = null): string
     {
-        return hash_hmac('sha256', $timestamp.'.'.$body, $secret);
+        $prefix = ($nonce !== null && $nonce !== '') ? $timestamp.'.'.$nonce.'.' : $timestamp.'.';
+
+        return hash_hmac('sha256', $prefix.$body, $secret);
     }
 
     /**
@@ -1122,23 +1144,26 @@ final class MtrRunner
     }
 
     /**
-     * @param array{id: string, name: string, url: string, secret: string, verify_ssl: bool, enabled: bool} $vantage
+     * @param array<string, mixed> $vantage
      * @param array<string, mixed> $payload
      */
-    private function executeRemote(array $vantage, array $payload): string
+    private function executeRemote(array $vantage, array $payload, string $requestUser = 'system'): string
     {
         $body = json_encode($payload, JSON_UNESCAPED_SLASHES) ?: '{}';
         $ts = (string) time();
+        $nonce = bin2hex(random_bytes(16));
         $headers = [
             'Content-Type: application/json',
             'Accept: application/json',
             'X-Mtr-Timestamp: '.$ts,
+            'X-Mtr-Nonce: '.$nonce,
+            'X-Mtr-User: '.$requestUser,
         ];
-        if ($vantage['secret'] !== '') {
-            $headers[] = 'X-Mtr-Signature: '.self::signPayload($body, $ts, $vantage['secret']);
+        if (! empty($vantage['secret'])) {
+            $headers[] = 'X-Mtr-Signature: '.self::signPayload($body, $ts, (string) $vantage['secret'], $nonce);
         }
 
-        $url = rtrim($vantage['url'], '/').'/run';
+        $url = rtrim((string) $vantage['url'], '/').'/run';
         $ch = curl_init($url);
         if ($ch === false) {
             throw new RuntimeException('Failed to initialize HTTP client for remote vantage.');
@@ -1151,9 +1176,8 @@ final class MtrRunner
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => (int) ($payload['timeout'] ?? 30) + 10,
             CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_SSL_VERIFYPEER => (bool) $vantage['verify_ssl'],
-            CURLOPT_SSL_VERIFYHOST => $vantage['verify_ssl'] ? 2 : 0,
         ]);
+        self::applyTlsCurlOptions($ch, $vantage);
 
         $response = curl_exec($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -1167,6 +1191,56 @@ final class MtrRunner
         }
 
         return (string) $response;
+    }
+
+    /**
+     * Validate remote probe transport & credential security policies before invoking.
+     *
+     * @param array<string, mixed> $vantage
+     * @param array<string, mixed> $settings
+     */
+    public static function validateRemoteVantagePolicy(array $vantage, array $settings): void
+    {
+        $name = (string) ($vantage['name'] ?? $vantage['id'] ?? 'probe');
+        $url = trim((string) ($vantage['url'] ?? ''));
+
+        if (! empty($settings['require_https_probes']) && ! str_starts_with(strtolower($url), 'https://')) {
+            throw new RuntimeException("Remote probe '{$name}' must use HTTPS (require_https_probes is enabled).");
+        }
+        if ((! array_key_exists('require_probe_secret', $settings) || ! empty($settings['require_probe_secret']))
+            && trim((string) ($vantage['secret'] ?? '')) === '') {
+            throw new RuntimeException("Remote probe '{$name}' is missing a unique HMAC secret.");
+        }
+        if ((! array_key_exists('enforce_secret_expiry', $settings) || ! empty($settings['enforce_secret_expiry']))
+            && ProbeSecurityPolicy::isSecretExpired((string) ($vantage['secret_expires_at'] ?? ''))) {
+            throw new RuntimeException("Remote probe '{$name}' HMAC secret expired on {$vantage['secret_expires_at']}; rotate credentials.");
+        }
+    }
+
+    /**
+     * Apply TLS verification and optional Mutual TLS (mTLS) client certificate options to a cURL handle.
+     *
+     * @param mixed $ch
+     * @param array<string, mixed> $vantage
+     */
+    private static function applyTlsCurlOptions(mixed $ch, array $vantage): void
+    {
+        $verifySsl = ! array_key_exists('verify_ssl', $vantage) || ! empty($vantage['verify_ssl']);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $verifySsl);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, $verifySsl ? 2 : 0);
+
+        $caPath = trim((string) ($vantage['ca_cert_path'] ?? ''));
+        if ($caPath !== '' && is_file($caPath)) {
+            curl_setopt($ch, CURLOPT_CAINFO, $caPath);
+        }
+        $clientCert = trim((string) ($vantage['client_cert_path'] ?? ''));
+        $clientKey = trim((string) ($vantage['client_key_path'] ?? ''));
+        if ($clientCert !== '' && is_file($clientCert)) {
+            curl_setopt($ch, CURLOPT_SSLCERT, $clientCert);
+            if ($clientKey !== '' && is_file($clientKey)) {
+                curl_setopt($ch, CURLOPT_SSLKEY, $clientKey);
+            }
+        }
     }
 
     /**
