@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.0 — Dynamic Historical Latency Thresholds & Accurate RTT Variability Labeling
+- **Dynamic Historical RTT Baselines:** Replaced the fixed `>= 25 ms` hop-delta spike heuristic with `SnapshotStore::historicalBaselineStats()`, computing per-link median RTT, historical standard deviation, and per-hop baseline deltas so international WAN hops (e.g., `170 ms` FRA → SIN) stay `HEALTHY` while abnormal spikes on low-latency links (e.g., `50 ms` to a `1.5 ms` local firewall) are flagged accurately.
+- **Accurate RTT Variability Labeling:** Renamed `Jitter (StDev)` / `Jitter` labels across the UI, PNG/PDF exports, and Fleet table to **RTT Variability (StDev)** / **RTT StDev** (with tooltip clarifying MTR's RTT standard deviation vs. application-level inter-packet delay variation), and added `summary.rtt_stdev` alongside the backwards-compatible `summary.jitter` key.
+
 ## 2.5.0 — Accurate Packet-Loss Analysis, Confidence Scores, Destination Verification & Multi-Probe Correlation
 - **Forwarding Loss vs. ICMP Control-Plane Loss Separation:** Upgraded `MtrRunner::analyzeHops()` to compute downstream minimum loss per hop and separate pure `icmp_response_loss`, `mixed_forwarding_and_icmp_loss` (e.g., 60% intermediate loss with 10% destination loss → `10% Fwd + 50% ICMP`), and `suspected_forwarding_loss_origin` — never claiming definitive causality.
 - **Explicit Destination Reachability & Incomplete Path Detection:** Verifies whether the requested destination was actually reached, distinguishing `reached`, `destination_filtered` (host/firewall dropping ICMP while penultimate hop is clean), `incomplete_max_ttl` (max TTL hit without reaching target), and `unreachable`.

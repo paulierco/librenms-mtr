@@ -556,6 +556,80 @@ final class SnapshotStore
     }
 
     /**
+     * Compute dynamic historical RTT baseline & per-hop delta baselines from recent healthy traces
+     * so latency anomaly detection adapts to each link (e.g. 2 ms LAN vs 170 ms FRA->SIN).
+     *
+     * @return array{samples: int, baseline_rtt_ms: float|null, baseline_rtt_stdev: float|null, dynamic_warn_rtt_ms: float|null, hop_deltas: array<int, float>}
+     */
+    public function historicalBaselineStats(?int $deviceId, string $target, string $vantageId = 'local', int $sampleLimit = 30): array
+    {
+        $rows = ($deviceId !== null && $deviceId > 0)
+            ? $this->listForDevice($deviceId, $sampleLimit * 2)
+            : $this->listForTarget($target, $sampleLimit * 2);
+
+        $rtts = [];
+        $hopDeltaSamples = [];
+        foreach ($rows as $r) {
+            if ((string) ($r['vantage_id'] ?? 'local') !== $vantageId) {
+                continue;
+            }
+            if ((float) ($r['end_to_end_loss'] ?? 0.0) > 0.0 || (float) ($r['avg_rtt'] ?? 0.0) <= 0.0) {
+                continue;
+            }
+            $rtts[] = (float) $r['avg_rtt'];
+            if (count($rtts) <= 10) {
+                $full = $this->find((int) ($r['id'] ?? 0));
+                if ($full !== null && is_array($full['payload']['hops'] ?? null)) {
+                    foreach ($full['payload']['hops'] as $h) {
+                        $hn = (int) ($h['hop'] ?? 0);
+                        if ($hn > 0 && empty($h['is_timeout'])) {
+                            $hopDeltaSamples[$hn][] = (float) ($h['delta_ms'] ?? 0.0);
+                        }
+                    }
+                }
+            }
+            if (count($rtts) >= $sampleLimit) {
+                break;
+            }
+        }
+
+        $n = count($rtts);
+        if ($n < 5) {
+            return [
+                'samples' => $n,
+                'baseline_rtt_ms' => null,
+                'baseline_rtt_stdev' => null,
+                'dynamic_warn_rtt_ms' => null,
+                'hop_deltas' => [],
+            ];
+        }
+
+        sort($rtts);
+        $median = $rtts[(int) floor($n / 2)];
+        $mean = array_sum($rtts) / $n;
+        $var = 0.0;
+        foreach ($rtts as $v) {
+            $var += ($v - $mean) ** 2;
+        }
+        $stdev = sqrt($var / $n);
+        $dynWarn = round(max($median + max(15.0, 3.0 * $stdev), $median * 1.35), 1);
+
+        $hopBaselines = [];
+        foreach ($hopDeltaSamples as $hn => $vals) {
+            sort($vals);
+            $hopBaselines[$hn] = round($vals[(int) floor(count($vals) / 2)], 1);
+        }
+
+        return [
+            'samples' => $n,
+            'baseline_rtt_ms' => round($median, 1),
+            'baseline_rtt_stdev' => round($stdev, 2),
+            'dynamic_warn_rtt_ms' => $dynWarn,
+            'hop_deltas' => $hopBaselines,
+        ];
+    }
+
+    /**
      * Build device analytics payload for the Combined Multi-Vantage Topology Graph
      * and the PingPlotter-style Hop x Time Heatmap.
      *

@@ -91,7 +91,9 @@ final class MtrDataService
             $resolvedTarget = $this->resolveDeviceTarget($device);
         }
         $thresholds = SettingsStore::resolveThresholds((int) $device->device_id, $resolvedTarget);
-        $options = array_merge($thresholds, $options);
+        $vantageId = (string) ($options['vantage'] ?? 'local');
+        $histBaseline = $this->snapshots->historicalBaselineStats((int) $device->device_id, $resolvedTarget, $vantageId);
+        $options = array_merge($thresholds, ['historical_baseline' => $histBaseline], $options);
 
         $trace = $this->runner->run($resolvedTarget, $options);
         $enriched = $this->enricher->enrich($trace['hops']);
@@ -242,7 +244,9 @@ final class MtrDataService
     public function runAdHoc(string $target, array $options, string $triggeredBy, bool $saveSnapshot = true, ?string $label = null, string $triggerType = 'manual'): array
     {
         $thresholds = SettingsStore::resolveThresholds(null, $target);
-        $options = array_merge($thresholds, $options);
+        $vantageId = (string) ($options['vantage'] ?? 'local');
+        $histBaseline = $this->snapshots->historicalBaselineStats(null, $target, $vantageId);
+        $options = array_merge($thresholds, ['historical_baseline' => $histBaseline], $options);
         $trace = $this->runner->run($target, $options);
         $enriched = $this->enricher->enrich($trace['hops']);
         $trace['hops'] = $enriched['hops'];

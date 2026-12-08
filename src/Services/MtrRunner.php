@@ -105,7 +105,8 @@ final class MtrRunner
         $parsed = self::parseMtrJson($rawJson);
         $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
         $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
-        $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops);
+        $histBaseline = is_array($options['historical_baseline'] ?? null) ? $options['historical_baseline'] : null;
+        $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops, $histBaseline);
 
         // Optional repeat confirmation test when initial trace shows degradation/warning
         if (! empty($options['confirm_repeat']) && ($analysis['summary']['status'] ?? 'healthy') !== 'healthy') {
@@ -287,7 +288,8 @@ final class MtrRunner
                     $parsed = self::parseMtrJson((string) $resp);
                     $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
                     $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
-                    $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops);
+                    $histBaseline = is_array($options['historical_baseline'] ?? null) ? $options['historical_baseline'] : null;
+                    $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops, $histBaseline);
                     $results[$vid] = [
                         'ok' => true,
                         'target' => $validatedTarget,
@@ -523,7 +525,8 @@ final class MtrRunner
         ?float $warnRttMs = null,
         ?float $degradedLossPct = null,
         ?string $requestedTarget = null,
-        int $maxHops = 30
+        int $maxHops = 30,
+        ?array $historicalBaseline = null
     ): array {
         $count = count($hops);
         if ($count === 0) {
@@ -676,8 +679,13 @@ final class MtrRunner
                 $maxDeltaMs = $delta;
                 $maxDeltaHop = $hopNum;
             }
-            if (! $hop['is_timeout'] && $delta >= 25.0) {
-                $hop['latency_spike'] = true;
+            // Dynamic per-hop latency spike detection against historical hop baseline (no arbitrary 25ms WAN false positives)
+            $hopHistDeltas = is_array($historicalBaseline['hop_deltas'] ?? null) ? $historicalBaseline['hop_deltas'] : [];
+            if (! $hop['is_timeout'] && isset($hopHistDeltas[$hopNum]) && is_numeric($hopHistDeltas[$hopNum])) {
+                $baseDelta = (float) $hopHistDeltas[$hopNum];
+                if ($delta > max($baseDelta + 15.0, $baseDelta * 1.5)) {
+                    $hop['latency_spike'] = true;
+                }
             }
         }
         unset($hop);
@@ -701,6 +709,14 @@ final class MtrRunner
         $lossDegraded = ($degradedLossPct !== null && $degradedLossPct > 0) ? $degradedLossPct : 5.0;
         $targetAvg = (float) ($targetHop['avg'] ?? 0.0);
         $confSuffix = sprintf(' (Confidence: %d%% %s%s)', $confidence, ucfirst($confidenceLevel), $lowSampleWarning ? ', low sample <10 pkts' : '');
+
+        $baseRtt = isset($historicalBaseline['baseline_rtt_ms']) && is_numeric($historicalBaseline['baseline_rtt_ms'])
+            ? (float) $historicalBaseline['baseline_rtt_ms']
+            : null;
+        $dynWarnRtt = isset($historicalBaseline['dynamic_warn_rtt_ms']) && is_numeric($historicalBaseline['dynamic_warn_rtt_ms'])
+            ? (float) $historicalBaseline['dynamic_warn_rtt_ms']
+            : null;
+        $rttBaselineDelta = $baseRtt !== null ? round($targetAvg - $baseRtt, 1) : null;
 
         if ($pathCompletion === 'incomplete_max_ttl') {
             $status = 'degraded';
@@ -731,8 +747,14 @@ final class MtrRunner
         } elseif ($warnRttMs !== null && $warnRttMs > 0 && $targetAvg >= $warnRttMs) {
             $status = 'warning';
             $anomalyHop = (int) $targetHop['hop'];
-            $anomalyReason = sprintf('0%% loss, but target RTT %.1f ms exceeds %.1f ms threshold.', $targetAvg, $warnRttMs);
+            $anomalyReason = sprintf('0%% loss, but target RTT %.1f ms exceeds configured %.1f ms threshold.', $targetAvg, $warnRttMs);
+        } elseif ($warnRttMs === null && $dynWarnRtt !== null && $targetAvg >= $dynWarnRtt) {
+            $status = 'warning';
+            $anomalyHop = (int) $targetHop['hop'];
+            $anomalyReason = sprintf('0%% loss, but target RTT %.1f ms exceeds dynamic historical baseline %.1f ms (normal: %.1f ms).', $targetAvg, $dynWarnRtt, $baseRtt ?? 0.0);
         }
+
+        $rttStdev = (float) ($targetHop['stdev'] ?? 0.0);
 
         return [
             'hops' => $hops,
@@ -741,7 +763,11 @@ final class MtrRunner
                 'end_to_end_loss' => $targetLoss,
                 'avg_rtt' => (float) ($targetHop['avg'] ?? 0.0),
                 'worst_rtt' => (float) ($targetHop['wrst'] ?? 0.0),
-                'jitter' => (float) ($targetHop['stdev'] ?? 0.0),
+                'jitter' => $rttStdev, // Backwards-compatible alias for RTT StDev
+                'rtt_stdev' => $rttStdev,
+                'baseline_rtt_ms' => $baseRtt,
+                'dynamic_warn_rtt_ms' => $dynWarnRtt,
+                'rtt_baseline_delta_ms' => $rttBaselineDelta,
                 'status' => $status,
                 'path_completion' => $pathCompletion,
                 'destination_reached' => $destReached,

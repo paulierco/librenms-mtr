@@ -221,8 +221,8 @@
                             <th class="text-right">
                                 <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => $sort === 'rtt_desc' ? 'rtt_asc' : 'rtt_desc', 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}">Avg RTT</a>
                             </th>
-                            <th class="text-right">
-                                <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => 'jitter_desc', 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}">Jitter</a>
+                            <th class="text-right" title="Standard deviation of RTT measurements (latency variability)">
+                                <a href="{{ route('mtr_plugin.overview', ['view' => $viewMode, 'sort' => 'jitter_desc', 'status' => $statusFilter, 'vantage' => $vantageFilter, 'q' => $search]) }}">RTT StDev</a>
                             </th>
                             <th class="text-right">Hops</th>
                             <th>Trigger</th>

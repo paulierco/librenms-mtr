@@ -476,4 +476,28 @@ $corrLocal = MtrRunner::correlateMultiVantage([
 ]);
 ok($corrLocal['classification'] === 'localized_probe_issue', 'identifies localized single-probe fault when other probes are healthy');
 
+// 30. Dynamic Historical RTT Baseline Thresholds & RTT StDev Labeling
+$dynStore = new SnapshotStore(':memory:', 'sqlite');
+for ($i = 0; $i < 6; $i++) {
+    $lanTrace = $traceA;
+    $lanTrace['target'] = '10.0.0.1';
+    $lanTrace['summary']['avg_rtt'] = 1.5 + ($i * 0.1);
+    $lanTrace['summary']['end_to_end_loss'] = 0.0;
+    $lanTrace['hops'] = [['hop' => 1, 'host' => 'fw', 'ip' => '10.0.0.1', 'loss' => 0.0, 'snt' => 20, 'last' => 1.5, 'avg' => 1.5, 'best' => 1.2, 'wrst' => 2.0, 'stdev' => 0.2, 'delta_ms' => 1.5, 'is_timeout' => false]];
+    $dynStore->save(501, 'local-fw', $lanTrace, 'scheduled', 'scheduler');
+}
+$lanBase = $dynStore->historicalBaselineStats(501, '10.0.0.1', 'local');
+ok($lanBase['samples'] === 6 && $lanBase['dynamic_warn_rtt_ms'] !== null && $lanBase['dynamic_warn_rtt_ms'] < 25.0, 'computes tight dynamic historical RTT threshold for low-latency local firewall');
+
+// 50ms to local firewall (normally 1.5ms) -> WARNING; 170ms FRA->SIN (normally 168ms) -> HEALTHY
+$lanSpike = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'fw', 'ip' => '10.0.0.1', 'loss' => 0.0, 'snt' => 20, 'last' => 50.0, 'avg' => 50.0, 'best' => 45.0, 'wrst' => 55.0, 'stdev' => 2.0, 'is_timeout' => false],
+], null, null, '10.0.0.1', 30, $lanBase);
+ok($lanSpike['summary']['status'] === 'warning' && $lanSpike['summary']['rtt_stdev'] === 2.0, 'flags abnormal 50ms local firewall RTT against 1.5ms historical baseline and exposes rtt_stdev');
+
+$sinNormal = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'sin-gw', 'ip' => '203.0.113.1', 'loss' => 0.0, 'snt' => 20, 'last' => 170.0, 'avg' => 170.0, 'best' => 168.0, 'wrst' => 172.0, 'stdev' => 1.1, 'is_timeout' => false],
+], null, null, '203.0.113.1', 30, ['samples' => 10, 'baseline_rtt_ms' => 168.0, 'baseline_rtt_stdev' => 1.5, 'dynamic_warn_rtt_ms' => 226.8, 'hop_deltas' => [1 => 168.0]]);
+ok($sinNormal['summary']['status'] === 'healthy' && empty($sinNormal['hops'][0]['latency_spike']), 'keeps 170ms FRA->SIN link healthy against its 168ms historical baseline');
+
 echo "\nAll {$passed} unit assertions passed.\n";

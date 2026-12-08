@@ -263,8 +263,8 @@
             <div class="mtr-kpi-label">Target Avg RTT</div>
             <div class="mtr-kpi-val" id="kpi-avg">—</div>
         </div>
-        <div class="mtr-kpi">
-            <div class="mtr-kpi-label">Jitter (StDev)</div>
+        <div class="mtr-kpi" title="Standard deviation of RTT measurements reported by MTR (latency variability — distinct from application-level inter-packet arrival jitter)">
+            <div class="mtr-kpi-label">RTT Variability (StDev)</div>
             <div class="mtr-kpi-val" id="kpi-jitter">—</div>
         </div>
         <div class="mtr-kpi">
@@ -1704,7 +1704,7 @@
         const kpis = [
             { l: 'End-to-End Loss', v: Number(sum.end_to_end_loss || 0).toFixed(1) + '%', c: Number(sum.end_to_end_loss || 0) > 0 ? '#dc2626' : '#16a34a' },
             { l: 'Target Avg RTT', v: Number(sum.avg_rtt || 0).toFixed(1) + ' ms', c: '#0f172a' },
-            { l: 'Jitter (StDev)', v: Number(sum.jitter || 0).toFixed(1) + ' ms', c: '#0f172a' },
+            { l: 'RTT Variability (StDev)', v: Number(sum.rtt_stdev ?? sum.jitter ?? 0).toFixed(1) + ' ms', c: '#0f172a' },
             { l: 'Path Hops (Int / ISP)', v: (sum.hop_count || hops.length) + ' (' + (currentTrace.internal_count || 0) + ' / ' + (currentTrace.isp_count || 0) + ')', c: '#0f172a' }
         ];
         const cardW = (W - 48 - 36) / 4;
@@ -1825,7 +1825,7 @@
             '<div class="diag"><strong>' + esc(String(sum.status || 'healthy').toUpperCase()) + ':</strong> ' + esc(sum.anomaly_reason) + '</div>' +
             '<div class="kpis"><div class="kpi"><small>End-to-End Loss</small><strong>' + Number(sum.end_to_end_loss || 0).toFixed(1) + '%</strong></div>' +
             '<div class="kpi"><small>Target Avg RTT</small><strong>' + Number(sum.avg_rtt || 0).toFixed(1) + ' ms</strong></div>' +
-            '<div class="kpi"><small>Jitter (StDev)</small><strong>' + Number(sum.jitter || 0).toFixed(1) + ' ms</strong></div>' +
+            '<div class="kpi"><small>RTT Variability (StDev)</small><strong>' + Number(sum.rtt_stdev ?? sum.jitter ?? 0).toFixed(1) + ' ms</strong></div>' +
             '<div class="kpi"><small>Path Hops (Int / ISP)</small><strong>' + esc(sum.hop_count || hops.length) + ' (' + esc(currentTrace.internal_count || 0) + ' / ' + esc(currentTrace.isp_count || 0) + ')</strong></div></div>' +
             '<table><thead><tr><th>#</th><th>Host / IP</th><th>Enrichment</th><th class="r">Loss%</th><th class="r">Snt</th><th class="r">Last</th><th class="r">Avg</th><th class="r">Best</th><th class="r">Wrst</th><th class="r">StDev</th><th>Latency</th></tr></thead><tbody>' + rowsHtml + '</tbody></table>' +
             '</body></html>');
