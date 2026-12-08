@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.7.0 — Automated Path MTU Discovery (PMTUD) & Tunnel Overhead Diagnostics
+- **DF-Bit Binary-Search Path MTU Discovery (`MtuDiscoveryService` & `probe/mtr-probe.py /mtu`):** Automatically discovers the largest confirmed unfragmented ICMP payload and suspected Path MTU (accounting for IPv4 `+28B` and IPv6 `+48B` header overhead), with pre- and post-test 56B control checks and repeat confirmation so transient loss is never mistaken for an MTU ceiling.
+- **PMTUD Black-Hole & ICMP Frag-Needed Detection:** Parses ICMP Fragmentation Needed / Packet Too Big responses (capturing reported next-hop MTU) and flags **PMTUD Black Holes** when larger packets silently time out while small control probes succeed.
+- **VPN / Tunnel Impact & TCP MSS Clamping:** Evaluates discovered Path MTU against Standard Ethernet (`1500B`), PPPoE (`1492B`), GRE (`1476B`), VXLAN (`1450B`), and IPsec/SD-WAN (`1400B`), recommending optimal TCP MSS clamping and supporting IPv4 vs. IPv6 and multi-probe MTU comparison.
+- **Device `MTR` Tab Integration (`MTU` button):** Added a one-click **MTU** button (`POST /plugin/mtr/mtu`) and results card with tunnel compatibility badges and collapsible binary-search DF-ping log.
+
 ## 3.6.0 — Better ECMP, Multi-Level Route Fingerprinting & Paris-Style Flow-Consistent Probing
 - **Multi-Level Route Fingerprinting (`RouteFingerprintAnalyzer`):** Computes 4 distinct hashes per trace — **`strict_hash`**, **`normalized_hash`** (suppresses false-positive route changes caused by transient `???` non-responding hops), **`router_identity_hash`** (interface-independent router identity via LibreNMS `device_id` or stripped rDNS interface prefixes), and **`asn_path_hash`** (detects ISP provider switches like `AS1299 → AS3356`).
 - **Expected ECMP Recognition, Persistence & Fingerprint History:** Learns expected ECMP alternatives across runs, distinguishes **`Unexpected Provider Change`**, **`Route Change`**, and **`Expected ECMP`**, confirms **`Persistent`** vs. **`Temporary Flap`** transitions across repeated traces, and builds a deduplicated **Route Fingerprint History**.

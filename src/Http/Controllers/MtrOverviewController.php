@@ -15,6 +15,7 @@ use LibreNMS\Plugins\Mtr\Services\GlobalHealthMapService;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
 use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
+use LibreNMS\Plugins\Mtr\Services\MtuDiscoveryService;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
@@ -544,6 +545,29 @@ final class MtrOverviewController extends Controller
             ]);
 
             return response()->json($res);
+        } catch (RuntimeException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        }
+    }
+
+    public function runMtuDiscovery(Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $user = (string) ($request->user()?->username ?? 'user');
+        $target = trim((string) $request->input('target', ''));
+        $vantage = trim((string) $request->input('vantage', 'local')) ?: 'local';
+        $ipVersion = strtolower(trim((string) $request->input('ip_version', '4')));
+
+        try {
+            $service->assertRateLimit($user, false, $vantage, $target);
+            $service->assertVantageAccess($request->user(), $vantage);
+            $res = MtuDiscoveryService::discover($target, $vantage, [
+                'ip_version' => $ipVersion,
+                'user' => $user,
+            ]);
+
+            return response()->json($res, ! empty($res['ok']) ? 200 : 422);
         } catch (RuntimeException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         }

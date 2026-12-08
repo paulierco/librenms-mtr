@@ -42,7 +42,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PROBE_VERSION = "2.7.0"
+PROBE_VERSION = "3.7.0"
 HOSTNAME_RE = re.compile(
     r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*"
     r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
@@ -342,6 +342,99 @@ def build_mtr_argv(
     return argv
 
 
+def run_df_ping(target: str, payload_bytes: int, ip_version: str = "4") -> dict:
+    ping_bin = "/usr/bin/ping" if os.path.exists("/usr/bin/ping") else "/bin/ping"
+    argv = [
+        ping_bin,
+        "-6" if ip_version == "6" else "-4",
+        "-M", "do",
+        "-c", "2",
+        "-W", "2",
+        "-s", str(max(16, min(1472, int(payload_bytes)))),
+        "--",
+        target,
+    ]
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=6, check=False)
+        out = (proc.stdout.decode("utf-8", "replace") + "\n" + proc.stderr.decode("utf-8", "replace")).strip()
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return {"outcome": "timeout", "rtt_ms": None, "next_hop_mtu": None, "raw": str(exc)}
+
+    if re.search(r"frag needed|message too long|packet too big", out, re.I):
+        m = re.search(r"mtu[=\s:]+(\d{3,5})", out, re.I)
+        return {"outcome": "frag_needed", "rtt_ms": None, "next_hop_mtu": int(m.group(1)) if m else None, "raw": out[:200]}
+    if proc.returncode == 0 and ("bytes from" in out.lower() or re.search(r"[1-9]\d*\s+received", out, re.I)):
+        rm = re.search(r"time=([0-9.]+)\s*ms", out, re.I)
+        return {"outcome": "ok", "rtt_ms": round(float(rm.group(1)), 2) if rm else None, "next_hop_mtu": None, "raw": out[:200]}
+    return {"outcome": "timeout", "rtt_ms": None, "next_hop_mtu": None, "raw": out[:200]}
+
+
+def discover_path_mtu(target: str, ip_version: str = "4") -> dict:
+    clean_target = validate_target(target)
+    family = "6" if str(ip_version) == "6" else "4"
+    overhead = 48 if family == "6" else 28
+    min_p = (1280 - overhead) if family == "6" else (576 - overhead)
+    max_p = 1500 - overhead
+    probes = []
+    frag_needed = False
+    reported_mtu = None
+
+    ctrl = run_df_ping(clean_target, 56, family)
+    probes.append({"payload_bytes": 56, "phase": "baseline_control", **ctrl})
+    if ctrl["outcome"] != "ok":
+        return {"ok": False, "target": clean_target, "ip_version": family, "status": "unreachable", "diagnosis": "Baseline 56B control probe failed.", "probes": probes}
+
+    full = run_df_ping(clean_target, max_p, family)
+    probes.append({"payload_bytes": max_p, "phase": "max_mtu_check", **full})
+    if full["outcome"] == "ok":
+        largest_ok = max_p
+    else:
+        if full["outcome"] == "frag_needed":
+            frag_needed = True
+            reported_mtu = full.get("next_hop_mtu")
+        lo, hi = min_p, max_p - 1
+        largest_ok = 56
+        steps = 0
+        while lo <= hi and steps < 9:
+            steps += 1
+            mid = (lo + hi) // 2
+            res = run_df_ping(clean_target, mid, family)
+            probes.append({"payload_bytes": mid, "phase": "binary_search", **res})
+            if res["outcome"] == "ok":
+                largest_ok = max(largest_ok, mid)
+                lo = mid + 1
+            else:
+                if res["outcome"] == "frag_needed":
+                    frag_needed = True
+                    if res.get("next_hop_mtu"):
+                        reported_mtu = min(reported_mtu, res["next_hop_mtu"]) if reported_mtu else res["next_hop_mtu"]
+                hi = mid - 1
+
+    post = run_df_ping(clean_target, 56, family)
+    probes.append({"payload_bytes": 56, "phase": "post_control", **post})
+    path_mtu = largest_ok + overhead
+    if reported_mtu and reported_mtu < path_mtu:
+        path_mtu = reported_mtu
+    black_hole = (path_mtu < 1500) and (not frag_needed) and (post["outcome"] == "ok")
+    tcp_mss = max(536, path_mtu - (60 if family == "6" else 40))
+
+    return {
+        "ok": True,
+        "target": clean_target,
+        "ip_version": family,
+        "header_overhead_bytes": overhead,
+        "largest_payload_bytes": largest_ok,
+        "suspected_path_mtu": path_mtu,
+        "frag_needed_received": frag_needed,
+        "reported_next_hop_mtu": reported_mtu,
+        "pmtud_black_hole_suspected": black_hole,
+        "vpn_impact": {"recommended_tcp_mss": tcp_mss, "summary": f"Recommended TCP MSS <= {tcp_mss}B for Path MTU {path_mtu}B."},
+        "status": "degraded" if black_hole else ("warning" if path_mtu < 1500 else "healthy"),
+        "diagnosis": f"Suspected Path MTU {path_mtu}B ({largest_ok}B payload + {overhead}B header)" + (" — possible PMTUD black hole." if black_hole else "."),
+        "probes": probes,
+    }
+
+
 class ProbeHandler(BaseHTTPRequestHandler):
     server_version = f"librenms-mtr-probe/{PROBE_VERSION}"
 
@@ -375,7 +468,7 @@ class ProbeHandler(BaseHTTPRequestHandler):
         self._send_json(404, {"ok": False, "error": "Not found"})
 
     def do_POST(self) -> None:
-        if self.path not in ("/run", "/verify"):
+        if self.path not in ("/run", "/verify", "/mtu"):
             self._send_json(404, {"ok": False, "error": "Not found"})
             return
 
@@ -434,6 +527,23 @@ class ProbeHandler(BaseHTTPRequestHandler):
                     "version": PROBE_VERSION,
                 },
             )
+            return
+
+        if self.path == "/mtu":
+            try:
+                req = json.loads(body.decode("utf-8"))
+                clean_target = validate_target(str(req.get("target", "")))
+                allow_cidrs = parse_cidrs(os.environ.get("MTR_PROBE_ALLOW_CIDRS", ""))
+                deny_cidrs = parse_cidrs(os.environ.get("MTR_PROBE_DENY_CIDRS", ""))
+                allowed, cidr_reason = check_target_cidr_policy(clean_target, allow_cidrs, deny_cidrs)
+                if not allowed:
+                    self._send_json(403, {"ok": False, "error": cidr_reason})
+                    return
+                res = discover_path_mtu(clean_target, str(req.get("ip_version", "4")))
+                write_audit_entry({"event": "probe_mtu", "client_ip": self.client_address[0], "user": req_user, "request_id": nonce, "target": clean_target, "outcome": "ok" if res.get("ok") else "unreachable"}, audit_path)
+                self._send_json(200, res)
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                self._send_json(422, {"ok": False, "error": str(exc)})
             return
 
         try:

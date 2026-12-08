@@ -62,6 +62,9 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::post('/bidirectional', [MtrOverviewController::class, 'runBidirectional'])
         ->name('bidirectional');
 
+    Route::post('/mtu', [MtrOverviewController::class, 'runMtuDiscovery'])
+        ->name('mtu');
+
     Route::post('/run', [MtrOverviewController::class, 'runAdHoc'])
         ->name('run');
 

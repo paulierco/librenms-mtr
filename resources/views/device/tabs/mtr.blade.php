@@ -70,6 +70,7 @@
      data-analytics-url="{{ route('mtr_plugin.device.analytics', ['device' => $device->device_id]) }}"
      data-compare-url="{{ route('mtr_plugin.device.compare', ['device' => $device->device_id]) }}"
      data-bidir-url="{{ route('mtr_plugin.bidirectional') }}"
+     data-mtu-url="{{ route('mtr_plugin.mtu') }}"
      data-device-id="{{ $device->device_id }}"
      data-csrf="{{ csrf_token() }}">
 
@@ -204,6 +205,9 @@
                     <i class="fa fa-exchange"></i> Bidir
                 </button>
             @endif
+            <button type="button" id="mtr-mtu-btn" class="btn btn-default btn-sm" title="Automated Path MTU Discovery (DF-bit binary search, PMTUD black-hole &amp; VPN/tunnel impact)">
+                <i class="fa fa-arrows-h"></i> MTU
+            </button>
             <button type="button" id="mtr-baseline-btn" class="btn btn-default btn-sm" title="Run MTR and pin as baseline">
                 <i class="fa fa-bookmark-o"></i> Baseline
             </button>
@@ -265,6 +269,14 @@
             <div id="mtr-bidir-result" style="display: none;"></div>
         </div>
     @endif
+
+    <div id="mtr-mtu-panel" class="mtr-vpicker-bar" style="display: none; border-left: 3px solid #5bc0de;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <strong><i class="fa fa-arrows-h"></i> Automated Path MTU Discovery (DF-Bit Binary Search &amp; Tunnel Impact)</strong>
+            <button type="button" id="mtr-mtu-close-btn" class="btn btn-default btn-xs">Close</button>
+        </div>
+        <div id="mtr-mtu-result"></div>
+    </div>
 
     <div id="mtr-error-box" class="alert alert-danger" style="display: none;"></div>
 
@@ -1426,6 +1438,63 @@
             } finally {
                 bidirRun.disabled = false;
                 bidirRun.innerHTML = '<i class="fa fa-play"></i> Run Bidirectional';
+            }
+        });
+    }
+
+    const mtuBtn = document.getElementById('mtr-mtu-btn');
+    const mtuPanel = document.getElementById('mtr-mtu-panel');
+    const mtuClose = document.getElementById('mtr-mtu-close-btn');
+    const mtuRes = document.getElementById('mtr-mtu-result');
+    const mtuUrl = app.dataset.mtuUrl || '';
+
+    if (mtuClose && mtuPanel) {
+        mtuClose.addEventListener('click', () => { mtuPanel.style.display = 'none'; });
+    }
+    if (mtuBtn && mtuPanel && mtuRes && mtuUrl) {
+        mtuBtn.addEventListener('click', async () => {
+            const target = (document.getElementById('mtr-target')?.value || '').trim();
+            let vantage = document.getElementById('mtr-vantage')?.value || 'local';
+            if (vantage === '__all__') vantage = 'local';
+            const ipVer = document.getElementById('mtr-ip-version')?.value || '4';
+            mtuBtn.disabled = true;
+            mtuPanel.style.display = 'block';
+            mtuRes.innerHTML = '<div style="padding:8px;opacity:0.8;"><i class="fa fa-spinner fa-spin"></i> Running DF-bit Path MTU binary search to ' + esc(target) + ' via ' + esc(vantage) + '...</div>';
+            try {
+                const res = await fetch(mtuUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
+                    body: JSON.stringify({ target: target, vantage: vantage, ip_version: ipVer === 'auto' ? '4' : ipVer })
+                });
+                const d = await res.json();
+                if (!res.ok || !d.ok) {
+                    mtuRes.innerHTML = '<div class="alert alert-warning" style="margin:0;padding:8px 10px;">' + esc(d.diagnosis || d.error || 'MTU discovery failed.') + '</div>';
+                    return;
+                }
+                const stCls = d.pmtud_black_hole_suspected ? 'alert-danger' : (d.suspected_path_mtu < 1500 ? 'alert-warning' : 'alert-success');
+                const vpn = d.vpn_impact || {};
+                const tunnels = vpn.tunnels ? Object.values(vpn.tunnels).map(t =>
+                    '<span class="label ' + (t.fits ? 'label-success' : 'label-danger') + '" style="margin-right:4px;">' + (t.fits ? '✓ ' : '✗ ') + esc(t.label) + '</span>'
+                ).join(' ') : '';
+                const probesRows = (d.probes || []).map(p =>
+                    '<tr><td>' + esc(p.phase) + '</td><td class="mtr-mono">' + esc(p.payload_bytes) + ' B (+' + esc(d.header_overhead_bytes) + 'B)</td><td><span class="label ' + (p.outcome === 'ok' ? 'label-success' : (p.outcome === 'frag_needed' ? 'label-warning' : 'label-danger')) + '">' + esc(p.outcome) + '</span></td><td class="mtr-mono">' + (p.rtt_ms !== null && p.rtt_ms !== undefined ? (Number(p.rtt_ms).toFixed(1) + ' ms') : (p.next_hop_mtu ? ('MTU ' + p.next_hop_mtu + 'B') : '—')) + '</td></tr>'
+                ).join('');
+                mtuRes.innerHTML =
+                    '<div class="alert ' + stCls + '" style="margin-bottom:8px;padding:8px 10px;"><strong>' + esc(d.diagnosis || '') + '</strong>' +
+                    (vpn.summary ? '<div style="margin-top:3px;font-size:12px;">' + esc(vpn.summary) + '</div>' : '') + '</div>' +
+                    '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:8px;">' +
+                    '<span><strong>Suspected Path MTU:</strong> ' + esc(d.suspected_path_mtu) + ' B</span>' +
+                    '<span><strong>Max Payload:</strong> ' + esc(d.largest_payload_bytes) + ' B</span>' +
+                    '<span><strong>Recommended TCP MSS:</strong> ' + esc(vpn.recommended_tcp_mss || '—') + ' B</span>' +
+                    '<span><strong>ICMP Frag-Needed:</strong> ' + (d.frag_needed_received ? 'Yes' + (d.reported_next_hop_mtu ? ' (MTU ' + d.reported_next_hop_mtu + 'B)' : '') : 'No') + '</span>' +
+                    '<span><strong>PMTUD Black Hole:</strong> ' + (d.pmtud_black_hole_suspected ? '<span class="text-danger"><strong>Suspected</strong></span>' : 'No') + '</span></div>' +
+                    (tunnels ? '<div style="margin-bottom:8px;">' + tunnels + '</div>' : '') +
+                    '<details style="font-size:11.5px;"><summary style="cursor:pointer;">Binary-search DF-ping probe log (' + (d.probes || []).length + ' steps)</summary>' +
+                    '<table class="table table-condensed" style="margin-top:4px;margin-bottom:0;font-size:11px;"><thead><tr><th>Phase</th><th>Size</th><th>Outcome</th><th>Detail</th></tr></thead><tbody>' + probesRows + '</tbody></table></details>';
+            } catch (e) {
+                mtuRes.innerHTML = '<div class="alert alert-danger" style="margin:0;padding:8px 10px;">MTU discovery request failed.</div>';
+            } finally {
+                mtuBtn.disabled = false;
             }
         });
     }

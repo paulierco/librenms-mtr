@@ -17,6 +17,7 @@ require_once __DIR__.'/../src/Services/AdaptiveProbingPolicy.php';
 require_once __DIR__.'/../src/Services/GlobalHealthMapService.php';
 require_once __DIR__.'/../src/Services/BidirectionalMtrService.php';
 require_once __DIR__.'/../src/Services/RouteFingerprintAnalyzer.php';
+require_once __DIR__.'/../src/Services/MtuDiscoveryService.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
@@ -30,6 +31,7 @@ use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+use LibreNMS\Plugins\Mtr\Services\MtuDiscoveryService;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\RouteFingerprintAnalyzer;
@@ -1003,5 +1005,31 @@ ok(count($histAnalysis['fingerprint_history']) === 2, 'builds deduplicated route
 
 $parisArgv = MtrRunner::buildArgv('/usr/bin/mtr', '1.1.1.1', 'tcp', 10, 30, 443, false, null, '4', 0, 33434);
 ok(in_array('-L', $parisArgv, true) && in_array('33434', $parisArgv, true), 'supports Paris-style flow-consistent probing via -L local port lock');
+
+// 41. Automated Path MTU Discovery & PMTUD Black-Hole / VPN Analysis (MtuDiscoveryService)
+$parsedFrag = MtuDiscoveryService::parsePingOutput("From 10.0.0.1 icmp_seq=1 Frag needed and DF set (mtu = 1400)\n", 1);
+ok($parsedFrag['outcome'] === 'frag_needed' && $parsedFrag['next_hop_mtu'] === 1400, 'parses ICMP Fragmentation Needed next-hop MTU (1400B)');
+
+$mtu1500 = MtuDiscoveryService::discover('10.0.0.10', 'local', ['ip_version' => '4'], static fn (int $sz): array => ['outcome' => 'ok', 'rtt_ms' => 12.0, 'next_hop_mtu' => null, 'raw' => 'ok']);
+ok($mtu1500['ok'] === true && $mtu1500['suspected_path_mtu'] === 1500 && $mtu1500['status'] === 'healthy', 'confirms full 1500B Path MTU in fast path');
+
+$mtuIpsec = MtuDiscoveryService::discover('10.0.0.20', 'local', ['ip_version' => '4'], static fn (int $sz): array => $sz <= 1372
+    ? ['outcome' => 'ok', 'rtt_ms' => 18.0, 'next_hop_mtu' => null, 'raw' => 'ok']
+    : ['outcome' => 'frag_needed', 'rtt_ms' => null, 'next_hop_mtu' => 1400, 'raw' => 'Frag needed (mtu = 1400)']);
+ok($mtuIpsec['suspected_path_mtu'] === 1400 && $mtuIpsec['frag_needed_received'] === true && $mtuIpsec['pmtud_black_hole_suspected'] === false && $mtuIpsec['vpn_impact']['recommended_tcp_mss'] === 1360, 'discovers 1400B IPsec tunnel MTU via ICMP Frag Needed and recommends 1360B TCP MSS');
+
+$mtuBlackHole = MtuDiscoveryService::discover('10.0.0.30', 'local', ['ip_version' => '4'], static fn (int $sz): array => $sz <= 1392
+    ? ['outcome' => 'ok', 'rtt_ms' => 20.0, 'next_hop_mtu' => null, 'raw' => 'ok']
+    : ['outcome' => 'timeout', 'rtt_ms' => null, 'next_hop_mtu' => null, 'raw' => '100% packet loss']);
+ok($mtuBlackHole['pmtud_black_hole_suspected'] === true && $mtuBlackHole['status'] === 'degraded' && $mtuBlackHole['suspected_path_mtu'] >= 1416 && $mtuBlackHole['suspected_path_mtu'] <= 1424, 'detects PMTUD black hole when large packets silently time out while control packets pass');
+
+$mtuUnreach = MtuDiscoveryService::discover('10.0.0.40', 'local', ['ip_version' => '4'], static fn (int $sz): array => ['outcome' => 'timeout', 'rtt_ms' => null, 'next_hop_mtu' => null, 'raw' => 'timeout']);
+ok($mtuUnreach['ok'] === false && $mtuUnreach['status'] === 'unreachable' && $mtuUnreach['pmtud_black_hole_suspected'] === false, 'does not falsely blame MTU when baseline 56B control probe fails');
+
+$probeMtuCmp = MtuDiscoveryService::compareAcrossProbes([
+    ['vantage_id' => 'local', 'suspected_path_mtu' => 1500],
+    ['vantage_id' => 'poller-vpn', 'suspected_path_mtu' => 1380],
+]);
+ok($probeMtuCmp['mismatch'] === true && $probeMtuCmp['diff_bytes'] === 120, 'detects Path MTU mismatch across probes (1500B vs 1380B)');
 
 echo "\nAll {$passed} unit assertions passed.\n";
