@@ -11,11 +11,13 @@ require_once __DIR__.'/../src/Services/MtrJobQueue.php';
 require_once __DIR__.'/../src/Services/ProbeSecurityPolicy.php';
 require_once __DIR__.'/../src/Services/FleetIncidentCorrelator.php';
 require_once __DIR__.'/../src/Services/HopExplorerService.php';
+require_once __DIR__.'/../src/Services/LibreNmsMetricsCorrelator.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
+use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
@@ -719,5 +721,61 @@ ok($hopDetail['route_changes_count'] === 1 && str_contains($hopDetail['route_cha
 
 $recentDetailed = $dynStore->listDetailedRecent(50, 7);
 ok(count($recentDetailed) >= 1 && is_array($recentDetailed[0]['payload']['hops'] ?? null), 'listDetailedRecent hydrates recent snapshot hops for Hop Explorer');
+
+// 34. LibreNMS Interface & Device Telemetry Correlation (LibreNmsMetricsCorrelator)
+$wanCongestionDiag = LibreNmsMetricsCorrelator::diagnose([
+    'hostname' => 'wan-rtr-01',
+    'mapping_confidence' => 'confirmed',
+    'interface' => [
+        'ifName' => 'xe-0/0/1',
+        'speed_human' => '1 Gbps',
+        'oper_status' => 'up',
+        'in_util_pct' => 42.0,
+        'out_util_pct' => 98.2,
+        'max_util_pct' => 98.2,
+        'in_errors_delta' => 0,
+        'out_errors_delta' => 0,
+        'in_discards_delta' => 0,
+        'out_discards_delta' => 420,
+        'crc_errors' => 0,
+    ],
+    'optical' => null,
+    'cpu_pct' => 35.0,
+    'uptime_sec' => 864000,
+    'uptime_human' => '10d 0h 0m',
+    'interface_status_changes_24h' => 0,
+    'bgp' => ['total' => 4, 'established' => 4, 'down_count' => 0],
+    'active_alerts' => [],
+], ['loss' => 15.0, 'avg' => 48.0]);
+ok($wanCongestionDiag['suspected_cause'] === 'WAN / interface congestion' && $wanCongestionDiag['severity'] === 'critical', 'correlates high utilization + discards with MTR loss as WAN interface congestion');
+ok(str_contains($wanCongestionDiag['narrative'], 'confirmed IP-to-interface mapping') && str_contains($wanCongestionDiag['narrative'], '98.2%'), 'includes confirmed mapping indicator and utilization metric in narrative');
+
+$optCrcDiag = LibreNmsMetricsCorrelator::diagnose([
+    'hostname' => 'core-sw-02',
+    'mapping_confidence' => 'inferred',
+    'interface' => [
+        'ifName' => 'et-0/0/48',
+        'speed_human' => '10 Gbps',
+        'oper_status' => 'up',
+        'in_util_pct' => 12.0,
+        'out_util_pct' => 15.0,
+        'max_util_pct' => 15.0,
+        'in_errors_delta' => 25,
+        'out_errors_delta' => 0,
+        'in_discards_delta' => 0,
+        'out_discards_delta' => 0,
+        'crc_errors' => 18,
+    ],
+    'optical' => ['rx_dbm' => -25.4, 'tx_dbm' => -2.1, 'status' => 'low_optical_power'],
+    'cpu_pct' => 18.0,
+    'uptime_sec' => 1800,
+    'uptime_human' => '30m',
+    'interface_status_changes_24h' => 3,
+    'bgp' => ['total' => 2, 'established' => 1, 'down_count' => 1],
+    'active_alerts' => [['rule' => 'High Port Errors', 'severity' => 'critical', 'timestamp' => gmdate('c')]],
+], ['loss' => 8.0, 'avg' => 12.0]);
+ok($optCrcDiag['severity'] === 'critical' && str_contains($optCrcDiag['narrative'], 'inferred interface mapping') && count($optCrcDiag['findings']) >= 5, 'correlates CRC errors, low optical RX, recent reboot, BGP down, and active alerts with inferred mapping');
+
+ok(LibreNmsMetricsCorrelator::formatSpeed(10_000_000_000) === '10 Gbps' && LibreNmsMetricsCorrelator::formatUptime(90060) === '1d 1h 1m', 'formats interface speed and device uptime cleanly');
 
 echo "\nAll {$passed} unit assertions passed.\n";

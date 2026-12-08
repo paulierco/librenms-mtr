@@ -149,6 +149,98 @@
             </div>
         </div>
 
+        {{-- Correlated LibreNMS Interface & Device Telemetry --}}
+        @if (! empty($correlatedMetrics))
+            @php
+                $cm = $correlatedMetrics;
+                $cmIf = is_array($cm['interface'] ?? null) ? $cm['interface'] : null;
+                $cmOpt = is_array($cm['optical'] ?? null) ? $cm['optical'] : null;
+                $cmBgp = is_array($cm['bgp'] ?? null) ? $cm['bgp'] : null;
+                $cmDiag = is_array($cm['diagnosis'] ?? null) ? $cm['diagnosis'] : [];
+                $cmMap = (string) ($cm['mapping_confidence'] ?? 'device_only');
+                $cmMapBadge = $cmMap === 'confirmed' ? 'label-success' : ($cmMap === 'inferred' ? 'label-warning' : 'label-default');
+                $cmMapLabel = $cmMap === 'confirmed' ? 'Confirmed IP → Interface Mapping' : ($cmMap === 'inferred' ? 'Inferred Interface Mapping' : 'Device-Level Metrics Only');
+                $cmSev = (string) ($cmDiag['severity'] ?? 'info');
+                $cmAlertCls = $cmSev === 'critical' ? 'alert-danger' : ($cmSev === 'warning' ? 'alert-warning' : 'alert-info');
+            @endphp
+            <div class="panel panel-default">
+                <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                    <strong><i class="fa fa-stethoscope"></i> Correlated Path Diagnostics — LibreNMS Interface &amp; Device Telemetry</strong>
+                    <span class="label {{ $cmMapBadge }}">{{ $cmMapLabel }}</span>
+                </div>
+                <div class="panel-body">
+                    <div class="alert {{ $cmAlertCls }}" style="margin-bottom: 12px; padding: 10px 12px;">
+                        <strong>Suspected cause: {{ $cmDiag['suspected_cause'] ?? 'No anomaly' }}</strong>
+                        <div style="margin-top: 3px; font-size: 12.5px;">{{ $cmDiag['narrative'] ?? '' }}</div>
+                    </div>
+
+                    <div class="row" style="font-size: 12px; margin-bottom: 10px;">
+                        @if ($cmIf !== null)
+                            <div class="col-sm-3" style="margin-bottom: 8px;">
+                                <div class="text-muted">Interface / Speed</div>
+                                <strong>{{ $cmIf['ifName'] }}</strong> <small>({{ $cmIf['speed_human'] ?: 'n/a' }})</small>
+                                <div>Status: <code>{{ $cmIf['oper_status'] }}</code></div>
+                            </div>
+                            <div class="col-sm-3" style="margin-bottom: 8px;">
+                                <div class="text-muted">Interface Utilization</div>
+                                <strong style="color: {{ ($cmIf['max_util_pct'] ?? 0) >= 85 ? '#d9534f' : '#5cb85c' }};">{{ number_format((float) ($cmIf['max_util_pct'] ?? 0), 1) }}% peak</strong>
+                                <div style="font-family: monospace;">In {{ number_format((float) ($cmIf['in_util_pct'] ?? 0), 1) }}% · Out {{ number_format((float) ($cmIf['out_util_pct'] ?? 0), 1) }}%</div>
+                            </div>
+                            <div class="col-sm-3" style="margin-bottom: 8px;">
+                                <div class="text-muted">Errors / CRC / Discards</div>
+                                <div style="font-family: monospace;">Err: {{ (int) $cmIf['in_errors_delta'] }} in / {{ (int) $cmIf['out_errors_delta'] }} out · CRC: {{ (int) $cmIf['crc_errors'] }}</div>
+                                <div style="font-family: monospace;">Discards: {{ (int) $cmIf['in_discards_delta'] }} in / {{ (int) $cmIf['out_discards_delta'] }} out</div>
+                            </div>
+                        @endif
+                        <div class="col-sm-3" style="margin-bottom: 8px;">
+                            <div class="text-muted">Device Health &amp; Optical</div>
+                            <div>CPU: <strong>{{ $cm['cpu_pct'] !== null ? number_format((float) $cm['cpu_pct'], 1).'%' : 'n/a' }}</strong> · Uptime: <strong>{{ $cm['uptime_human'] ?? 'n/a' }}</strong></div>
+                            <div>
+                                @if ($cmOpt !== null)
+                                    Optical: RX {{ $cmOpt['rx_dbm'] ?? 'n/a' }} / TX {{ $cmOpt['tx_dbm'] ?? 'n/a' }} dBm
+                                @else
+                                    If Flaps (24h): {{ (int) ($cm['interface_status_changes_24h'] ?? 0) }}
+                                @endif
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row" style="font-size: 12px;">
+                        <div class="col-sm-4">
+                            <strong>BGP Neighbors:</strong>
+                            @if ($cmBgp !== null)
+                                {{ (int) $cmBgp['established'] }}/{{ (int) $cmBgp['total'] }} established
+                                @if ((int) ($cmBgp['down_count'] ?? 0) > 0)
+                                    <span class="label label-danger">{{ (int) $cmBgp['down_count'] }} down</span>
+                                @endif
+                            @else
+                                <span class="text-muted">None</span>
+                            @endif
+                        </div>
+                        <div class="col-sm-8">
+                            <strong>Active Alerts ({{ count((array) ($cm['active_alerts'] ?? [])) }}):</strong>
+                            @forelse ((array) ($cm['active_alerts'] ?? []) as $al)
+                                <span class="label label-danger" style="margin-right: 4px;">{{ $al['rule'] }}</span>
+                            @empty
+                                <span class="text-success">None</span>
+                            @endforelse
+                        </div>
+                    </div>
+
+                    @if (! empty($cm['recent_events']))
+                        <details style="margin-top: 8px; font-size: 11.5px;">
+                            <summary style="cursor: pointer; font-weight: 600;">Recent LibreNMS Eventlog ({{ count($cm['recent_events']) }})</summary>
+                            <ul style="margin: 6px 0 0 0; padding-left: 18px;">
+                                @foreach ($cm['recent_events'] as $ev)
+                                    <li><code>{{ $ev['datetime'] }}</code> [{{ $ev['type'] }}] {{ $ev['message'] }}</li>
+                                @endforeach
+                            </ul>
+                        </details>
+                    @endif
+                </div>
+            </div>
+        @endif
+
         {{-- Layer 3 Neighbor Dependency Graph & Historical Performance --}}
         <div class="row">
             <div class="col-md-7">

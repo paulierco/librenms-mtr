@@ -11,6 +11,7 @@ use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
+use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
@@ -446,9 +447,19 @@ final class MtrOverviewController extends Controller
         $locations = FleetIncidentCorrelator::resolveDeviceLocations($deviceIds);
         $hop = HopExplorerService::inspectHop($ip, $detailed, $locations);
 
+        $correlatedMetrics = null;
+        if ($hop !== null && ! empty($hop['librenms_device_id'])) {
+            $correlatedMetrics = LibreNmsMetricsCorrelator::correlateForDevice(
+                (int) $hop['librenms_device_id'],
+                null,
+                ['loss' => $hop['avg_loss'] ?? 0.0, 'avg' => $hop['avg_rtt'] ?? 0.0]
+            );
+        }
+
         return view('mtr::overview.hop-show', [
             'ip' => $ip,
             'hop' => $hop,
+            'correlatedMetrics' => $correlatedMetrics,
             'days' => $days,
         ]);
     }

@@ -693,15 +693,59 @@
         }
 
         let actionBtns = '<span class="mtr-badge mtr-badge-' + esc(sel.kind || 'isp') + '">' + esc(sel.owner_label || '') + '</span>';
+        if (sel.ip && sel.ip !== '???') {
+            actionBtns += ' <a href="/plugin/mtr/hops/show?ip=' + encodeURIComponent(sel.ip) + '" class="btn btn-xs btn-default" title="Open in Global Hop Explorer"><i class="fa fa-share-alt"></i> Hop Explorer</a>';
+        }
         if (sel.device_id) {
             actionBtns += ' <a href="/device/' + esc(sel.device_id) + '" class="btn btn-xs btn-default">Open Device</a>' +
                           ' <a href="/device/' + esc(sel.device_id) + '/mtr" class="btn btn-xs btn-default">MTR Tab</a>';
         }
 
+        let corrHtml = '';
+        if (sel.librenms_metrics && typeof sel.librenms_metrics === 'object') {
+            const lm = sel.librenms_metrics;
+            const iface = lm.interface || null;
+            const diag = lm.diagnosis || {};
+            const mapConf = lm.mapping_confidence || 'device_only';
+            const mapTag = mapConf === 'confirmed'
+                ? '<span class="label label-success" style="font-size:10px;">Confirmed Interface Mapping</span>'
+                : (mapConf === 'inferred'
+                    ? '<span class="label label-warning" style="font-size:10px;">Inferred Interface Mapping</span>'
+                    : '<span class="label label-default" style="font-size:10px;">Device-Level Only</span>');
+            const chips = [];
+            if (iface) {
+                chips.push('<strong>' + esc(iface.ifName || '') + '</strong>' + (iface.speed_human ? ' (' + esc(iface.speed_human) + ')' : ''));
+                chips.push('Util: <strong>' + Number(iface.max_util_pct || 0).toFixed(1) + '%</strong>');
+                chips.push('Err: ' + (iface.in_errors_delta || 0) + '/' + (iface.out_errors_delta || 0) + (iface.crc_errors ? ' (CRC ' + iface.crc_errors + ')' : ''));
+                chips.push('Discards: ' + (iface.in_discards_delta || 0) + '/' + (iface.out_discards_delta || 0));
+            }
+            if (lm.optical) {
+                chips.push('Optical RX/TX: ' + (lm.optical.rx_dbm ?? 'n/a') + '/' + (lm.optical.tx_dbm ?? 'n/a') + ' dBm');
+            }
+            if (lm.cpu_pct !== null && lm.cpu_pct !== undefined) {
+                chips.push('CPU: ' + Number(lm.cpu_pct).toFixed(1) + '%');
+            }
+            if (lm.uptime_human) {
+                chips.push('Uptime: ' + esc(lm.uptime_human));
+            }
+            if (lm.bgp) {
+                chips.push('BGP: ' + (lm.bgp.established || 0) + '/' + (lm.bgp.total || 0) + ' up');
+            }
+            if (Array.isArray(lm.active_alerts) && lm.active_alerts.length > 0) {
+                chips.push('<span class="text-danger"><strong>' + lm.active_alerts.length + ' active alert(s)</strong></span>');
+            }
+            corrHtml = '<div style="width:100%;margin-top:8px;padding-top:8px;border-top:1px solid rgba(128,128,128,0.22);">' +
+                '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">' +
+                '<strong><i class="fa fa-stethoscope"></i> Correlated LibreNMS Telemetry:</strong> ' + mapTag +
+                ' <span style="opacity:0.85;">' + chips.join(' · ') + '</span></div>' +
+                (diag.narrative ? '<div style="font-size:11.5px;opacity:0.9;"><strong>' + esc(diag.suspected_cause || 'Diagnosis') + ':</strong> ' + esc(diag.narrative) + '</div>' : '') +
+                '</div>';
+        }
+
         insp.innerHTML = '<div><strong>Hop #' + esc(sel.hop) + ':</strong> <span class="mtr-mono">' + esc(sel.host) + '</span>' +
             (sel.ip && sel.ip !== sel.host ? ' <span class="mtr-mono" style="opacity:0.7;">(' + esc(sel.ip) + ')</span>' : '') +
             '<div style="opacity:0.8;margin-top:2px;">' + esc(extra) + '</div></div>' +
-            '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + actionBtns + '</div>';
+            '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + actionBtns + '</div>' + corrHtml;
     }
 
     function renderTable() {

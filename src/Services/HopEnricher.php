@@ -60,9 +60,28 @@ final class HopEnricher
                 $hop['kind'] = 'internal';
                 $hop['device_id'] = (int) $dev['device_id'];
                 $hop['device_hostname'] = (string) $dev['hostname'];
+                $hop['librenms_device_id'] = (int) $dev['device_id'];
+                $hop['librenms_hostname'] = (string) $dev['hostname'];
+                $hop['port_id'] = $dev['port_id'] ?? null;
+                $hop['librenms_interface'] = (string) ($dev['ifName'] ?? '');
+                $hop['interface_mapping'] = (string) ($dev['mapping'] ?? 'inferred');
                 $hop['device_status'] = (int) $dev['status'];
-                $hop['owner_label'] = 'LibreNMS: '.$dev['hostname'];
+                $ifSuffix = $hop['librenms_interface'] !== '' ? ' · '.$hop['librenms_interface'] : '';
+                $hop['owner_label'] = 'LibreNMS: '.$dev['hostname'].$ifSuffix;
                 $hop['asn'] = null;
+
+                // Automatically correlate LibreNMS interface & device metrics when hop shows degradation
+                $hopDegraded = (float) ($hop['loss'] ?? 0.0) >= 1.0
+                    || ! empty($hop['latency_spike'])
+                    || in_array((string) ($hop['loss_classification'] ?? ''), ['suspected_forwarding_loss_origin', 'loss_origin', 'mixed_forwarding_and_icmp_loss', 'loss_propagated'], true);
+                if ($hopDegraded) {
+                    $hop['librenms_metrics'] = LibreNmsMetricsCorrelator::correlateForDevice(
+                        (int) $dev['device_id'],
+                        isset($dev['port_id']) ? (int) $dev['port_id'] : null,
+                        $hop
+                    );
+                }
+
                 $internalCount++;
                 continue;
             }
@@ -137,51 +156,13 @@ final class HopEnricher
 
         $found = [];
         try {
-            // 1. Direct match on devices.hostname or packed devices.ip
-            $v4 = array_values(array_filter($ips, static fn (string $ip): bool => filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false));
-            $v6 = array_values(array_filter($ips, static fn (string $ip): bool => filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false));
-
-            $packedIps = [];
-            foreach ($ips as $ip) {
-                $bin = @inet_pton($ip);
-                if ($bin !== false) {
-                    $packedIps[$bin] = $ip;
-                }
-            }
-
-            $rows = DB::table('devices')
-                ->select(['device_id', 'hostname', 'ip', 'status'])
-                ->whereIn('hostname', $ips)
-                ->orWhereIn('ip', array_keys($packedIps))
-                ->get();
-
-            foreach ($rows as $row) {
-                $hostname = (string) $row->hostname;
-                if (in_array($hostname, $ips, true)) {
-                    $found[$hostname] = [
-                        'device_id' => (int) $row->device_id,
-                        'hostname' => $hostname,
-                        'status' => (int) $row->status,
-                    ];
-                }
-                if (! empty($row->ip) && isset($packedIps[$row->ip])) {
-                    $ipStr = $packedIps[$row->ip];
-                    $found[$ipStr] = [
-                        'device_id' => (int) $row->device_id,
-                        'hostname' => $hostname,
-                        'status' => (int) $row->status,
-                    ];
-                }
-            }
-
-            // 2. Match interface IPv4 addresses via ports -> devices
-            $missingV4 = array_values(array_diff($v4, array_keys($found)));
-            if ($missingV4 !== []) {
+            // 1. Match interface IPv4 addresses via ports -> devices first (gives CONFIRMED port mapping)
+            if ($v4 !== []) {
                 $portRows = DB::table('ipv4_addresses as a')
                     ->join('ports as p', 'p.port_id', '=', 'a.port_id')
                     ->join('devices as d', 'd.device_id', '=', 'p.device_id')
-                    ->whereIn('a.ipv4_address', $missingV4)
-                    ->select(['a.ipv4_address', 'd.device_id', 'd.hostname', 'd.status'])
+                    ->whereIn('a.ipv4_address', $v4)
+                    ->select(['a.ipv4_address', 'd.device_id', 'd.hostname', 'd.status', 'p.port_id', 'p.ifName'])
                     ->get();
 
                 foreach ($portRows as $pr) {
@@ -191,19 +172,21 @@ final class HopEnricher
                             'device_id' => (int) $pr->device_id,
                             'hostname' => (string) $pr->hostname,
                             'status' => (int) $pr->status,
+                            'port_id' => (int) $pr->port_id,
+                            'ifName' => (string) ($pr->ifName ?? ''),
+                            'mapping' => 'confirmed',
                         ];
                     }
                 }
             }
 
-            // 3. Match interface IPv6 addresses
-            $missingV6 = array_values(array_diff($v6, array_keys($found)));
-            if ($missingV6 !== []) {
+            // 2. Match interface IPv6 addresses (CONFIRMED port mapping)
+            if ($v6 !== []) {
                 $v6Rows = DB::table('ipv6_addresses as a')
                     ->join('ports as p', 'p.port_id', '=', 'a.port_id')
                     ->join('devices as d', 'd.device_id', '=', 'p.device_id')
-                    ->whereIn('a.ipv6_address', $missingV6)
-                    ->select(['a.ipv6_address', 'd.device_id', 'd.hostname', 'd.status'])
+                    ->whereIn('a.ipv6_address', $v6)
+                    ->select(['a.ipv6_address', 'd.device_id', 'd.hostname', 'd.status', 'p.port_id', 'p.ifName'])
                     ->get();
 
                 foreach ($v6Rows as $vr) {
@@ -213,7 +196,55 @@ final class HopEnricher
                             'device_id' => (int) $vr->device_id,
                             'hostname' => (string) $vr->hostname,
                             'status' => (int) $vr->status,
+                            'port_id' => (int) $vr->port_id,
+                            'ifName' => (string) ($vr->ifName ?? ''),
+                            'mapping' => 'confirmed',
                         ];
+                    }
+                }
+            }
+
+            // 3. Fallback: match devices.hostname or packed devices.ip (INFERRED port mapping)
+            $remainingIps = array_values(array_diff($ips, array_keys($found)));
+            if ($remainingIps !== []) {
+                $packedIps = [];
+                foreach ($remainingIps as $ip) {
+                    $bin = @inet_pton($ip);
+                    if ($bin !== false) {
+                        $packedIps[$bin] = $ip;
+                    }
+                }
+
+                $rows = DB::table('devices')
+                    ->select(['device_id', 'hostname', 'ip', 'status'])
+                    ->whereIn('hostname', $remainingIps)
+                    ->orWhereIn('ip', array_keys($packedIps))
+                    ->get();
+
+                foreach ($rows as $row) {
+                    $hostname = (string) $row->hostname;
+                    if (in_array($hostname, $remainingIps, true) && ! isset($found[$hostname])) {
+                        $found[$hostname] = [
+                            'device_id' => (int) $row->device_id,
+                            'hostname' => $hostname,
+                            'status' => (int) $row->status,
+                            'port_id' => null,
+                            'ifName' => '',
+                            'mapping' => 'inferred',
+                        ];
+                    }
+                    if (! empty($row->ip) && isset($packedIps[$row->ip])) {
+                        $ipStr = $packedIps[$row->ip];
+                        if (! isset($found[$ipStr])) {
+                            $found[$ipStr] = [
+                                'device_id' => (int) $row->device_id,
+                                'hostname' => $hostname,
+                                'status' => (int) $row->status,
+                                'port_id' => null,
+                                'ifName' => '',
+                                'mapping' => 'inferred',
+                            ];
+                        }
                     }
                 }
             }
