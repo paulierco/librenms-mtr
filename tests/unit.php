@@ -1457,4 +1457,89 @@ ok(
     '2.5: binds ARP MAC strictly and propagates LLDP uplink status across LACP LAGs to pick true access switch'
 );
 
+// 2.6: STP-aware path selection skips STP-blocked redundant Distribution B and picks forwarding Distribution A
+$stpDiamondCtx = [
+    'arp' => [['device_id' => 300, 'port_id' => 3001, 'mac_address' => 'aa:bb:cc:00:00:01', 'ipv4_address' => '10.120.50.25']],
+    'fdb' => [
+        ['device_id' => 100, 'port_id' => 1024, 'mac_address' => 'aa:bb:cc:00:00:01', 'vlan_id' => 750],
+        ['device_id' => 201, 'port_id' => 2101, 'mac_address' => 'aa:bb:cc:00:00:01', 'vlan_id' => 750],
+    ],
+    'links' => [
+        // Dist B (202) listed FIRST in LLDP, but port 1050 is STP blocking!
+        ['local_device_id' => 100, 'local_port_id' => 1050, 'remote_device_id' => 202, 'remote_port_id' => 2201, 'protocol' => 'lldp'],
+        ['local_device_id' => 202, 'local_port_id' => 2202, 'remote_device_id' => 300, 'remote_port_id' => 3002, 'protocol' => 'lldp'],
+        // Dist A (201) is STP forwarding
+        ['local_device_id' => 100, 'local_port_id' => 1049, 'remote_device_id' => 201, 'remote_port_id' => 2101, 'protocol' => 'lldp'],
+        ['local_device_id' => 201, 'local_port_id' => 2102, 'remote_device_id' => 300, 'remote_port_id' => 3001, 'protocol' => 'lldp'],
+    ],
+    'stp_ports' => [
+        1050 => 'blocking',
+        1049 => 'forwarding',
+    ],
+    'ports' => [
+        1024 => ['port_id' => 1024, 'device_id' => 100, 'ifName' => '1/1/24', 'ifSpeed' => 1_000_000_000, 'ifOperStatus' => 'up'],
+        1049 => ['port_id' => 1049, 'device_id' => 100, 'ifName' => '1/1/49', 'ifSpeed' => 10_000_000_000, 'ifOperStatus' => 'up'],
+        1050 => ['port_id' => 1050, 'device_id' => 100, 'ifName' => '1/1/50', 'ifSpeed' => 10_000_000_000, 'ifOperStatus' => 'up'],
+    ],
+    'devices' => [
+        100 => ['device_id' => 100, 'hostname' => 'access-sw'],
+        201 => ['device_id' => 201, 'hostname' => 'dist-a'],
+        202 => ['device_id' => 202, 'hostname' => 'dist-b'],
+        300 => ['device_id' => 300, 'hostname' => 'core-sw'],
+    ],
+];
+$stpRes = LanTopologyCorrelator::buildCombinedPath(['target' => '10.120.50.25', 'hops' => []], $stpDiamondCtx);
+$stpL2Ids = array_values(array_map(static fn (array $n): int => (int) $n['device_id'], array_filter($stpRes['nodes'], static fn (array $n): bool => $n['layer'] === 'L2')));
+ok(
+    $stpL2Ids === [100, 201, 300] && $stpRes['partial_topology'] === false,
+    '2.6: skips STP-blocked redundant Distribution B and follows forwarding Distribution A to Core'
+);
+
+// 2.8: Physical LACP member 1/1/50 CRC errors must NOT be hidden when aggregate LACP 10 is UP with 0 errors
+$lacpMemberCtx = [
+    'arp' => [['device_id' => 200, 'port_id' => 2910, 'mac_address' => 'aa:bb:cc:00:00:02', 'ipv4_address' => '10.120.50.26']],
+    'fdb' => [['device_id' => 100, 'port_id' => 1024, 'mac_address' => 'aa:bb:cc:00:00:02', 'vlan_id' => 750]],
+    'links' => [['local_device_id' => 100, 'local_port_id' => 1049, 'remote_device_id' => 200, 'remote_port_id' => 2049, 'protocol' => 'lldp']],
+    'lacp' => [
+        ['device_id' => 200, 'lag_port_id' => 2910, 'member_port_id' => 2049],
+        ['device_id' => 200, 'lag_port_id' => 2910, 'member_port_id' => 2050],
+    ],
+    'ports' => [
+        1024 => ['port_id' => 1024, 'device_id' => 100, 'ifName' => '1/1/24', 'ifSpeed' => 1_000_000_000, 'ifOperStatus' => 'up'],
+        2910 => ['port_id' => 2910, 'device_id' => 200, 'ifName' => 'LACP 10', 'ifSpeed' => 20_000_000_000, 'ifOperStatus' => 'up', 'in_errors_delta' => 0, 'out_errors_delta' => 0, 'in_discards_delta' => 0, 'out_discards_delta' => 0],
+        2049 => ['port_id' => 2049, 'device_id' => 200, 'ifName' => '1/1/49', 'ifSpeed' => 10_000_000_000, 'ifOperStatus' => 'up', 'in_errors_delta' => 0, 'out_errors_delta' => 0, 'in_discards_delta' => 0, 'out_discards_delta' => 0],
+        2050 => ['port_id' => 2050, 'device_id' => 200, 'ifName' => '1/1/50', 'ifSpeed' => 10_000_000_000, 'ifOperStatus' => 'up', 'in_errors_delta' => 12840, 'out_errors_delta' => 0, 'in_discards_delta' => 0, 'out_discards_delta' => 0],
+    ],
+    'devices' => [
+        100 => ['device_id' => 100, 'hostname' => 'access-sw'],
+        200 => ['device_id' => 200, 'hostname' => 'core-sw'],
+    ],
+];
+$lacpRes = LanTopologyCorrelator::buildCombinedPath(['target' => '10.120.50.26', 'hops' => []], $lacpMemberCtx);
+$coreNode = array_values(array_filter($lacpRes['nodes'], static fn (array $n): bool => ($n['device_id'] ?? 0) === 200))[0] ?? null;
+ok(
+    $lacpRes['fault_layer'] === 'L2'
+    && $coreNode !== null
+    && $coreNode['badge'] === 'Member degraded'
+    && count($coreNode['lacp_members']) === 2
+    && str_contains($lacpRes['suspected_problem'], '1/1/50'),
+    '2.8: surfaces physical LACP member 1/1/50 errors even when aggregate LACP 10 is UP with 0 errors'
+);
+
+// 2.9: 7-tier ownership priority evaluates device_groups & device_ownership over hostname patterns and leaves unknown L3 nodes unclassified
+$tierResp = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'degraded', 'end_to_end_loss' => 15.0], 'hops' => []],
+    [
+        'nodes' => [
+            // Hostname says "wan-helper" but LibreNMS group says Plant-LAN -> must classify as LAN (core), not WAN!
+            ['layer' => 'L3', 'title' => 'wan-helper-01', 'device_groups' => ['Plant-LAN'], 'status' => 'degraded', 'badge' => '15% loss'],
+        ],
+    ],
+    ['lan_groups' => ['Plant-LAN']]
+);
+ok(
+    $tierResp['recommended_team'] === 'LAN team',
+    '2.9: LibreNMS device group ownership overrides misleading hostname substring patterns'
+);
+
 echo "\nAll {$passed} unit assertions passed.\n";

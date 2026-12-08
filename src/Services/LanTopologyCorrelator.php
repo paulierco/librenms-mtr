@@ -275,7 +275,21 @@ final class LanTopologyCorrelator
                     }
                 }
 
-                // 8. Active alerts per device
+                // 8. STP port forwarding states (`ports_stp`) when available
+                if ($portIds !== []) {
+                    try {
+                        $stpRows = DB::table('ports_stp')
+                            ->whereIn('port_id', array_keys($portIds))
+                            ->get(['port_id', 'state']);
+                        foreach ($stpRows as $sr) {
+                            $context['stp_ports'][(int) $sr->port_id] = strtolower(trim((string) ($sr->state ?? '')));
+                        }
+                    } catch (Throwable) {
+                        // ports_stp optional
+                    }
+                }
+
+                // 9. Active alerts per device
                 try {
                     $alertRows = DB::table('alerts')
                         ->whereIn('device_id', $allDeviceIds)
@@ -362,6 +376,7 @@ final class LanTopologyCorrelator
         $vlans = (array) ($context['vlans'] ?? []);
         $devices = (array) ($context['devices'] ?? []);
         $activeAlerts = (array) ($context['active_alerts'] ?? []);
+        $stpPorts = (array) ($context['stp_ports'] ?? []);
 
         // Index LACP member_port_id <=> lag_port_id (bidirectional so uplink detection covers logical & physical LAGs)
         $memberToLag = [];
@@ -512,28 +527,40 @@ final class LanTopologyCorrelator
         }
 
         $l2Chain = [];
+        $partialTopology = false;
         $targetDevId = isset($trace['device_id']) && is_numeric($trace['device_id']) ? (int) $trace['device_id'] : 0;
+
+        // Devices where the endpoint MAC was actually observed in FDB (prefer FDB-consistent transit switches)
+        $fdbDeviceSet = [];
+        foreach ($fdb as $f) {
+            $fMac = self::normalizeMac((string) ($f['mac_address'] ?? ''));
+            if ($endpointMac !== '' && $fMac !== '' && $fMac !== $endpointMac) {
+                continue;
+            }
+            $fdid = (int) ($f['device_id'] ?? 0);
+            if ($fdid > 0) {
+                $fdbDeviceSet[$fdid] = true;
+            }
+        }
+
         if ($accessEntry !== null) {
             $accessDevId = (int) ($accessEntry['device_id'] ?? 0);
             if ($accessDevId > 0) {
-                $l2Chain = self::bfsPath($accessDevId, array_keys($goalDeviceIds), $adj, 5);
+                $l2Chain = self::bfsPath($accessDevId, array_keys($goalDeviceIds), $adj, $ports, $stpPorts, $fdbDeviceSet, 5);
                 if ($l2Chain === []) {
-                    $l2Chain = [['device_id' => $accessDevId, 'via_port_id' => (int) ($accessEntry['port_id'] ?? 0), 'protocol' => 'fdb']];
+                    // Could not establish a credible forwarding path to any gateway -> partial topology (do NOT pick an arbitrary neighbor)
+                    $partialTopology = true;
+                    $l2Chain = [['device_id' => $accessDevId, 'via_port_id' => 0, 'access_port_id' => (int) ($accessEntry['port_id'] ?? 0), 'protocol' => 'fdb']];
                 } else {
-                    // Attach the FDB access port to the first node
                     $l2Chain[0]['access_port_id'] = (int) ($accessEntry['port_id'] ?? 0);
                 }
             }
         } elseif ($targetDevId > 0 && isset($adj[$targetDevId])) {
-            // When the MTR target itself is a managed switch (e.g. switch0-7), trace its LLDP/CDP uplinks directly
             $otherGoals = array_values(array_filter(array_keys($goalDeviceIds), static fn (int $id): bool => $id !== $targetDevId));
-            $l2Chain = self::bfsPath($targetDevId, $otherGoals, $adj, 5);
+            $l2Chain = self::bfsPath($targetDevId, $otherGoals, $adj, $ports, $stpPorts, $fdbDeviceSet, 5);
             if ($l2Chain === []) {
-                $firstEdge = $adj[$targetDevId][0];
-                $l2Chain = [
-                    ['device_id' => $targetDevId, 'via_port_id' => (int) ($firstEdge['local_port_id'] ?? 0), 'protocol' => (string) ($firstEdge['protocol'] ?? 'lldp')],
-                    ['device_id' => (int) $firstEdge['neighbor_id'], 'via_port_id' => (int) ($firstEdge['remote_port_id'] ?? 0), 'protocol' => (string) ($firstEdge['protocol'] ?? 'lldp')],
-                ];
+                $partialTopology = true;
+                $l2Chain = [['device_id' => $targetDevId, 'via_port_id' => 0, 'protocol' => 'lldp']];
             }
         }
 
@@ -557,21 +584,72 @@ final class LanTopologyCorrelator
                 $roleLabel = 'LAN core switch';
             }
 
-            $portId = ((int) ($step['via_port_id'] ?? 0)) ?: ((int) ($step['access_port_id'] ?? 0));
+            // 2.7: Retain BOTH endpoint-facing (access) and upstream-facing (uplink) ports separately
+            $accessPortId = (int) ($step['access_port_id'] ?? 0);
+            $uplinkPortId = (int) ($step['via_port_id'] ?? 0);
+            $portId = $uplinkPortId > 0 ? $uplinkPortId : $accessPortId;
+            $accessPortInfo = $accessPortId > 0 && isset($ports[$accessPortId]) ? $ports[$accessPortId] : null;
             $portInfo = $portId > 0 && isset($ports[$portId]) ? $ports[$portId] : null;
-            $lagInfo = ($portId > 0 && isset($memberToLag[$portId]) && isset($ports[$memberToLag[$portId]]))
-                ? $ports[$memberToLag[$portId]]
-                : null;
 
+            $lagPortId = 0;
+            if ($portId > 0 && isset($memberToLag[$portId])) {
+                $lagPortId = $memberToLag[$portId];
+            } elseif ($portId > 0 && isset($lagToMembers[$portId])) {
+                $lagPortId = $portId;
+            }
+            $lagInfo = $lagPortId > 0 && isset($ports[$lagPortId]) ? $ports[$lagPortId] : null;
+
+            // 2.8: Evaluate aggregate LAG AND every physical LACP member so physical-member errors are never hidden
             $evalPort = $lagInfo ?? $portInfo;
             $errDelta = $evalPort ? ((int) ($evalPort['in_errors_delta'] ?? 0) + (int) ($evalPort['out_errors_delta'] ?? 0)) : 0;
             $discDelta = $evalPort ? ((int) ($evalPort['in_discards_delta'] ?? 0) + (int) ($evalPort['out_discards_delta'] ?? 0)) : 0;
             $portDown = $evalPort && strtolower((string) ($evalPort['ifOperStatus'] ?? 'up')) !== 'up';
+
+            $lacpMembers = [];
+            $degradedMemberNotes = [];
+            $lacpActiveCount = 0;
+            $lacpTotalCount = 0;
+            if ($lagPortId > 0 && isset($lagToMembers[$lagPortId])) {
+                foreach ($lagToMembers[$lagPortId] as $memPid) {
+                    $mp = $ports[$memPid] ?? null;
+                    if ($mp === null) {
+                        continue;
+                    }
+                    $lacpTotalCount++;
+                    $mUp = strtolower((string) ($mp['ifOperStatus'] ?? 'up')) === 'up';
+                    if ($mUp) {
+                        $lacpActiveCount++;
+                    }
+                    $mErr = (int) ($mp['in_errors_delta'] ?? 0) + (int) ($mp['out_errors_delta'] ?? 0);
+                    $mDisc = (int) ($mp['in_discards_delta'] ?? 0) + (int) ($mp['out_discards_delta'] ?? 0);
+                    $errDelta += $mErr;
+                    $discDelta += $mDisc;
+                    $mName = (string) ($mp['ifName'] ?? "port#{$memPid}");
+                    $lacpMembers[] = [
+                        'port_id' => $memPid,
+                        'ifName' => $mName,
+                        'speed' => (int) ($mp['ifSpeed'] ?? 0) > 0 ? self::formatSpeed((int) $mp['ifSpeed']) : '',
+                        'oper_status' => $mUp ? 'up' : 'down',
+                        'errors_delta' => $mErr,
+                        'discards_delta' => $mDisc,
+                    ];
+                    if (! $mUp) {
+                        $degradedMemberNotes[] = "{$mName} down";
+                    } elseif ($mErr > 0 || $mDisc > 0) {
+                        $degradedMemberNotes[] = "{$mName} (+{$mErr} err / +{$mDisc} disc)";
+                    }
+                }
+            }
+
             $alertsCnt = (int) ($activeAlerts[$did] ?? 0);
 
             $details = [];
             if ($lagInfo !== null) {
-                $details[] = $lagInfo['ifName'].($portInfo ? ' ('.$portInfo['ifName'].')' : '');
+                $lagText = $lagInfo['ifName'];
+                if ($lacpTotalCount > 0) {
+                    $lagText .= " ({$lacpActiveCount}/{$lacpTotalCount} up)";
+                }
+                $details[] = $lagText;
             } elseif ($portInfo !== null) {
                 $details[] = $portInfo['ifName'];
             }
@@ -589,6 +667,12 @@ final class LanTopologyCorrelator
                 $badge = 'Link down';
                 $details[] = 'Interface down';
                 $l2Issues[] = "{$roleLabel} ({$devTitle}) interface ".($evalPort['ifName'] ?? '').' is down';
+            } elseif ($degradedMemberNotes !== []) {
+                $nodeStatus = 'degraded';
+                $badge = 'Member degraded';
+                $details[] = 'LACP member: '.implode(', ', $degradedMemberNotes);
+                $ifaceName = $evalPort['ifName'] ?? 'LACP';
+                $l2Issues[] = "{$roleLabel} LACP member fault ({$devTitle} · {$ifaceName}: ".implode(', ', $degradedMemberNotes).')';
             } elseif ($errDelta > 0 || $discDelta > 0) {
                 $nodeStatus = 'degraded';
                 $badge = 'Errors detected';
@@ -619,7 +703,10 @@ final class LanTopologyCorrelator
                 'discovery_protocol' => strtoupper((string) ($step['protocol'] ?? 'LLDP')),
                 'device_id' => $did,
                 'interface' => $evalPort['ifName'] ?? null,
+                'access_interface' => $accessPortInfo['ifName'] ?? null,
+                'uplink_interface' => $uplinkPortId > 0 && isset($ports[$uplinkPortId]) ? $ports[$uplinkPortId]['ifName'] : null,
                 'is_lacp' => $lagInfo !== null,
+                'lacp_members' => $lacpMembers,
                 'errors_delta' => $errDelta,
                 'discards_delta' => $discDelta,
             ];
@@ -710,6 +797,7 @@ final class LanTopologyCorrelator
         return [
             'l2_available' => $l2NodesCount > 0,
             'l2_nodes_count' => $l2NodesCount,
+            'partial_topology' => $partialTopology,
             'vlan' => $vlanNumber,
             'vlan_name' => $vlanName,
             'endpoint_mac' => $endpointMac,
@@ -721,22 +809,37 @@ final class LanTopologyCorrelator
     }
 
     /**
-     * Shortest LLDP/CDP path from start device to any goal device (BFS, max depth).
+     * STP-aware, operational-status-aware, FDB-consistent LLDP/CDP path search
+     * from start device to any goal gateway device (returns [] if no credible path
+     * reaches a goal — never returns an arbitrary unrelated neighbor).
      *
      * @param array<int, int> $goalIds
      * @param array<int, array<int, array<string, mixed>>> $adj
+     * @param array<int, array<string, mixed>> $ports
+     * @param array<int, string> $stpPorts Map of port_id => STP state ('forwarding', 'blocking', 'discarding', etc.)
+     * @param array<int, bool> $fdbDeviceSet Set of device_ids where the endpoint MAC was observed in FDB
      * @return array<int, array<string, mixed>>
      */
-    private static function bfsPath(int $startId, array $goalIds, array $adj, int $maxDepth = 5): array
-    {
+    private static function bfsPath(
+        int $startId,
+        array $goalIds,
+        array $adj,
+        array $ports = [],
+        array $stpPorts = [],
+        array $fdbDeviceSet = [],
+        int $maxDepth = 5
+    ): array {
         $goalSet = array_fill_keys($goalIds, true);
         if (isset($goalSet[$startId])) {
             return [['device_id' => $startId, 'via_port_id' => 0, 'protocol' => 'fdb']];
         }
+        if ($goalSet === []) {
+            return [];
+        }
 
         $queue = [[['device_id' => $startId, 'via_port_id' => 0, 'protocol' => 'fdb']]];
         $visited = [$startId => true];
-        $bestFallback = null;
+        $blockedStates = ['blocking', 'discarding', 'disabled', 'broken'];
 
         while ($queue !== []) {
             $path = array_shift($queue);
@@ -747,11 +850,42 @@ final class LanTopologyCorrelator
                 continue;
             }
 
-            foreach ((array) ($adj[$currId] ?? []) as $edge) {
+            // Order candidate edges: prefer FDB-consistent neighbors first so STP-forwarding transit switches win
+            $edges = (array) ($adj[$currId] ?? []);
+            usort($edges, static function (array $a, array $b) use ($fdbDeviceSet): int {
+                $aFdb = isset($fdbDeviceSet[(int) ($a['neighbor_id'] ?? 0)]) ? 0 : 1;
+                $bFdb = isset($fdbDeviceSet[(int) ($b['neighbor_id'] ?? 0)]) ? 0 : 1;
+
+                return $aFdb <=> $bFdb;
+            });
+
+            foreach ($edges as $edge) {
                 $nextId = (int) $edge['neighbor_id'];
                 if (isset($visited[$nextId])) {
                     continue;
                 }
+
+                // Skip operationally down or STP-blocked links
+                $lp = (int) ($edge['local_port_id'] ?? 0);
+                $rp = (int) ($edge['remote_port_id'] ?? 0);
+                $linkBlocked = false;
+                foreach ([$lp, $rp] as $ep) {
+                    if ($ep <= 0) {
+                        continue;
+                    }
+                    if (isset($ports[$ep]) && strtolower((string) ($ports[$ep]['ifOperStatus'] ?? 'up')) !== 'up') {
+                        $linkBlocked = true;
+                        break;
+                    }
+                    if (isset($stpPorts[$ep]) && in_array(strtolower($stpPorts[$ep]), $blockedStates, true)) {
+                        $linkBlocked = true;
+                        break;
+                    }
+                }
+                if ($linkBlocked) {
+                    continue;
+                }
+
                 $visited[$nextId] = true;
                 $nextPath = $path;
                 $nextPath[] = [
@@ -762,14 +896,11 @@ final class LanTopologyCorrelator
                 if (isset($goalSet[$nextId])) {
                     return $nextPath;
                 }
-                if ($bestFallback === null) {
-                    $bestFallback = $nextPath;
-                }
                 $queue[] = $nextPath;
             }
         }
 
-        return $bestFallback ?? [];
+        return [];
     }
 
     public static function normalizeMac(string $mac): string

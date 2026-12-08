@@ -42,7 +42,9 @@ final class ResponsibilityDetector
             'lan_cidrs' => [],
             'wan_cidrs' => [],
             'lan_groups' => [],
+            'firewall_groups' => [],
             'wan_groups' => [],
+            'device_ownership' => [],
             'wan_handoff_interfaces' => [],
         ];
     }
@@ -245,33 +247,99 @@ final class ResponsibilityDetector
     }
 
     /**
+     * 7-tier ownership classification priority:
+     *   1. Explicit administrator-defined device ownership (`device_ownership`)
+     *   2. LibreNMS device group (`lan_groups`, `firewall_groups`, `wan_groups`)
+     *   3. Nautobot / device role (`access`, `distribution`, `core`, `firewall`, `wan`)
+     *   4. Configured interface ownership (`wan_handoff_interfaces`)
+     *   5. IP prefix classification (`prefix_classification` / `lan_cidrs` / `wan_cidrs`)
+     *   6. Hostname pattern (fallback only)
+     *   7. null (Unknown — never blindly defaulting unidentified L3 nodes to `wan_edge`)
+     *
      * @param array<string, mixed> $node
      * @param array<string, mixed> $cfg
      */
     private static function classifyNodeStage(array $node, array $cfg): ?string
     {
-        $role = strtolower((string) ($node['role'] ?? ''));
+        $validStages = ['access', 'distribution', 'core', 'firewall', 'wan_edge'];
+
+        // 1. Explicit administrator-defined device ownership
+        $ownership = is_array($cfg['device_ownership'] ?? null) ? $cfg['device_ownership'] : [];
+        $devId = isset($node['device_id']) && is_numeric($node['device_id']) ? (string) $node['device_id'] : '';
+        $titleRaw = trim((string) ($node['title'] ?? ''));
+        if ($devId !== '' && isset($ownership[$devId]) && in_array($ownership[$devId], $validStages, true)) {
+            return (string) $ownership[$devId];
+        }
+        if ($titleRaw !== '' && isset($ownership[$titleRaw]) && in_array($ownership[$titleRaw], $validStages, true)) {
+            return (string) $ownership[$titleRaw];
+        }
+
+        // 2. LibreNMS device group membership
+        $devGroups = array_map(static fn ($g): string => strtolower(trim((string) $g)), (array) ($node['device_groups'] ?? []));
+        if ($devGroups !== []) {
+            if (self::intersectsGroups($devGroups, (array) ($cfg['firewall_groups'] ?? []))) {
+                return 'firewall';
+            }
+            if (self::intersectsGroups($devGroups, (array) ($cfg['wan_groups'] ?? []))) {
+                return 'wan_edge';
+            }
+            if (self::intersectsGroups($devGroups, (array) ($cfg['lan_groups'] ?? []))) {
+                $role = strtolower((string) ($node['role'] ?? ''));
+
+                return in_array($role, ['access', 'distribution', 'core'], true) ? $role : 'core';
+            }
+        }
+
+        // 3. Nautobot / device role
+        $role = strtolower((string) ($node['nautobot_role'] ?? ($node['role'] ?? '')));
         if (in_array($role, ['access', 'distribution', 'core'], true)) {
             return $role;
         }
-        $text = strtolower((string) ($node['title'] ?? '').' '.(string) ($node['subtitle'] ?? ''));
-        $ip = (string) ($node['ip'] ?? '');
-        $iface = strtolower((string) ($node['interface'] ?? ''));
-
-        if ($role === 'firewall' || self::matchesAnyPattern($text, (array) $cfg['firewall_host_patterns'])) {
+        if ($role === 'firewall') {
             return 'firewall';
         }
-        if ($iface !== '' && self::matchesAnyPattern($iface, (array) $cfg['wan_handoff_interfaces'])) {
+        if ($role === 'wan' || $role === 'wan_edge') {
             return 'wan_edge';
         }
-        if ($role === 'wan' || self::matchesAnyPattern($text, (array) $cfg['wan_host_patterns']) || self::ipInCidrs($ip, (array) $cfg['wan_cidrs'])) {
+
+        // 4. Configured handoff interface ownership
+        $iface = strtolower((string) ($node['uplink_interface'] ?? ($node['interface'] ?? '')));
+        if ($iface !== '' && self::matchesAnyPattern($iface, (array) ($cfg['wan_handoff_interfaces'] ?? []))) {
             return 'wan_edge';
         }
-        if (self::matchesAnyPattern($text, (array) $cfg['lan_host_patterns']) || self::ipInCidrs($ip, (array) $cfg['lan_cidrs'])) {
+
+        // 5. IP prefix classification (Nautobot/custom prefix_classification or configured CIDRs)
+        $pfxLabel = strtolower(trim((string) ($node['prefix_classification'] ?? '')));
+        $ip = (string) ($node['ip'] ?? '');
+        if ($pfxLabel !== '') {
+            if (str_contains($pfxLabel, 'wan') || str_contains($pfxLabel, 'transit')) {
+                return 'wan_edge';
+            }
+            if (str_contains($pfxLabel, 'lan') || str_contains($pfxLabel, 'ot') || str_contains($pfxLabel, 'datacenter') || str_contains($pfxLabel, 'management')) {
+                return 'core';
+            }
+        }
+        if (self::ipInCidrs($ip, (array) ($cfg['wan_cidrs'] ?? []))) {
+            return 'wan_edge';
+        }
+        if (self::ipInCidrs($ip, (array) ($cfg['lan_cidrs'] ?? []))) {
             return 'core';
         }
 
-        return ($node['layer'] ?? '') === 'L3' ? 'wan_edge' : null;
+        // 6. Hostname pattern (fallback only)
+        $text = strtolower($titleRaw.' '.(string) ($node['subtitle'] ?? ''));
+        if (self::matchesAnyPattern($text, (array) ($cfg['firewall_host_patterns'] ?? []))) {
+            return 'firewall';
+        }
+        if (self::matchesAnyPattern($text, (array) ($cfg['wan_host_patterns'] ?? []))) {
+            return 'wan_edge';
+        }
+        if (self::matchesAnyPattern($text, (array) ($cfg['lan_host_patterns'] ?? []))) {
+            return 'core';
+        }
+
+        // 7. Unknown (never blindly assign unidentified L3 nodes to wan_edge)
+        return null;
     }
 
     /**
@@ -280,25 +348,33 @@ final class ResponsibilityDetector
      */
     private static function classifyHopStage(array $hop, array $cfg): ?string
     {
-        $text = strtolower(
-            (string) ($hop['librenms_hostname'] ?? '').' '.
-            (string) ($hop['host'] ?? '').' '.
-            (string) ($hop['owner_label'] ?? '')
-        );
-        $ip = (string) ($hop['ip'] ?? '');
-        $kind = strtolower((string) ($hop['kind'] ?? ''));
+        return self::classifyNodeStage([
+            'device_id' => $hop['librenms_device_id'] ?? null,
+            'title' => (string) ($hop['librenms_hostname'] ?? ($hop['host'] ?? '')),
+            'subtitle' => (string) ($hop['owner_label'] ?? ''),
+            'ip' => (string) ($hop['ip'] ?? ''),
+            'interface' => (string) ($hop['librenms_interface'] ?? ''),
+            'device_groups' => (array) ($hop['device_groups'] ?? []),
+            'nautobot_role' => (string) ($hop['nautobot_role'] ?? ''),
+            'prefix_classification' => (string) ($hop['prefix_classification'] ?? ''),
+            'role' => strtolower((string) ($hop['kind'] ?? '')) === 'isp' ? 'wan' : '',
+        ], $cfg);
+    }
 
-        if (self::matchesAnyPattern($text, (array) $cfg['firewall_host_patterns'])) {
-            return 'firewall';
-        }
-        if ($kind === 'isp' || self::matchesAnyPattern($text, (array) $cfg['wan_host_patterns']) || self::ipInCidrs($ip, (array) $cfg['wan_cidrs'])) {
-            return 'wan_edge';
-        }
-        if ($kind === 'internal' || self::matchesAnyPattern($text, (array) $cfg['lan_host_patterns']) || self::ipInCidrs($ip, (array) $cfg['lan_cidrs'])) {
-            return 'core';
+    /**
+     * @param array<int, string> $deviceGroupsLower
+     * @param array<int, mixed> $configuredGroups
+     */
+    private static function intersectsGroups(array $deviceGroupsLower, array $configuredGroups): bool
+    {
+        foreach ($configuredGroups as $cg) {
+            $needle = strtolower(trim((string) $cg));
+            if ($needle !== '' && in_array($needle, $deviceGroupsLower, true)) {
+                return true;
+            }
         }
 
-        return null;
+        return false;
     }
 
     /**

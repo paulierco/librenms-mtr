@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.8.0 — STP-Aware L2 Path Selection, Per-Member LACP Health & 7-Tier Ownership Priority
+- **2.6 (P1) — STP-Aware & FDB-Consistent L2 Path Selection (`LanTopologyCorrelator`):** Queries `ports_stp` forwarding states, skips operationally down or STP-blocked/discarding links in redundant topologies, prefers FDB-consistent transit switches, and returns `partial_topology: true` instead of selecting an arbitrary neighboring switch when no credible path reaches the gateway.
+- **2.7 (P1) — Dual Endpoint & Uplink Port Tracking (`LanTopologyCorrelator`):** Retains both `access_interface` (endpoint-facing) and `uplink_interface` (upstream-facing) separately on Layer 2 nodes.
+- **2.8 (P1) — Per-Member Physical LACP Evaluation (`LanTopologyCorrelator`):** Evaluates both the aggregate LAG interface AND every physical LACP member in `ports_stack` for down links and error/discard deltas, surfacing `Member degraded` and full `lacp_members` breakdown so physical-member faults (e.g. `1/1/50` CRC errors) are never hidden behind an `UP` aggregate `LACP 10`.
+- **2.9 (P1) — 7-Tier Ownership Priority (`ResponsibilityDetector`):** Enforces explicit precedence: (1) Admin `device_ownership`, (2) LibreNMS `lan_groups`/`firewall_groups`/`wan_groups`, (3) Nautobot/device role, (4) Configured handoff interfaces, (5) IP prefix classification/CIDRs, (6) Hostname pattern fallback, (7) Unknown (`null` — never blindly defaulting unidentified L3 nodes to `wan_edge`).
+
 ## 4.7.0 — Diagnostic Accuracy & Source-Code Audit Fixes (P0/P1)
 - **Canonical ICMP Rate-Limiting Classification (`LossClassification` — P0):** Introduced shared `LossClassification` enum + `isBenignRateLimit()` / `isForwardingLoss()` helpers consumed by `MtrRunner`, `LossAnalyzer`, `LanTopologyCorrelator`, and `ResponsibilityDetector`. Fixes the mismatch where `rate_limited` / `icmp_response_loss` hops could be misclassified as firewall or LAN degradation.
 - **Explicit Unknown vs. Healthy Telemetry States (`ResponsibilityDetector` — P0):** Missing/unobserved LAN or destination telemetry now defaults to `unknown` (never `healthy`). When destination is unreachable but zero LAN/site boundary stages were observed, returns **`Insufficient evidence`** (`evidence_sufficient: false`) instead of blindly escalating to the WAN team.
