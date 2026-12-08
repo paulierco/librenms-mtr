@@ -722,6 +722,7 @@ final class SnapshotStore
             'path_changes' => $pathChanges,
             'path_change_events' => array_reverse($pathChangeEvents),
             'ecmp_hops' => $ecmpHops,
+            'multi_vantage_correlation' => MtrRunner::correlateMultiVantage($vantageTraces),
         ];
     }
 

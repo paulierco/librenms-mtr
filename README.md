@@ -12,7 +12,7 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 - **Interactive Hop Path Card & Inspector:** Color-coded hop strip (`LibreNMS Device`, `Internal / Private`, `ISP / Transit`, `Loss / Spike`) with clickable **Hop Inspector** showing Best/Avg/Worst/Jitter and direct **Open Device** / **MTR Tab** links.
 - **BGP Peer Quick-Targets & Protocol/MTU/QoS Controls:** Auto-populates the device management IP and BGP peers (`bgpPeers`), with selectors for **ICMP / TCP (custom port) / UDP**, packet cycles (`5–50`), **Packet Size (`64B / 1400B / 1472B`)** for WAN/VPN MTU diagnostics, **IPv4 / IPv6** forcing, **DSCP / QoS Class (`-Q`: BE, EF Voice, AF41 Video, AF21 Critical, CS1 Bulk)**, and a one-click **Side-by-Side QoS Matrix (`BE vs EF vs AF41`)** to catch QoS path divergence or drops.
 - **LibreNMS & ASN Hop Enrichment:** Matches hop IPs against LibreNMS `devices`, `ipv4_addresses`, and `ipv6_addresses` (clickable internal links), classifies RFC1918/CGNAT/ULA ranges, and enriches public ISP hops via cached Team Cymru ASN lookups.
-- **Real Loss vs. ICMP Rate-Limiting Detection:** Automatically distinguishes benign intermediate router ICMP TTL-exceeded rate limiting (`0%` target loss) from real propagating packet loss, pinning the exact origin hop (`loss_origin`).
+- **Accurate Forwarding vs. ICMP Loss Analysis & Multi-Probe Correlation:** Separates forwarding-plane loss from ICMP control-plane rate-limiting (including mixed hops like `10% Fwd + 50% ICMP`), verifies explicit destination reachability (`Reached` / `Destination Filtered` / `Incomplete Max TTL` / `Unreachable`), scores attribution confidence (`0–100%` with `< 10 pkts` low-sample guard), flags volatile hops, supports repeat-confirmation tests, and cross-correlates faults across multiple probes.
 - **Four Built-In Zero-CDN SVG Visualizations:**
   1. **Per-Hop Latency Range (`Best — ● Avg — Worst`)** whisker chart with click-to-inspect.
   2. **Historical RTT & Packet Loss Trend** (Smokeping-style shaded Worst band + clickable snapshot points, filtered per location).
@@ -69,7 +69,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 2.4.0
+./lnms plugin:add community/librenms-mtr 2.5.0
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```

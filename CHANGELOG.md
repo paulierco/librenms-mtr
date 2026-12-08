@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0 — Accurate Packet-Loss Analysis, Confidence Scores, Destination Verification & Multi-Probe Correlation
+- **Forwarding Loss vs. ICMP Control-Plane Loss Separation:** Upgraded `MtrRunner::analyzeHops()` to compute downstream minimum loss per hop and separate pure `icmp_response_loss`, `mixed_forwarding_and_icmp_loss` (e.g., 60% intermediate loss with 10% destination loss → `10% Fwd + 50% ICMP`), and `suspected_forwarding_loss_origin` — never claiming definitive causality.
+- **Explicit Destination Reachability & Incomplete Path Detection:** Verifies whether the requested destination was actually reached, distinguishing `reached`, `destination_filtered` (host/firewall dropping ICMP while penultimate hop is clean), `incomplete_max_ttl` (max TTL hit without reaching target), and `unreachable`.
+- **Confidence Scores, Minimum Packet Count & Volatility:** Computes a calibrated `0–100%` confidence score (`high / medium / low`), flags `low_sample_warning` when `< 10` packets are sent (capping confidence), detects volatile/inconsistent hop responses (`Volatile` badge), and supports `confirm_repeat` repeat-confirmation tests.
+- **Multi-Probe Cross-Comparison (`correlateMultiVantage`):** Correlates latest traces across all pollers to surface **Corroborated Shared Fault** vs. **Localized Probe Issue** pills right in the Device `MTR` tab and External Target workspace.
+
 ## 2.4.0 — Asynchronous Job Queue, Concurrency Control & Outage Storm Backpressure
 - **Asynchronous Job Queue (`MtrJobQueue`):** Optional background execution (`queue_mode = async`) supporting both a zero-Redis **Database Queue** (`mtr_jobs` on MySQL/SQLite/JSON) and optional **Redis Queue** (`RunMtrJob` on `mtr-critical`, `mtr-default`, `mtr-low`).
 - **Concurrency, Priority & Deduplication:** Enforces **Max Concurrent Jobs per Probe**, priority ordering (`critical` > `high` > `normal` > `low`), automatic deduplication of identical active requests (`dedupe_key`), exponential-backoff automatic retries, and job cancellation.

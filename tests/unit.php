@@ -430,4 +430,50 @@ ok($willRetry === true && $afterRetry['status'] === 'queued', 're-queues failed 
 $cancelled = $jq->cancel((int) $jLow['job']['id']);
 ok($cancelled === true && $jq->find((int) $jLow['job']['id'])['status'] === 'cancelled', 'cancels queued/running jobs cleanly');
 
+// 29. Packet-Loss Analysis Accuracy: Mixed Fwd+ICMP, Confidence Scores, Min Packets, Dest Filtering, Incomplete Path & Multi-Probe Correlation
+$mixedScenario = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'lan-gw', 'ip' => '10.0.0.1', 'loss' => 0.0, 'snt' => 20, 'last' => 0.5, 'avg' => 0.5, 'best' => 0.4, 'wrst' => 0.8, 'stdev' => 0.1, 'is_timeout' => false],
+    ['hop' => 2, 'host' => 'wan-fw', 'ip' => '10.0.0.2', 'loss' => 10.0, 'snt' => 20, 'last' => 2.0, 'avg' => 2.0, 'best' => 1.8, 'wrst' => 2.5, 'stdev' => 0.2, 'is_timeout' => false],
+    ['hop' => 3, 'host' => 'isp-a', 'ip' => '4.69.1.1', 'loss' => 60.0, 'snt' => 20, 'last' => 12.0, 'avg' => 12.0, 'best' => 11.0, 'wrst' => 14.0, 'stdev' => 0.8, 'is_timeout' => false],
+    ['hop' => 4, 'host' => 'isp-b', 'ip' => '4.69.1.2', 'loss' => 10.0, 'snt' => 20, 'last' => 18.0, 'avg' => 18.0, 'best' => 17.0, 'wrst' => 19.0, 'stdev' => 0.5, 'is_timeout' => false],
+    ['hop' => 5, 'host' => 'dest', 'ip' => '8.8.8.8', 'loss' => 10.0, 'snt' => 20, 'last' => 20.0, 'avg' => 20.0, 'best' => 19.0, 'wrst' => 21.0, 'stdev' => 0.4, 'is_timeout' => false],
+], null, null, '8.8.8.8', 30);
+ok($mixedScenario['hops'][1]['loss_type'] === 'suspected_forwarding_loss_origin', 'identifies Hop 2 as suspected forwarding-loss origin');
+ok($mixedScenario['hops'][2]['loss_type'] === 'mixed_forwarding_and_icmp_loss' && $mixedScenario['hops'][2]['forwarding_loss_pct'] === 10.0 && $mixedScenario['hops'][2]['icmp_excess_loss_pct'] === 50.0, 'separates 10% forwarding loss from 50% ICMP control-plane loss on Hop 3');
+ok($mixedScenario['summary']['destination_reached'] === true && $mixedScenario['summary']['confidence_score'] >= 70 && str_contains(strtolower($mixedScenario['summary']['anomaly_reason']), 'suspected'), 'provides calibrated confidence score and suspected-origin wording');
+
+// Low sample (<10 packets) caps confidence
+$lowSample = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'gw', 'ip' => '10.0.0.1', 'loss' => 20.0, 'snt' => 5, 'last' => 5.0, 'avg' => 5.0, 'best' => 4.0, 'wrst' => 6.0, 'stdev' => 0.5, 'is_timeout' => false],
+], null, null, '10.0.0.1', 30);
+ok($lowSample['summary']['low_sample_warning'] === true && $lowSample['summary']['confidence_level'] === 'low', 'flags low sample warning and caps confidence when packets < 10');
+
+// Destination filtering vs actual unreachability
+$destFiltered = MtrRunner::analyzeHops([
+    ['hop' => 1, 'host' => 'gw', 'ip' => '10.0.0.1', 'loss' => 0.0, 'snt' => 20, 'last' => 1.0, 'avg' => 1.0, 'best' => 0.9, 'wrst' => 1.2, 'stdev' => 0.1, 'is_timeout' => false],
+    ['hop' => 2, 'host' => '???', 'ip' => '', 'loss' => 100.0, 'snt' => 20, 'last' => 0.0, 'avg' => 0.0, 'best' => 0.0, 'wrst' => 0.0, 'stdev' => 0.0, 'is_timeout' => true],
+], null, null, '10.0.0.99', 30);
+ok($destFiltered['summary']['path_completion'] === 'destination_filtered' && $destFiltered['summary']['status'] === 'warning', 'classifies single trailing timeout after healthy penultimate hop as destination_filtered');
+
+// Incomplete path (max TTL reached without reaching target)
+$maxTtlHops = [];
+for ($i = 1; $i <= 5; $i++) {
+    $maxTtlHops[] = ['hop' => $i, 'host' => "r{$i}", 'ip' => "10.0.0.{$i}", 'loss' => 0.0, 'snt' => 20, 'last' => (float) $i, 'avg' => (float) $i, 'best' => (float) $i, 'wrst' => (float) $i, 'stdev' => 0.1, 'is_timeout' => false];
+}
+$incomplete = MtrRunner::analyzeHops($maxTtlHops, null, null, '8.8.8.8', 5);
+ok($incomplete['summary']['path_completion'] === 'incomplete_max_ttl' && $incomplete['summary']['destination_reached'] === false, 'detects incomplete path when max TTL is reached without reaching target');
+
+// Multi-probe correlation
+$corrShared = MtrRunner::correlateMultiVantage([
+    ['vantage_id' => 'local', 'vantage_name' => 'Local', 'status' => 'degraded', 'end_to_end_loss' => 10.0, 'hops' => [['ip' => '4.69.1.1', 'loss_classification' => 'loss_origin']]],
+    ['vantage_id' => 'poller2', 'vantage_name' => 'Poller2', 'status' => 'degraded', 'end_to_end_loss' => 12.0, 'hops' => [['ip' => '4.69.1.1', 'loss_classification' => 'loss_origin']]],
+]);
+ok($corrShared['classification'] === 'corroborated_shared_fault' && $corrShared['shared_fault_ip'] === '4.69.1.1', 'corroborates shared fault hop across multiple probes');
+
+$corrLocal = MtrRunner::correlateMultiVantage([
+    ['vantage_id' => 'local', 'vantage_name' => 'Local', 'status' => 'degraded', 'end_to_end_loss' => 10.0, 'hops' => []],
+    ['vantage_id' => 'poller2', 'vantage_name' => 'Poller2', 'status' => 'healthy', 'end_to_end_loss' => 0.0, 'hops' => []],
+]);
+ok($corrLocal['classification'] === 'localized_probe_issue', 'identifies localized single-probe fault when other probes are healthy');
+
 echo "\nAll {$passed} unit assertions passed.\n";

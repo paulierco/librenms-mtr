@@ -253,6 +253,7 @@
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <strong style="font-size: 13px;">Hop-by-Hop Path &amp; Latency Delta</strong>
                 <span id="mtr-status-pill" class="mtr-badge mtr-badge-ok"></span>
+                <span id="mtr-corr-pill" class="mtr-badge mtr-badge-private" style="display: none;"></span>
             </div>
             <div class="mtr-legend">
                 <span><span class="mtr-dot" style="background: #337ab7;"></span>LibreNMS Device</span>
@@ -671,10 +672,19 @@
             if (h.device_id) {
                 ownerHtml = '<a href="/device/' + esc(h.device_id) + '">' + ownerHtml + '</a>';
             }
-            if (h.loss_classification === 'rate_limited') {
-                ownerHtml += ' <span class="mtr-badge mtr-badge-rl" title="ICMP TTL-exceeded rate-limited on intermediate router; downstream hops unaffected">ICMP Rate-Limited</span>';
+            if (h.loss_type === 'mixed_forwarding_and_icmp_loss') {
+                ownerHtml += ' <span class="mtr-badge mtr-badge-warn" title="Mixed loss: ~' + Number(h.forwarding_loss_pct || 0).toFixed(1) + '% forwarding loss + ~' + Number(h.icmp_excess_loss_pct || 0).toFixed(1) + '% ICMP control-plane rate-limiting">Mixed (' + Number(h.forwarding_loss_pct || 0).toFixed(0) + '% Fwd + ' + Number(h.icmp_excess_loss_pct || 0).toFixed(0) + '% ICMP)</span>';
+            } else if (h.loss_type === 'destination_filtered') {
+                ownerHtml += ' <span class="mtr-badge mtr-badge-warn" title="Destination did not reply to probe while penultimate hop responded cleanly (likely ICMP/firewall filtering)">Dest Filtered</span>';
+            } else if (h.loss_type === 'incomplete_path') {
+                ownerHtml += ' <span class="mtr-badge mtr-badge-warn" title="Trace reached max TTL without reaching requested destination">Incomplete (Max TTL)</span>';
+            } else if (h.loss_classification === 'rate_limited') {
+                ownerHtml += ' <span class="mtr-badge mtr-badge-rl" title="ICMP TTL-exceeded response loss on intermediate router; downstream hops unaffected">ICMP Response Loss</span>';
             } else if (h.loss_classification === 'loss_origin') {
-                ownerHtml += ' <span class="mtr-badge mtr-badge-loss">Loss Origin</span>';
+                ownerHtml += ' <span class="mtr-badge mtr-badge-loss" title="Suspected forwarding-plane loss origin">Suspected Fwd Origin</span>';
+            }
+            if (h.inconsistent_response) {
+                ownerHtml += ' <span class="mtr-badge mtr-badge-rl" title="High jitter or transient spike detected on this hop">Volatile</span>';
             }
             const ecmpInfo = currentEcmpByHop[Number(h.hop)];
             if (ecmpInfo && ecmpInfo.path_count >= 2) {
@@ -894,6 +904,17 @@
                     ecmpBadge.title = a.ecmp_hops.map(e => 'Hop #' + e.hop + ' (' + e.path_count + ' paths: ' + (e.ips || []).join(', ') + ')').join('\n');
                 } else {
                     ecmpBadge.style.display = 'none';
+                }
+            }
+            const corrPill = document.getElementById('mtr-corr-pill');
+            if (corrPill) {
+                const corr = a.multi_vantage_correlation;
+                if (corr && corr.summary && corr.classification !== 'single_probe' && corr.classification !== 'all_healthy') {
+                    corrPill.style.display = 'inline-block';
+                    corrPill.textContent = corr.summary;
+                    corrPill.className = 'mtr-badge ' + (corr.classification === 'corroborated_shared_fault' ? 'mtr-badge-err' : 'mtr-badge-warn');
+                } else {
+                    corrPill.style.display = 'none';
                 }
             }
             renderCombinedTopology(a.vantage_traces || []);

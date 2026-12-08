@@ -105,7 +105,29 @@ final class MtrRunner
         $parsed = self::parseMtrJson($rawJson);
         $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
         $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
-        $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct);
+        $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops);
+
+        // Optional repeat confirmation test when initial trace shows degradation/warning
+        if (! empty($options['confirm_repeat']) && ($analysis['summary']['status'] ?? 'healthy') !== 'healthy') {
+            $confirmOpts = array_merge($options, ['confirm_repeat' => false, 'count' => min($count, 10)]);
+            try {
+                $second = $this->run($validatedTarget, $confirmOpts);
+                $secondStatus = (string) ($second['summary']['status'] ?? 'healthy');
+                if ($secondStatus === 'healthy') {
+                    $analysis['summary']['confirmation'] = 'transient_cleared';
+                    $analysis['summary']['confidence_score'] = max(20, ((int) ($analysis['summary']['confidence_score'] ?? 50)) - 25);
+                    $analysis['summary']['confidence_level'] = 'low';
+                    $analysis['summary']['anomaly_reason'] .= ' (Transient: cleared on repeat confirmation trace.)';
+                } else {
+                    $analysis['summary']['confirmation'] = 'confirmed_persistent';
+                    $analysis['summary']['confidence_score'] = min(98, ((int) ($analysis['summary']['confidence_score'] ?? 50)) + 15);
+                    $analysis['summary']['confidence_level'] = $analysis['summary']['confidence_score'] >= 75 ? 'high' : 'medium';
+                    $analysis['summary']['anomaly_reason'] .= ' (Confirmed persistent on repeat trace.)';
+                }
+            } catch (Throwable) {
+                $analysis['summary']['confirmation'] = 'unconfirmed';
+            }
+        }
 
         return [
             'ok' => true,
@@ -265,7 +287,7 @@ final class MtrRunner
                     $parsed = self::parseMtrJson((string) $resp);
                     $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
                     $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
-                    $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct);
+                    $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops);
                     $results[$vid] = [
                         'ok' => true,
                         'target' => $validatedTarget,
@@ -496,8 +518,13 @@ final class MtrRunner
      * @param array<int, array<string, mixed>> $hops
      * @return array{hops: array<int, array<string, mixed>>, summary: array<string, mixed>}
      */
-    public static function analyzeHops(array $hops, ?float $warnRttMs = null, ?float $degradedLossPct = null): array
-    {
+    public static function analyzeHops(
+        array $hops,
+        ?float $warnRttMs = null,
+        ?float $degradedLossPct = null,
+        ?string $requestedTarget = null,
+        int $maxHops = 30
+    ): array {
         $count = count($hops);
         if ($count === 0) {
             return [
@@ -509,6 +536,12 @@ final class MtrRunner
                     'worst_rtt' => 0.0,
                     'jitter' => 0.0,
                     'status' => 'unreachable',
+                    'path_completion' => 'unreachable',
+                    'destination_reached' => false,
+                    'confidence_score' => 25,
+                    'confidence_level' => 'low',
+                    'low_sample_warning' => true,
+                    'inconsistent_hops' => 0,
                     'anomaly_hop' => null,
                     'anomaly_reason' => 'No hops returned by MTR.',
                 ],
@@ -517,12 +550,60 @@ final class MtrRunner
 
         $targetHop = $hops[$count - 1];
         $targetLoss = (float) ($targetHop['loss'] ?? 0.0);
+        $targetSnt = (int) ($targetHop['snt'] ?? 0);
 
-        // Identify the earliest hop where propagating loss begins (when target actually sees loss).
+        // 1. Verify whether the requested destination was actually reached vs incomplete path / destination filtering
+        $destReached = ! empty($targetHop) && empty($targetHop['is_timeout']) && $targetLoss < 100.0;
+        if ($destReached && $requestedTarget !== null && trim($requestedTarget) !== '') {
+            $reqClean = strtolower(trim($requestedTarget));
+            $lastIp = strtolower(trim((string) ($targetHop['ip'] ?? '')));
+            $lastHost = strtolower(trim((string) ($targetHop['host'] ?? '')));
+            if (filter_var($reqClean, FILTER_VALIDATE_IP) !== false) {
+                $destReached = ($lastIp === $reqClean || $lastHost === $reqClean);
+            } else {
+                // Hostname target: if we hit maxHops and neither host nor ip matches, treat as incomplete TTL limit
+                if ($count >= $maxHops && $lastHost !== $reqClean && $lastIp !== $reqClean) {
+                    $destReached = false;
+                }
+            }
+        }
+
+        $trailingTimeouts = 0;
+        for ($i = $count - 1; $i >= 0; $i--) {
+            if (! empty($hops[$i]['is_timeout']) || (float) ($hops[$i]['loss'] ?? 0.0) >= 100.0) {
+                $trailingTimeouts++;
+            } else {
+                break;
+            }
+        }
+
+        $pathCompletion = 'reached';
+        if (! $destReached) {
+            if ($count >= $maxHops) {
+                $pathCompletion = 'incomplete_max_ttl';
+            } elseif ($trailingTimeouts === 1 && $count >= 2 && (float) ($hops[$count - 2]['loss'] ?? 100.0) < 100.0) {
+                $pathCompletion = 'destination_filtered';
+            } else {
+                $pathCompletion = 'unreachable';
+            }
+        }
+
+        // 2. Compute downstream minimum loss for every hop to separate forwarding loss vs ICMP control-plane loss
+        $downstreamMinLoss = array_fill(0, $count, $targetLoss);
+        $runningMin = $targetLoss;
+        for ($i = $count - 1; $i >= 0; $i--) {
+            $hl = (float) ($hops[$i]['loss'] ?? 0.0);
+            if (empty($hops[$i]['is_timeout'])) {
+                $runningMin = min($runningMin, $hl);
+            }
+            $downstreamMinLoss[$i] = $runningMin;
+        }
+
+        // 3. Identify earliest suspected forwarding-plane loss origin (contiguous >= 1% loss propagating to destination)
         $firstRealLossHop = null;
-        if ($targetLoss >= 1.0) {
+        if ($targetLoss >= 1.0 && $pathCompletion !== 'destination_filtered') {
             for ($i = $count - 1; $i >= 0; $i--) {
-                $hopLoss = (float) $hops[$i]['loss'];
+                $hopLoss = (float) ($hops[$i]['loss'] ?? 0.0);
                 if ($hopLoss >= 1.0) {
                     $firstRealLossHop = (int) $hops[$i]['hop'];
                 } else {
@@ -533,23 +614,62 @@ final class MtrRunner
 
         $maxDeltaHop = null;
         $maxDeltaMs = 0.0;
+        $inconsistentHops = 0;
+        $mixedIcmpFound = false;
 
         foreach ($hops as $idx => &$hop) {
             $hopNum = (int) $hop['hop'];
-            $hopLoss = (float) $hop['loss'];
+            $hopLoss = (float) ($hop['loss'] ?? 0.0);
             $delta = (float) ($hop['delta_ms'] ?? 0.0);
+            $avg = (float) ($hop['avg'] ?? 0.0);
+            $wrst = (float) ($hop['wrst'] ?? 0.0);
+            $stdev = (float) ($hop['stdev'] ?? 0.0);
+            $dsMin = $downstreamMinLoss[$idx];
+
+            // Detect temporary/inconsistent hop response (high jitter or extreme worst-case spike)
+            $inconsistent = (! $hop['is_timeout'] && $avg > 0 && ($wrst > max(30.0, $avg * 3.0) || $stdev > max(15.0, $avg * 0.5)));
+            $hop['inconsistent_response'] = $inconsistent;
+            if ($inconsistent) {
+                $inconsistentHops++;
+            }
+
+            $hop['forwarding_loss_pct'] = 0.0;
+            $hop['icmp_excess_loss_pct'] = 0.0;
 
             if ($hop['is_timeout']) {
-                $hop['loss_classification'] = ($idx === $count - 1) ? 'target_unreachable' : 'timeout';
+                if ($idx === $count - 1 && $pathCompletion === 'destination_filtered') {
+                    $hop['loss_classification'] = 'destination_filtered';
+                    $hop['loss_type'] = 'destination_filtered';
+                } elseif ($idx === $count - 1 && $pathCompletion === 'incomplete_max_ttl') {
+                    $hop['loss_classification'] = 'incomplete_path';
+                    $hop['loss_type'] = 'incomplete_path';
+                } else {
+                    $hop['loss_classification'] = ($idx === $count - 1) ? 'target_unreachable' : 'timeout';
+                    $hop['loss_type'] = ($idx === $count - 1) ? 'unreachable' : 'timeout';
+                }
             } elseif ($hopLoss >= 1.0) {
                 if ($firstRealLossHop !== null && $hopNum >= $firstRealLossHop) {
                     $hop['loss_classification'] = ($hopNum === $firstRealLossHop) ? 'loss_origin' : 'loss_propagated';
+                    $hop['forwarding_loss_pct'] = round($dsMin, 1);
+                    if ($idx < $count - 1 && ($hopLoss - $dsMin) >= 10.0) {
+                        // Classic mixed case: e.g. Hop 3 has 60% loss while downstream Hop 4 & Dest have 10% loss
+                        $hop['loss_type'] = 'mixed_forwarding_and_icmp_loss';
+                        $hop['icmp_excess_loss_pct'] = round($hopLoss - $dsMin, 1);
+                        $mixedIcmpFound = true;
+                    } else {
+                        $hop['loss_type'] = ($hopNum === $firstRealLossHop)
+                            ? 'suspected_forwarding_loss_origin'
+                            : 'forwarding_loss_propagated';
+                    }
                 } else {
                     // Intermediate hop dropped ICMP TTL-exceeded, but downstream hops & target saw 0% loss.
                     $hop['loss_classification'] = 'rate_limited';
+                    $hop['loss_type'] = 'icmp_response_loss';
+                    $hop['icmp_excess_loss_pct'] = round($hopLoss, 1);
                 }
             } else {
                 $hop['loss_classification'] = 'none';
+                $hop['loss_type'] = 'none';
             }
 
             if (! $hop['is_timeout'] && $delta > $maxDeltaMs) {
@@ -562,30 +682,52 @@ final class MtrRunner
         }
         unset($hop);
 
+        // 4. Calibrate confidence score (0-100) based on packet count, consistency, and destination verification
+        $lowSampleWarning = ($targetSnt > 0 && $targetSnt < 10);
+        $confidence = $targetSnt >= 30 ? 40 : ($targetSnt >= 20 ? 32 : ($targetSnt >= 10 ? 24 : 12));
+        $confidence += $destReached ? 25 : 8;
+        $confidence += $mixedIcmpFound ? 15 : 22;
+        $confidence += $inconsistentHops === 0 ? 13 : max(0, 13 - ($inconsistentHops * 5));
+        if ($lowSampleWarning) {
+            $confidence = min($confidence, 45);
+        }
+        $confidence = max(15, min(95, $confidence));
+        $confidenceLevel = $confidence >= 75 ? 'high' : ($confidence >= 50 ? 'medium' : 'low');
+
+        // 5. Determine overall status & carefully worded diagnosis (suspected origin, never absolute causality)
         $status = 'healthy';
         $anomalyHop = null;
         $anomalyReason = 'Path healthy with 0% end-to-end packet loss.';
         $lossDegraded = ($degradedLossPct !== null && $degradedLossPct > 0) ? $degradedLossPct : 5.0;
         $targetAvg = (float) ($targetHop['avg'] ?? 0.0);
+        $confSuffix = sprintf(' (Confidence: %d%% %s%s)', $confidence, ucfirst($confidenceLevel), $lowSampleWarning ? ', low sample <10 pkts' : '');
 
-        if ($targetLoss >= 100.0) {
+        if ($pathCompletion === 'incomplete_max_ttl') {
+            $status = 'degraded';
+            $anomalyHop = $firstRealLossHop;
+            $anomalyReason = "Incomplete path: reached max TTL ({$maxHops} hops) without reaching requested destination.{$confSuffix}";
+        } elseif ($pathCompletion === 'destination_filtered') {
+            $status = 'warning';
+            $anomalyHop = (int) $targetHop['hop'];
+            $anomalyReason = "Destination did not reply to probe (likely ICMP/firewall filtering; penultimate hop responded cleanly).{$confSuffix}";
+        } elseif ($targetLoss >= 100.0) {
             $status = 'unreachable';
             $anomalyHop = $firstRealLossHop;
             $anomalyReason = $firstRealLossHop !== null
-                ? "Target unreachable (100% loss starting at Hop #{$firstRealLossHop})."
-                : 'Target unreachable (100% packet loss).';
+                ? "Target unreachable (100% loss; suspected failure near Hop #{$firstRealLossHop}).{$confSuffix}"
+                : "Target unreachable (100% packet loss).{$confSuffix}";
         } elseif ($targetLoss >= $lossDegraded) {
             $status = 'degraded';
             $anomalyHop = $firstRealLossHop;
             $anomalyReason = $firstRealLossHop !== null
-                ? sprintf('%.1f%% end-to-end loss originating at Hop #%d.', $targetLoss, $firstRealLossHop)
-                : sprintf('%.1f%% end-to-end packet loss.', $targetLoss);
+                ? sprintf('%.1f%% end-to-end loss; suspected forwarding-loss origin near Hop #%d.%s', $targetLoss, $firstRealLossHop, $confSuffix)
+                : sprintf('%.1f%% end-to-end packet loss.%s', $targetLoss, $confSuffix);
         } elseif ($targetLoss > 0.0) {
             $status = 'warning';
             $anomalyHop = $firstRealLossHop;
             $anomalyReason = $firstRealLossHop !== null
-                ? sprintf('%.1f%% end-to-end packet loss starting at Hop #%d.', $targetLoss, $firstRealLossHop)
-                : sprintf('%.1f%% end-to-end packet loss.', $targetLoss);
+                ? sprintf('%.1f%% end-to-end loss; suspected loss near Hop #%d.%s', $targetLoss, $firstRealLossHop, $confSuffix)
+                : sprintf('%.1f%% end-to-end packet loss.%s', $targetLoss, $confSuffix);
         } elseif ($warnRttMs !== null && $warnRttMs > 0 && $targetAvg >= $warnRttMs) {
             $status = 'warning';
             $anomalyHop = (int) $targetHop['hop'];
@@ -601,9 +743,95 @@ final class MtrRunner
                 'worst_rtt' => (float) ($targetHop['wrst'] ?? 0.0),
                 'jitter' => (float) ($targetHop['stdev'] ?? 0.0),
                 'status' => $status,
+                'path_completion' => $pathCompletion,
+                'destination_reached' => $destReached,
+                'confidence_score' => $confidence,
+                'confidence_level' => $confidenceLevel,
+                'low_sample_warning' => $lowSampleWarning,
+                'inconsistent_hops' => $inconsistentHops,
                 'anomaly_hop' => $anomalyHop,
                 'anomaly_reason' => $anomalyReason,
             ],
+        ];
+    }
+
+    /**
+     * Cross-compare latest traces from multiple probes to distinguish localized access issues
+     * from shared upstream/transit faults.
+     *
+     * @param array<int, array<string, mixed>> $vantageTraces
+     * @return array{probe_count: int, affected_probes: int, classification: string, shared_fault_ip: string|null, summary: string}
+     */
+    public static function correlateMultiVantage(array $vantageTraces): array
+    {
+        $n = count($vantageTraces);
+        if ($n < 2) {
+            return [
+                'probe_count' => $n,
+                'affected_probes' => 0,
+                'classification' => 'single_probe',
+                'shared_fault_ip' => null,
+                'summary' => '',
+            ];
+        }
+
+        $affected = [];
+        $faultIpCounts = [];
+        foreach ($vantageTraces as $vt) {
+            $loss = (float) ($vt['end_to_end_loss'] ?? 0.0);
+            $st = strtolower((string) ($vt['status'] ?? 'healthy'));
+            if ($loss > 0.0 || in_array($st, ['degraded', 'unreachable'], true)) {
+                $affected[] = (string) ($vt['vantage_name'] ?? $vt['vantage_id'] ?? 'probe');
+                foreach ((array) ($vt['hops'] ?? []) as $h) {
+                    if (($h['loss_classification'] ?? '') === 'loss_origin' && ! empty($h['ip'])) {
+                        $ip = (string) $h['ip'];
+                        $faultIpCounts[$ip] = ($faultIpCounts[$ip] ?? 0) + 1;
+                    }
+                }
+            }
+        }
+
+        $affCount = count($affected);
+        if ($affCount === 0) {
+            return [
+                'probe_count' => $n,
+                'affected_probes' => 0,
+                'classification' => 'all_healthy',
+                'shared_fault_ip' => null,
+                'summary' => "All {$n} probes report 0% end-to-end loss.",
+            ];
+        }
+
+        arsort($faultIpCounts);
+        $topIp = $faultIpCounts !== [] ? (string) array_key_first($faultIpCounts) : null;
+        $topCount = $topIp !== null ? (int) $faultIpCounts[$topIp] : 0;
+
+        if ($affCount === $n && $topIp !== null && $topCount >= 2) {
+            return [
+                'probe_count' => $n,
+                'affected_probes' => $affCount,
+                'classification' => 'corroborated_shared_fault',
+                'shared_fault_ip' => $topIp,
+                'summary' => "Corroborated across {$affCount}/{$n} probes: suspected forwarding loss aligns at shared hop {$topIp}.",
+            ];
+        }
+
+        if ($affCount < $n) {
+            return [
+                'probe_count' => $n,
+                'affected_probes' => $affCount,
+                'classification' => 'localized_probe_issue',
+                'shared_fault_ip' => null,
+                'summary' => sprintf('Localized issue: %d/%d probe(s) affected (%s); other probe(s) are healthy.', $affCount, $n, implode(', ', $affected)),
+            ];
+        }
+
+        return [
+            'probe_count' => $n,
+            'affected_probes' => $affCount,
+            'classification' => 'destination_or_multi_path',
+            'shared_fault_ip' => null,
+            'summary' => "All {$n} probes observe loss on different transit hops — likely destination-side or downstream access issue.",
         ];
     }
 
