@@ -234,10 +234,10 @@ final class LanTopologyCorrelator
                             ->whereIn('device_id', $allDeviceIds)
                             ->where('ifStackStatus', 'active')
                             ->limit(300)
-                            ->get(['device_id', 'port_id_high', 'port_id_low']);
+                            ->get(['device_id', 'high_port_id', 'low_port_id']);
                         foreach ($stackRows as $s) {
-                            $hi = (int) ($s->port_id_high ?? 0);
-                            $lo = (int) ($s->port_id_low ?? 0);
+                            $hi = (int) ($s->high_port_id ?? 0);
+                            $lo = (int) ($s->low_port_id ?? 0);
                             if ($hi > 0 && $lo > 0) {
                                 $portIds[$hi] = true;
                                 $portIds[$lo] = true;
@@ -252,16 +252,32 @@ final class LanTopologyCorrelator
                         $telemetry->recordFailure('ports_stack', 'LACP membership telemetry could not be retrieved', $e);
                     }
 
+                    // Discard deltas live in `ports_statistics` in LibreNMS (not `ports`)
+                    $discardsByPort = [];
+                    try {
+                        $statRows = DB::table('ports_statistics')
+                            ->whereIn('port_id', array_keys($portIds))
+                            ->get(['port_id', 'ifInDiscards_delta', 'ifOutDiscards_delta']);
+                        foreach ($statRows as $st) {
+                            $discardsByPort[(int) $st->port_id] = [
+                                'in' => (int) ($st->ifInDiscards_delta ?? 0),
+                                'out' => (int) ($st->ifOutDiscards_delta ?? 0),
+                            ];
+                        }
+                    } catch (Throwable $e) {
+                        $telemetry->recordFailure('ports_statistics', 'Interface discard counters could not be retrieved', $e);
+                    }
+
                     $portRows = DB::table('ports')
                         ->whereIn('port_id', array_keys($portIds))
                         ->get([
                             'port_id', 'device_id', 'ifName', 'ifDescr', 'ifAlias', 'ifSpeed', 'ifOperStatus', 'ifType',
-                            'ifInErrors', 'ifOutErrors', 'ifInDiscards', 'ifOutDiscards',
-                            'ifInErrors_delta', 'ifOutErrors_delta', 'ifInDiscards_delta', 'ifOutDiscards_delta',
+                            'ifInErrors', 'ifOutErrors', 'ifInErrors_delta', 'ifOutErrors_delta',
                         ]);
                     foreach ($portRows as $p) {
-                        $context['ports'][(int) $p->port_id] = [
-                            'port_id' => (int) $p->port_id,
+                        $pidInt = (int) $p->port_id;
+                        $context['ports'][$pidInt] = [
+                            'port_id' => $pidInt,
                             'device_id' => (int) ($p->device_id ?? 0),
                             'ifName' => (string) ($p->ifName ?: ($p->ifDescr ?? '')),
                             'ifAlias' => (string) ($p->ifAlias ?? ''),
@@ -270,8 +286,8 @@ final class LanTopologyCorrelator
                             'ifType' => (string) ($p->ifType ?? ''),
                             'in_errors_delta' => (int) ($p->ifInErrors_delta ?? 0),
                             'out_errors_delta' => (int) ($p->ifOutErrors_delta ?? 0),
-                            'in_discards_delta' => (int) ($p->ifInDiscards_delta ?? 0),
-                            'out_discards_delta' => (int) ($p->ifOutDiscards_delta ?? 0),
+                            'in_discards_delta' => $discardsByPort[$pidInt]['in'] ?? 0,
+                            'out_discards_delta' => $discardsByPort[$pidInt]['out'] ?? 0,
                         ];
                     }
                 }

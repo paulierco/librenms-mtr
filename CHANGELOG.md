@@ -1,5 +1,8 @@
 # Changelog
 
+## 4.9.5 — Fix LibreNMS 26.x Schema Columns (`ports_statistics` Discards & `ports_stack` `high_port_id`/`low_port_id`)
+- **Schema Fix (`LanTopologyCorrelator`, `LibreNmsMetricsCorrelator`, `SiteWorkspaceService`):** Fixed SQL column mismatches against LibreNMS 26.x schema where `ifInDiscards_delta`/`ifOutDiscards_delta` reside in `ports_statistics` (not `ports`) and `ports_stack` uses `high_port_id`/`low_port_id` (not `port_id_high`/`port_id_low`). Resolves the `Partial telemetry (topology_db)` warning on live LibreNMS instances.
+
 ## 4.9.4 — FDB Ambiguity Detection, End-to-End Group Provenance & Source Poll Timestamps (Audit 2.6 – 2.8)
 - **VLAN/Site-Consistent FDB Scoring & Ambiguity Detection (`LanTopologyCorrelator` — Audit 2.6):** Prioritizes VLAN consistency (`+150`) above non-uplink (`+100`) and site/location consistency (`+80`), and explicitly flags `access_switch_ambiguous: true` with all competing `access_candidates` when multiple switches tie at the top score.
 - **End-to-End LibreNMS Device Groups & Classification Provenance (`LanTopologyCorrelator` & `ResponsibilityDetector` — Audit 2.7):** Queries `device_group_device` / `device_groups` for all correlated nodes so tier-2 LibreNMS group ownership works end-to-end, and returns `classification_source` (e.g. `librenms_device_group`, `explicit_device_ownership`, `ip_prefix_classification`, `hostname_pattern`) and `classification_confidence` (`high`/`medium`/`low`).

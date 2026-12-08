@@ -97,15 +97,19 @@ final class LibreNmsMetricsCorrelator
                 $inUtil = $speedBps > 0 ? round(min(100.0, (((float) ($portRow->ifInOctets_rate ?? 0)) * 8.0 / $speedBps) * 100.0), 1) : 0.0;
                 $outUtil = $speedBps > 0 ? round(min(100.0, (((float) ($portRow->ifOutOctets_rate ?? 0)) * 8.0 / $speedBps) * 100.0), 1) : 0.0;
 
-                // Optional CRC / FCS errors from ports_statistics if table/columns exist
+                // Optional CRC / FCS errors & discard deltas from ports_statistics
                 $crcErrors = 0;
+                $inDiscardsDelta = 0;
+                $outDiscardsDelta = 0;
                 try {
                     $stats = DB::table('ports_statistics')->where('port_id', (int) $portRow->port_id)->first();
                     if ($stats !== null) {
                         $crcErrors = (int) ($stats->dot3StatsFCSErrors_delta ?? $stats->dot3StatsFCSErrors ?? 0);
+                        $inDiscardsDelta = (int) ($stats->ifInDiscards_delta ?? 0);
+                        $outDiscardsDelta = (int) ($stats->ifOutDiscards_delta ?? 0);
                     }
                 } catch (Throwable $e) {
-                    $telemetry->recordFailure('ports_statistics', 'CRC / FCS error counters could not be retrieved', $e);
+                    $telemetry->recordFailure('ports_statistics', 'CRC / FCS error & discard counters could not be retrieved', $e);
                 }
 
                 $duplexRaw = strtolower(trim((string) ($portRow->ifDuplex ?? '')));
@@ -136,8 +140,8 @@ final class LibreNmsMetricsCorrelator
                     'max_util_pct' => max($inUtil, $outUtil),
                     'in_errors_delta' => (int) ($portRow->ifInErrors_delta ?? 0),
                     'out_errors_delta' => (int) ($portRow->ifOutErrors_delta ?? 0),
-                    'in_discards_delta' => (int) ($portRow->ifInDiscards_delta ?? 0),
-                    'out_discards_delta' => (int) ($portRow->ifOutDiscards_delta ?? 0),
+                    'in_discards_delta' => $inDiscardsDelta,
+                    'out_discards_delta' => $outDiscardsDelta,
                     'crc_errors' => $crcErrors,
                 ];
             }
@@ -490,22 +494,22 @@ final class LibreNmsMetricsCorrelator
             return null;
         }
         try {
-            // Check if portId is itself a LAG (port_id_high) or a member of a LAG (port_id_low)
+            // Check if portId is itself a LAG (high_port_id) or a member of a LAG (low_port_id)
             $lagId = $portId;
             $parent = DB::table('ports_stack')
                 ->where('device_id', $deviceId)
-                ->where('port_id_low', $portId)
+                ->where('low_port_id', $portId)
                 ->where('ifStackStatus', 'active')
-                ->first(['port_id_high']);
-            if ($parent !== null && (int) ($parent->port_id_high ?? 0) > 0) {
-                $lagId = (int) $parent->port_id_high;
+                ->first(['high_port_id']);
+            if ($parent !== null && (int) ($parent->high_port_id ?? 0) > 0) {
+                $lagId = (int) $parent->high_port_id;
             }
 
             $memberIds = DB::table('ports_stack')
                 ->where('device_id', $deviceId)
-                ->where('port_id_high', $lagId)
+                ->where('high_port_id', $lagId)
                 ->where('ifStackStatus', 'active')
-                ->pluck('port_id_low')
+                ->pluck('low_port_id')
                 ->map(static fn ($id): int => (int) $id)
                 ->filter(static fn (int $id): bool => $id > 0)
                 ->unique()

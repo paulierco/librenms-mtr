@@ -114,15 +114,16 @@ final class SiteWorkspaceService
             if ($deviceIds !== []) {
                 // High-utilization or erroring interfaces in this location
                 try {
-                    $portRows = DB::table('ports')
-                        ->whereIn('device_id', $deviceIds)
-                        ->where('deleted', 0)
-                        ->where('ifOperStatus', 'up')
+                    $portRows = DB::table('ports as p')
+                        ->leftJoin('ports_statistics as ps', 'ps.port_id', '=', 'p.port_id')
+                        ->whereIn('p.device_id', $deviceIds)
+                        ->where('p.deleted', 0)
+                        ->where('p.ifOperStatus', 'up')
                         ->limit(2000)
                         ->get([
-                            'port_id', 'device_id', 'ifName', 'ifDescr', 'ifAlias', 'ifSpeed', 'ifHighSpeed',
-                            'ifInOctets_rate', 'ifOutOctets_rate',
-                            'ifInErrors_delta', 'ifOutErrors_delta', 'ifInDiscards_delta', 'ifOutDiscards_delta',
+                            'p.port_id', 'p.device_id', 'p.ifName', 'p.ifDescr', 'p.ifAlias', 'p.ifSpeed', 'p.ifHighSpeed',
+                            'p.ifInOctets_rate', 'p.ifOutOctets_rate',
+                            'p.ifInErrors_delta', 'p.ifOutErrors_delta', 'ps.ifInDiscards_delta', 'ps.ifOutDiscards_delta',
                         ]);
                     foreach ($portRows as $p) {
                         $speed = (float) ($p->ifSpeed ?? 0);
