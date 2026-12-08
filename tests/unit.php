@@ -9,8 +9,10 @@ require_once __DIR__.'/../src/Services/SnapshotStore.php';
 require_once __DIR__.'/../src/Services/MtrDataService.php';
 require_once __DIR__.'/../src/Services/MtrJobQueue.php';
 require_once __DIR__.'/../src/Services/ProbeSecurityPolicy.php';
+require_once __DIR__.'/../src/Services/FleetIncidentCorrelator.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
+use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
@@ -596,5 +598,76 @@ ok(str_contains($auditContent, '"user":"alice"') && str_contains($auditContent, 
 // Hardened RemoteProbeInstaller script checks (dedicated user + SHA256 verification)
 $hardenedScript = RemoteProbeInstaller::buildRemoteScript("# probe\n", "[Unit]\n", 'secret1234567890', 8765, true);
 ok(str_contains($hardenedScript, 'librenms-mtr-probe') && str_contains($hardenedScript, 'sha256sum -c -') && str_contains($hardenedScript, 'MTR_PROBE_REQUIRE_NONCE=1'), 'remote installer script uses dedicated service account, SHA-256 verification, and nonce replay protection');
+
+// 32. Automatic Multi-Device Root Cause Analysis (FleetIncidentCorrelator)
+$makeRcaSnap = static function (int $id, int $devId, string $host, string $target, string $vid, string $vname, string $status, float $loss, float $rtt, array $hops): array {
+    return [
+        'id' => $id,
+        'device_id' => $devId,
+        'device_hostname' => $host,
+        'target' => $target,
+        'vantage_id' => $vid,
+        'vantage_name' => $vname,
+        'status' => $status,
+        'end_to_end_loss' => $loss,
+        'avg_rtt' => $rtt,
+        'created_at' => gmdate('c'),
+        'payload' => ['hops' => $hops, 'summary' => ['status' => $status, 'end_to_end_loss' => $loss, 'avg_rtt' => $rtt]],
+    ];
+};
+
+$sharedIspHop = ['hop' => 3, 'host' => 'fra-b3-link.arelion.net', 'ip' => '198.51.100.1', 'kind' => 'isp', 'asn' => 'AS1299', 'owner_label' => 'ISP: AS1299 — Arelion', 'loss' => 15.0, 'avg' => 42.0, 'loss_classification' => 'suspected_forwarding_loss_origin', 'is_timeout' => false];
+$rcaSnaps = [
+    $makeRcaSnap(1, 101, 'de-edge-01', '10.1.0.1', 'poller-de', 'Germany', 'degraded', 15.0, 48.0, [
+        ['hop' => 1, 'host' => 'gw-de', 'ip' => '10.10.0.1', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 1.0, 'is_timeout' => false],
+        $sharedIspHop,
+        ['hop' => 4, 'host' => 'dc-core', 'ip' => '10.1.0.1', 'kind' => 'internal', 'loss' => 15.0, 'avg' => 48.0, 'loss_classification' => 'loss_propagated', 'is_timeout' => false],
+    ]),
+    $makeRcaSnap(2, 102, 'ro-edge-01', '10.1.0.2', 'poller-ro', 'Romania', 'degraded', 15.0, 52.0, [
+        ['hop' => 1, 'host' => 'gw-ro', 'ip' => '10.20.0.1', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 1.2, 'is_timeout' => false],
+        $sharedIspHop,
+        ['hop' => 4, 'host' => 'dc-core-2', 'ip' => '10.1.0.2', 'kind' => 'internal', 'loss' => 15.0, 'avg' => 52.0, 'loss_classification' => 'loss_propagated', 'is_timeout' => false],
+    ]),
+    $makeRcaSnap(3, 103, 'fr-edge-01', '10.1.0.3', 'poller-fr', 'France', 'degraded', 14.0, 45.0, [
+        ['hop' => 1, 'host' => 'gw-fr', 'ip' => '10.30.0.1', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 1.1, 'is_timeout' => false],
+        $sharedIspHop,
+        ['hop' => 4, 'host' => 'dc-core-3', 'ip' => '10.1.0.3', 'kind' => 'internal', 'loss' => 14.0, 'avg' => 45.0, 'loss_classification' => 'loss_propagated', 'is_timeout' => false],
+    ]),
+    $makeRcaSnap(4, 104, 'pl-edge-01', '10.1.0.4', 'poller-pl', 'Poland', 'degraded', 16.0, 51.0, [
+        ['hop' => 1, 'host' => 'gw-pl', 'ip' => '10.40.0.1', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 1.3, 'is_timeout' => false],
+        $sharedIspHop,
+        ['hop' => 4, 'host' => 'dc-core-4', 'ip' => '10.1.0.4', 'kind' => 'internal', 'loss' => 16.0, 'avg' => 51.0, 'loss_classification' => 'loss_propagated', 'is_timeout' => false],
+    ]),
+];
+$rcaLocs = [101 => 'Germany', 102 => 'Romania', 103 => 'France', 104 => 'Poland'];
+$rcaRes = FleetIncidentCorrelator::correlate($rcaSnaps, $rcaLocs);
+
+ok($rcaRes['summary']['active_incidents'] === 1, 'groups 4 multi-site degraded paths into 1 consolidated incident');
+$inc0 = $rcaRes['incidents'][0];
+ok($inc0['classification'] === 'shared_isp_hop', 'classifies shared ISP hop degradation');
+ok(($inc0['suspected_hop']['ip'] ?? '') === '198.51.100.1', 'pinpoints first shared degraded hop IP 198.51.100.1');
+ok($inc0['affected_sites_count'] === 4 && $inc0['affected_devices_count'] === 4, 'calculates 4 affected sites and 4 impacted devices');
+ok($inc0['isolated_to_single_probe'] === false, 'recognizes multi-probe WAN issue is not isolated to a single probe');
+ok(($inc0['common_asns'][0]['asn'] ?? '') === 'AS1299', 'identifies common transit ASN AS1299');
+ok(str_contains($inc0['servicenow_report'], 'CONSOLIDATED NETWORK INCIDENT REPORT') && str_contains($inc0['servicenow_report'], '198.51.100.1'), 'generates consolidated ServiceNow incident report');
+
+// Isolated single-probe fault detection
+$isoSnaps = [
+    $makeRcaSnap(10, 201, 'core-1', '10.9.0.1', 'poller-bad', 'Bad Poller', 'degraded', 20.0, 90.0, []),
+    $makeRcaSnap(11, 202, 'core-2', '10.9.0.2', 'poller-bad', 'Bad Poller', 'degraded', 25.0, 95.0, []),
+    $makeRcaSnap(12, 201, 'core-1', '10.9.0.1', 'local', 'Local Poller', 'healthy', 0.0, 12.0, []),
+    $makeRcaSnap(13, 202, 'core-2', '10.9.0.2', 'local', 'Local Poller', 'healthy', 0.0, 14.0, []),
+];
+$isoRes = FleetIncidentCorrelator::correlate($isoSnaps);
+ok($isoRes['summary']['active_incidents'] === 1 && $isoRes['incidents'][0]['isolated_to_single_probe'] === true && $isoRes['incidents'][0]['classification'] === 'isolated_probe_issue', 'detects fault isolated to a single probe when another probe reaches same targets cleanly');
+
+// SnapshotStore::listLatestDetailedPerDevice hydrates hops for RCA and respects windowMinutes
+$freshTrace = $traceA;
+$freshTrace['captured_at'] = gmdate('c');
+$freshTrace['target'] = '10.0.0.99';
+$freshTrace['hops'] = [['hop' => 1, 'host' => 'gw', 'ip' => '10.0.0.99', 'loss' => 0.0, 'snt' => 10, 'last' => 2.0, 'avg' => 2.0, 'best' => 1.8, 'wrst' => 2.2, 'stdev' => 0.1, 'delta_ms' => 2.0, 'is_timeout' => false]];
+$dynStore->save(502, 'fresh-gw', $freshTrace, 'manual', 'tester');
+$detailedList = $dynStore->listLatestDetailedPerDevice(50, 60);
+ok(count($detailedList) >= 1 && is_array($detailedList[0]['payload']['hops'] ?? null), 'listLatestDetailedPerDevice hydrates snapshot hops for fleet RCA');
 
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -18,6 +18,12 @@
             <small style="opacity: 0.75;">Compare and rank monitored paths from worst to best or best to worst across all remote pollers.</small>
         </div>
         <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <a href="{{ route('mtr_plugin.incidents') }}" class="btn {{ ($rcaSummary['active_incidents'] ?? 0) > 0 ? 'btn-danger' : 'btn-default' }} btn-sm">
+                <i class="fa fa-sitemap"></i> Incidents / RCA
+                @if (($rcaSummary['active_incidents'] ?? 0) > 0)
+                    <span class="badge" style="margin-left: 3px; background: #fff; color: #c9302c;">{{ (int) $rcaSummary['active_incidents'] }}</span>
+                @endif
+            </a>
             <a href="{{ route('mtr_plugin.mesh') }}" class="btn btn-default btn-sm"><i class="fa fa-th-large"></i> Poller Mesh</a>
             <a href="{{ route('mtr_plugin.sla') }}" class="btn btn-default btn-sm"><i class="fa fa-bar-chart"></i> SLA Report</a>
             <a href="{{ route('mtr_plugin.jobs') }}" class="btn btn-default btn-sm"><i class="fa fa-tasks"></i> Job Queue</a>
@@ -30,6 +36,22 @@
     @if (! ($binaryCheck['ok'] ?? false))
         <div class="alert alert-warning">
             <strong>Local MTR binary unavailable:</strong> {{ $binaryCheck['error'] ?? 'Check settings' }}
+        </div>
+    @endif
+
+    @if (! empty($topIncident))
+        <div class="alert alert-danger" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; border-left: 4px solid #d9534f;">
+            <div>
+                <span class="label label-danger" style="margin-right: 6px;">ACTIVE CORRELATED INCIDENT</span>
+                <strong>{{ $topIncident['title'] }}</strong>
+                <div style="font-size: 12px; margin-top: 3px; opacity: 0.9;">
+                    {{ (int) $topIncident['affected_sites_count'] }} site(s) · {{ (int) $topIncident['affected_devices_count'] }} device(s) · {{ number_format((float) $topIncident['avg_loss_pct'], 1) }}% avg loss · {{ (int) $topIncident['confidence_score'] }}% confidence
+                    @if (($rcaSummary['active_incidents'] ?? 0) > 1)
+                        · <em>+{{ (int) $rcaSummary['active_incidents'] - 1 }} more correlated incident(s)</em>
+                    @endif
+                </div>
+            </div>
+            <a href="{{ route('mtr_plugin.incidents') }}" class="btn btn-danger btn-sm"><i class="fa fa-sitemap"></i> Open Root Cause Analysis &amp; ServiceNow Report →</a>
         </div>
     @endif
 

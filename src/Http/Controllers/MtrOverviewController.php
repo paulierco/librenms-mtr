@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
+use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
@@ -145,6 +146,8 @@ final class MtrOverviewController extends Controller
             $rows = SnapshotStore::sortRows($rows, $sort);
         }
 
+        $rca = $this->buildFleetRca($service, 180);
+
         return view('mtr::overview.index', [
             'stats' => $store->stats(),
             'snapshots' => $rows,
@@ -162,6 +165,8 @@ final class MtrOverviewController extends Controller
             'defaultTcpPort' => (int) $settings['default_tcp_port'],
             'binaryCheck' => $service->runner()->testLocalBinary((string) $settings['mtr_binary']),
             'isAdmin' => SettingsStore::isAdminUser($request->user()),
+            'rcaSummary' => $rca['summary'],
+            'topIncident' => $rca['incidents'][0] ?? null,
         ]);
     }
 
@@ -332,6 +337,56 @@ final class MtrOverviewController extends Controller
             'defaultProtocol' => (string) $settings['default_protocol'],
             'defaultCount' => (int) $settings['default_count'],
         ]);
+    }
+
+    public function incidents(Request $request, MtrDataService $service): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $window = (int) $request->query('window', 180);
+        if (! in_array($window, [30, 60, 180, 1440, 0], true)) {
+            $window = 180;
+        }
+        $rca = $this->buildFleetRca($service, $window);
+
+        return view('mtr::overview.incidents', [
+            'rca' => $rca,
+            'window' => $window,
+            'isAdmin' => SettingsStore::isAdminUser($request->user()),
+        ]);
+    }
+
+    public function incidentsData(Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $window = (int) $request->query('window', 180);
+        if (! in_array($window, [30, 60, 180, 1440, 0], true)) {
+            $window = 180;
+        }
+
+        return response()->json([
+            'ok' => true,
+            'window' => $window,
+            'rca' => $this->buildFleetRca($service, $window),
+        ]);
+    }
+
+    /**
+     * @return array{summary: array<string, mixed>, incidents: array<int, array<string, mixed>>, generated_at: string}
+     */
+    private function buildFleetRca(MtrDataService $service, int $windowMinutes = 180): array
+    {
+        $detailed = $service->snapshotStore()->listLatestDetailedPerDevice(250, $windowMinutes > 0 ? $windowMinutes : null);
+        $deviceIds = [];
+        foreach ($detailed as $snap) {
+            if (! empty($snap['device_id']) && is_numeric($snap['device_id'])) {
+                $deviceIds[] = (int) $snap['device_id'];
+            }
+        }
+        $locations = FleetIncidentCorrelator::resolveDeviceLocations($deviceIds);
+
+        return FleetIncidentCorrelator::correlate($detailed, $locations);
     }
 
     public function runMeshPair(Request $request, MtrDataService $service): JsonResponse

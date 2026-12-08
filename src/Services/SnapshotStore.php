@@ -475,6 +475,38 @@ final class SnapshotStore
     }
 
     /**
+     * Return the latest snapshot per (device/target, vantage) WITH hydrated `payload` (hops + summary)
+     * for fleet-wide Root Cause Analysis & incident correlation.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listLatestDetailedPerDevice(int $limit = 250, ?int $windowMinutes = null): array
+    {
+        $latest = $this->listLatestPerDevice($limit, null, null);
+        $cutoff = ($windowMinutes !== null && $windowMinutes > 0) ? (time() - ($windowMinutes * 60)) : null;
+        $detailed = [];
+
+        foreach ($latest as $row) {
+            if ($cutoff !== null) {
+                $ts = strtotime((string) ($row['created_at'] ?? ''));
+                if ($ts !== false && $ts < $cutoff) {
+                    continue;
+                }
+            }
+            $id = (int) ($row['id'] ?? 0);
+            if ($id <= 0) {
+                continue;
+            }
+            $full = $this->find($id);
+            if ($full !== null) {
+                $detailed[] = $full;
+            }
+        }
+
+        return $detailed;
+    }
+
+    /**
      * Return the latest snapshot per vantage for a single device (for the Multi-Vantage Summary Strip).
      *
      * @return array<int, array<string, mixed>>

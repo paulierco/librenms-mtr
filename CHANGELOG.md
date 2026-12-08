@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.0 — Automatic Multi-Device Root Cause Analysis (Fleet Incident Correlation)
+- **Fleet Incident Correlation Engine (`FleetIncidentCorrelator`):** Automatically correlates degraded, warning, and unreachable MTR snapshots across the entire fleet to identify common hops, common ASNs / transit providers, and the **first shared degraded network segment** — grouping multiple alerts/devices into consolidated incidents with calibrated confidence scores.
+- **Single-Probe Isolation Detection:** Cross-checks degraded traces against healthy traces from other probes to distinguish an **Isolated Probe Issue** from a corroborated shared WAN/ISP or core network fault.
+- **Impacted Sites & Devices Calculation:** Maps affected devices to LibreNMS `locations` to report impacted sites, affected device counts, and aggregate packet loss / RTT.
+- **Visual Incidents & RCA Dashboard (`/plugin/mtr/incidents`):** Renders an SVG fault-correlation topology (affected sites converging on the first shared degraded hop/segment → destination), common hops & ASNs breakdown, impacted devices table with deep links, and an **Active Correlated Incident Banner** on the Fleet Overview.
+- **One-Click Consolidated ServiceNow Incident Report:** Generates a formatted consolidated ServiceNow incident work note (with one-click Copy and `.txt` download) covering suspected root cause, shared hop/ASN, affected sites, impacted devices table, and recommended next steps.
+
 ## 2.7.0 — Remote Probe Security Hardening & Enterprise / OT Segmentation
 - **Mandatory Unique Per-Probe Secrets, Rotation & Expiration:** Remote probes require a unique ≥16-char `MTR_PROBE_SECRET`; Settings detects and flags duplicate secrets across probes, tracks `secret_expires_at` / `secret_rotated_at` with 14-day expiry warnings and enforcement, and `mtr-probe.py` supports zero-downtime rotation via `MTR_PROBE_SECRET_PREVIOUS` and `MTR_PROBE_SECRET_EXPIRES_AT`.
 - **Native HTTPS (TLS 1.2+) & Optional Mutual TLS (mTLS):** Added native TLS (`MTR_PROBE_TLS_CERT`, `MTR_PROBE_TLS_KEY`) and mTLS client cert validation (`MTR_PROBE_TLS_CLIENT_CA`) to `probe/mtr-probe.py`, per-vantage CA/Client Cert/Client Key paths in `MtrRunner` & Settings, TLS certificate validation enabled by default, and an optional global **Require HTTPS probes** toggle.
