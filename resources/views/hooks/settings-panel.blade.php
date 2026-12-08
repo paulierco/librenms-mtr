@@ -620,6 +620,41 @@
         </div>
 
         <div class="panel panel-default">
+            <div class="panel-heading"><strong>Offline Enterprise Mode &amp; Internal IP Prefix Classification (Air-Gapped / Nautobot)</strong></div>
+            <div class="panel-body">
+                @php
+                    $prefixText = \LibreNMS\Plugins\Mtr\Services\PrefixClassifier::formatRulesToText((array) ($settings['prefix_classifications'] ?? []));
+                @endphp
+                <div class="form-group">
+                    <label class="checkbox-inline">
+                        <input type="checkbox" name="offline_mode" value="1" @if (! empty($settings['offline_mode'])) checked @endif>
+                        <strong>Enable Offline Enterprise Mode (Zero Internet Dependency)</strong>
+                    </label>
+                    <p class="help-block" style="margin-bottom: 0;">Hard-disables all external DNS intelligence / Team Cymru ASN lookups and public API calls. Uses only LibreNMS inventory, internal DNS, bundled local UI assets, and your custom/Nautobot prefix classifications.</p>
+                </div>
+                <div class="form-group">
+                    <label>Custom IP Prefix Classifications (<code>CIDR | Classification | Optional Location</code>, one per line)</label>
+                    <textarea id="mtr-prefix-rules-text" name="prefix_classifications_text" rows="5" class="form-control input-sm" style="font-family: monospace;" placeholder="10.10.0.0/16 | Datacenter&#10;10.20.0.0/16 | Corporate LAN&#10;10.30.0.0/16 | OT infrastructure&#10;10.40.0.0/16 | WAN transit&#10;10.50.0.0/16 | Management network">{{ $prefixText }}</textarea>
+                </div>
+                <div class="row">
+                    <div class="col-sm-4 form-group" style="margin-bottom: 6px;">
+                        <label>Internal Nautobot URL (Optional)</label>
+                        <input type="text" id="mtr-nautobot-url" name="nautobot_url" class="form-control input-sm" value="{{ (string) ($settings['nautobot_url'] ?? '') }}" placeholder="https://nautobot.corp.local">
+                    </div>
+                    <div class="col-sm-4 form-group" style="margin-bottom: 6px;">
+                        <label>Nautobot API Token @if (! empty($settings['has_db_nautobot_token'])) <span class="label label-success">Stored Encrypted</span> @endif</label>
+                        <input type="password" id="mtr-nautobot-token" name="nautobot_token" class="form-control input-sm" placeholder="Leave blank to keep stored token">
+                    </div>
+                    <div class="col-sm-4 form-group" style="padding-top: 22px; margin-bottom: 6px;">
+                        <label class="checkbox-inline" style="margin-right: 8px;"><input type="checkbox" id="mtr-nautobot-ssl" name="nautobot_verify_ssl" value="1" @if (! array_key_exists('nautobot_verify_ssl', $settings) || ! empty($settings['nautobot_verify_ssl'])) checked @endif> Verify TLS</label>
+                        <button type="button" id="mtr-sync-nautobot-btn" class="btn btn-info btn-xs" onclick="(async function(){var btn=document.getElementById('mtr-sync-nautobot-btn');var st=document.getElementById('mtr-nautobot-status');btn.disabled=true;st.textContent='Syncing from Nautobot...';try{var r=await fetch('{{ route('mtr_plugin.settings.sync_nautobot_prefixes') }}',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'},body:JSON.stringify({nautobot_url:document.getElementById('mtr-nautobot-url').value,nautobot_token:document.getElementById('mtr-nautobot-token').value,nautobot_verify_ssl:document.getElementById('mtr-nautobot-ssl').checked})});var d=await r.json();if(d.ok){document.getElementById('mtr-prefix-rules-text').value=d.text||'';st.textContent=d.message;}else{st.textContent='Error: '+(d.error||'Sync failed');}}catch(e){st.textContent='Sync request failed';}finally{btn.disabled=false;}})();"><i class="fa fa-refresh"></i> Sync from Nautobot</button>
+                    </div>
+                </div>
+                <div id="mtr-nautobot-status" class="help-block" style="margin: 0;"></div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Remote Poller Vantages (<code>probe/mtr-probe.py</code>)</strong>
                 <div style="display: flex; gap: 6px;">

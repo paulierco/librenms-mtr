@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.5.0 — Offline Enterprise Mode, Custom IP Prefix Classification & Nautobot Prefix Sync
+- **Offline Enterprise Mode (`offline_mode` / `MTR_PLUGIN_OFFLINE_MODE`):** Explicit air-gapped enterprise mode in **Plugins → MTR → Settings** that hard-disables all external DNS intelligence / Team Cymru ASN lookups and public API calls. Combined with bundled local UI assets and inline SVG visualizations, the plugin operates with zero internet dependency.
+- **Custom IP Prefix Classification (`PrefixClassifier` & `HopEnricher`):** Longest-prefix-match (LPM) IPv4/IPv6 CIDR classifier for internal networks (e.g., `10.10.0.0/16 | Datacenter`, `10.20.0.0/16 | Corporate LAN`, `10.30.0.0/16 | OT infrastructure`, `10.40.0.0/16 | WAN transit`, `10.50.0.0/16 | Management network`), enriching every MTR hop with its network zone and location.
+- **One-Click Nautobot Prefix Import (`POST /plugin/mtr/settings/sync-nautobot-prefixes`):** Imports IPAM prefix classifications, roles, and locations directly from your internal on-premises Nautobot instance (with encrypted token storage) so prefix metadata is never maintained twice.
+
 ## 4.4.0 — Site Troubleshooting Workspace (600+ Locations)
 - **Site Troubleshooting Workspace (`/plugin/mtr/sites`, `SiteWorkspaceService`):** Purpose-built per-location plant & branch triage view accessible from **Fleet Overview → Site Workspace**, with instant client-side filtering across hundreds of LibreNMS locations.
 - **Dark Site KPI & Diagnostic Target Card:** Displays site health status (`Healthy` / `Degraded` / `Critical`), **LAN devices**, **Unreachable devices**, **Interfaces with errors**, **Active alerts**, and a **Diagnostic target → Result** summary table (Local core, Distribution switch, Site/OT firewall, WAN edge, and external MTR targets).

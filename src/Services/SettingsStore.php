@@ -57,9 +57,15 @@ final class SettingsStore
             'enforce_secret_expiry' => (bool) self::cfg($k.'.enforce_secret_expiry', true),
             'target_allow_cidrs' => trim((string) self::cfg($k.'.target_allow_cidrs', '')),
             'target_deny_cidrs' => trim((string) self::cfg($k.'.target_deny_cidrs', '')),
+            'offline_mode' => (bool) self::cfg($k.'.offline_mode', false),
             'resolve_dns' => (bool) self::cfg($k.'.resolve_dns', true),
             'enrich_librenms' => (bool) self::cfg($k.'.enrich_librenms', true),
             'enrich_asn' => (bool) self::cfg($k.'.enrich_asn', true),
+            'nautobot_url' => trim((string) self::cfg($k.'.nautobot_url', '')),
+            'nautobot_token' => trim((string) self::cfg($k.'.nautobot_token', '')),
+            'has_db_nautobot_token' => false,
+            'nautobot_verify_ssl' => (bool) self::cfg($k.'.nautobot_verify_ssl', true),
+            'prefix_classifications' => (array) self::cfg($k.'.prefix_classifications', []),
             'storage_driver' => self::normalizeStorageDriver((string) self::cfg($k.'.storage_driver', 'auto')),
             'snapshot_db' => self::sanitizeDbPath((string) self::cfg($k.'.snapshot_db', '')),
             'snapshot_retention_days' => self::clampInt((int) self::cfg($k.'.snapshot_retention_days', 30), 1, 365),
@@ -256,6 +262,25 @@ final class SettingsStore
                 $defaults['has_db_api_token'] = true;
             }
         }
+        if (array_key_exists('offline_mode', $stored)) {
+            $defaults['offline_mode'] = (bool) $stored['offline_mode'];
+        }
+        if (isset($stored['nautobot_url']) && is_string($stored['nautobot_url'])) {
+            $defaults['nautobot_url'] = trim($stored['nautobot_url']);
+        }
+        if (array_key_exists('nautobot_verify_ssl', $stored)) {
+            $defaults['nautobot_verify_ssl'] = (bool) $stored['nautobot_verify_ssl'];
+        }
+        if (! empty($stored['nautobot_token_encrypted']) && is_string($stored['nautobot_token_encrypted'])) {
+            $dec = self::decryptSecret($stored['nautobot_token_encrypted']);
+            if ($dec !== '') {
+                $defaults['nautobot_token'] = $dec;
+                $defaults['has_db_nautobot_token'] = true;
+            }
+        }
+        if (isset($stored['prefix_classifications']) && is_array($stored['prefix_classifications'])) {
+            $defaults['prefix_classifications'] = $stored['prefix_classifications'];
+        }
         if (isset($stored['vantages']) && is_array($stored['vantages'])) {
             $defaults['vantages'] = self::hydrateVantages($stored['vantages']);
         }
@@ -349,6 +374,24 @@ final class SettingsStore
                 unset($next['api_token_encrypted']);
             } elseif (isset($input['api_token']) && trim((string) $input['api_token']) !== '') {
                 $next['api_token_encrypted'] = self::encryptSecret(trim((string) $input['api_token']));
+            }
+
+            if (array_key_exists('offline_mode', $input)) {
+                $next['offline_mode'] = (bool) $input['offline_mode'];
+            }
+            if (array_key_exists('nautobot_url', $input)) {
+                $next['nautobot_url'] = substr(trim((string) $input['nautobot_url']), 0, 255);
+            }
+            if (array_key_exists('nautobot_verify_ssl', $input)) {
+                $next['nautobot_verify_ssl'] = (bool) $input['nautobot_verify_ssl'];
+            }
+            if (! empty($input['clear_nautobot_token'])) {
+                unset($next['nautobot_token_encrypted']);
+            } elseif (isset($input['nautobot_token']) && trim((string) $input['nautobot_token']) !== '') {
+                $next['nautobot_token_encrypted'] = self::encryptSecret(trim((string) $input['nautobot_token']));
+            }
+            if (array_key_exists('prefix_classifications', $input) && is_array($input['prefix_classifications'])) {
+                $next['prefix_classifications'] = array_values($input['prefix_classifications']);
             }
 
             if (array_key_exists('external_targets', $input) && is_array($input['external_targets'])) {

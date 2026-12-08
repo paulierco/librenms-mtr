@@ -28,10 +28,15 @@ return [
     'target_allow_cidrs' => env('MTR_PLUGIN_TARGET_ALLOW_CIDRS', ''),
     'target_deny_cidrs' => env('MTR_PLUGIN_TARGET_DENY_CIDRS', ''),
 
-    // Enrichment toggles.
+    // Enrichment toggles & Offline Enterprise Mode (air-gapped: blocks all external ASN/DNS/API lookups).
+    'offline_mode' => (bool) env('MTR_PLUGIN_OFFLINE_MODE', false),
     'resolve_dns' => (bool) env('MTR_PLUGIN_RESOLVE_DNS', true),
     'enrich_librenms' => (bool) env('MTR_PLUGIN_ENRICH_LIBRENMS', true),
     'enrich_asn' => (bool) env('MTR_PLUGIN_ENRICH_ASN', true),
+    'nautobot_url' => env('MTR_PLUGIN_NAUTOBOT_URL', ''),
+    'nautobot_token' => env('MTR_PLUGIN_NAUTOBOT_TOKEN', ''),
+    'nautobot_verify_ssl' => (bool) env('MTR_PLUGIN_NAUTOBOT_VERIFY_SSL', true),
+    'prefix_classifications' => [],
 
     // Snapshot persistence (SQLite file path; defaults to storage/app/librenms-mtr/snapshots.sqlite).
     'snapshot_db' => env('MTR_PLUGIN_SNAPSHOT_DB', ''),

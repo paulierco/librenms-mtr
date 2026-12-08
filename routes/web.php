@@ -183,6 +183,9 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
 
     Route::post('/settings/run-profile', [MtrSettingsController::class, 'runProfile'])
         ->name('settings.run_profile');
+
+    Route::post('/settings/sync-nautobot-prefixes', [MtrSettingsController::class, 'syncNautobotPrefixes'])
+        ->name('settings.sync_nautobot_prefixes');
 });
 
 // Stateless Alert Transport / n8n webhook (authenticated by X-Mtr-Webhook-Secret or Bearer token)

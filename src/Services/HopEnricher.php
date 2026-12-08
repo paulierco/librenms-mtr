@@ -24,10 +24,13 @@ final class HopEnricher
      * @param array<int, array<string, mixed>> $hops
      * @return array{hops: array<int, array<string, mixed>>, internal_count: int, isp_count: int}
      */
-    public function enrich(array $hops, ?bool $enrichLibrenms = null, ?bool $enrichAsn = null): array
+    public function enrich(array $hops, ?bool $enrichLibrenms = null, ?bool $enrichAsn = null, ?array $prefixRules = null, ?bool $offlineMode = null): array
     {
+        $isOffline = $offlineMode ?? (bool) SettingsStore::get('offline_mode', false);
         $useLibrenms = $enrichLibrenms ?? (bool) SettingsStore::get('enrich_librenms', true);
-        $useAsn = $enrichAsn ?? (bool) SettingsStore::get('enrich_asn', true);
+        // Offline enterprise mode strictly disables all external ASN / DNS intelligence lookups
+        $useAsn = $isOffline ? false : ($enrichAsn ?? (bool) SettingsStore::get('enrich_asn', true));
+        $rules = $prefixRules ?? (array) SettingsStore::get('prefix_classifications', []);
 
         $ips = [];
         foreach ($hops as $h) {
@@ -55,6 +58,14 @@ final class HopEnricher
                 continue;
             }
 
+            $prefixMatch = PrefixClassifier::classify($ip, $rules);
+            if ($prefixMatch !== null) {
+                $hop['prefix_classification'] = $prefixMatch['classification'];
+                $hop['prefix_cidr'] = $prefixMatch['prefix'];
+                $hop['prefix_location'] = $prefixMatch['location'];
+                $hop['prefix_source'] = $prefixMatch['source'];
+            }
+
             if (isset($deviceMap[$ip])) {
                 $dev = $deviceMap[$ip];
                 $hop['kind'] = 'internal';
@@ -67,7 +78,8 @@ final class HopEnricher
                 $hop['interface_mapping'] = (string) ($dev['mapping'] ?? 'inferred');
                 $hop['device_status'] = (int) $dev['status'];
                 $ifSuffix = $hop['librenms_interface'] !== '' ? ' · '.$hop['librenms_interface'] : '';
-                $hop['owner_label'] = 'LibreNMS: '.$dev['hostname'].$ifSuffix;
+                $pfxSuffix = $prefixMatch !== null ? ' · '.$prefixMatch['classification'] : '';
+                $hop['owner_label'] = 'LibreNMS: '.$dev['hostname'].$ifSuffix.$pfxSuffix;
                 $hop['asn'] = null;
 
                 // Automatically correlate LibreNMS interface & device metrics when hop shows degradation
@@ -91,7 +103,9 @@ final class HopEnricher
                 $hop['device_id'] = null;
                 $hop['device_hostname'] = null;
                 $hop['device_status'] = null;
-                $hop['owner_label'] = 'Internal / Private IP';
+                $hop['owner_label'] = $prefixMatch !== null
+                    ? $prefixMatch['classification'].' ('.$prefixMatch['prefix'].')'.($prefixMatch['location'] !== '' ? ' · '.$prefixMatch['location'] : '')
+                    : 'Internal / Private IP';
                 $hop['asn'] = null;
                 $internalCount++;
                 continue;
@@ -103,9 +117,13 @@ final class HopEnricher
             $hop['device_status'] = null;
             $asnInfo = $useAsn ? $this->lookupAsn($ip) : null;
             $hop['asn'] = $asnInfo['asn'] ?? null;
-            $hop['owner_label'] = $asnInfo !== null && $asnInfo['asn'] !== ''
-                ? 'ISP: '.$asnInfo['asn'].($asnInfo['org'] !== '' ? ' · '.$asnInfo['org'] : '')
-                : 'Public / ISP Transit';
+            if ($prefixMatch !== null) {
+                $hop['owner_label'] = $prefixMatch['classification'].' ('.$prefixMatch['prefix'].')';
+            } elseif ($asnInfo !== null && $asnInfo['asn'] !== '') {
+                $hop['owner_label'] = 'ISP: '.$asnInfo['asn'].($asnInfo['org'] !== '' ? ' · '.$asnInfo['org'] : '');
+            } else {
+                $hop['owner_label'] = $isOffline ? 'External / Transit (Offline Mode)' : 'Public / ISP Transit';
+            }
             $ispCount++;
         }
         unset($hop);

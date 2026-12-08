@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
+use LibreNMS\Plugins\Mtr\Services\PrefixClassifier;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
@@ -231,6 +232,12 @@ final class MtrSettingsController extends Controller
             'clear_webhook_secret' => $request->boolean('clear_webhook_secret'),
             'api_token' => (string) $request->input('api_token', ''),
             'clear_api_token' => $request->boolean('clear_api_token'),
+            'offline_mode' => $request->boolean('offline_mode'),
+            'nautobot_url' => (string) $request->input('nautobot_url', ''),
+            'nautobot_token' => (string) $request->input('nautobot_token', ''),
+            'clear_nautobot_token' => $request->boolean('clear_nautobot_token'),
+            'nautobot_verify_ssl' => $request->boolean('nautobot_verify_ssl', true),
+            'prefix_classifications' => PrefixClassifier::parseTextRules((string) $request->input('prefix_classifications_text', ''), 'manual'),
             'external_targets' => $externalTargets,
             'group_thresholds' => $groupThresholds,
             'test_profiles' => $testProfiles,
@@ -427,6 +434,61 @@ final class MtrSettingsController extends Controller
             'ok' => true,
             'message' => "Profile '{$profile['name']}' started in background.",
         ]);
+    }
+
+    /**
+     * POST /plugin/mtr/settings/sync-nautobot-prefixes
+     * Import IPAM prefix classifications from an on-premises Nautobot instance.
+     */
+    public function syncNautobotPrefixes(Request $request): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        $this->authorizeAdmin($request);
+
+        $settings = SettingsStore::all();
+        $url = trim((string) $request->input('nautobot_url', $settings['nautobot_url'] ?? ''));
+        $token = trim((string) $request->input('nautobot_token', ''));
+        if ($token === '') {
+            $token = trim((string) ($settings['nautobot_token'] ?? ''));
+        }
+        $verifySsl = $request->has('nautobot_verify_ssl')
+            ? $request->boolean('nautobot_verify_ssl')
+            : (bool) ($settings['nautobot_verify_ssl'] ?? true);
+
+        try {
+            $imported = PrefixClassifier::importFromNautobot($url, $token, $verifySsl);
+            if ($imported === []) {
+                return response()->json(['ok' => false, 'error' => 'Connected to Nautobot, but no prefixes with roles/descriptions were found.'], 422);
+            }
+
+            // Merge with existing manual prefixes (Nautobot prefixes overwrite matching CIDRs)
+            $merged = [];
+            foreach ((array) ($settings['prefix_classifications'] ?? []) as $existing) {
+                if (is_array($existing) && ! empty($existing['prefix'])) {
+                    $merged[(string) $existing['prefix']] = $existing;
+                }
+            }
+            foreach ($imported as $item) {
+                $merged[$item['prefix']] = $item;
+            }
+            $finalList = array_values($merged);
+
+            SettingsStore::save([
+                'nautobot_url' => $url,
+                'nautobot_verify_ssl' => $verifySsl,
+                'prefix_classifications' => $finalList,
+            ]);
+
+            return response()->json([
+                'ok' => true,
+                'imported_count' => count($imported),
+                'total_count' => count($finalList),
+                'text' => PrefixClassifier::formatRulesToText($finalList),
+                'message' => 'Imported '.count($imported).' prefix classification(s) from Nautobot.',
+            ]);
+        } catch (RuntimeException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        }
     }
 
     private function authorizeAdmin(Request $request): void

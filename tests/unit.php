@@ -12,6 +12,7 @@ require_once __DIR__.'/../src/Analysis/LatencyAnalyzer.php';
 require_once __DIR__.'/../src/Execution/ProbeClient.php';
 require_once __DIR__.'/../src/Services/SettingsStore.php';
 require_once __DIR__.'/../src/Services/MtrRunner.php';
+require_once __DIR__.'/../src/Services/PrefixClassifier.php';
 require_once __DIR__.'/../src/Services/HopEnricher.php';
 require_once __DIR__.'/../src/Services/SnapshotStore.php';
 require_once __DIR__.'/../src/Services/MtrDataService.php';
@@ -49,6 +50,7 @@ use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
 use LibreNMS\Plugins\Mtr\Services\MtuDiscoveryService;
+use LibreNMS\Plugins\Mtr\Services\PrefixClassifier;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\RouteFingerprintAnalyzer;
@@ -1329,6 +1331,38 @@ ok(
     && count($siteReport['roles']['wan']) === 1
     && count($siteReport['diagnostic_targets']) === 5,
     'assembles complete site troubleshooting workspace with role classification, errors, alerts, config changes & diagnostic targets'
+);
+
+// --- Offline Enterprise Mode, Custom IP Prefix Classification & Nautobot Import (v4.5.0) ---
+$pfxRules = PrefixClassifier::parseTextRules("10.10.0.0/16 | Datacenter | Frankfurt\n10.30.0.0/16 | OT infrastructure\n10.30.5.0/24 | PLC Cell A | Plant 01\n10.50.0.0/16 | Management network");
+$lpmMatch = PrefixClassifier::classify('10.30.5.25', $pfxRules);
+ok(
+    $lpmMatch !== null && $lpmMatch['classification'] === 'PLC Cell A' && $lpmMatch['prefix'] === '10.30.5.0/24' && $lpmMatch['location'] === 'Plant 01',
+    'applies longest-prefix-match (LPM) CIDR classification for internal networks'
+);
+
+$nbImported = PrefixClassifier::parseNautobotPayload([
+    'results' => [
+        ['prefix' => '10.20.0.0/16', 'role' => ['name' => 'Corporate LAN'], 'location' => ['name' => 'Bucharest']],
+        ['prefix' => '10.40.0.0/16', 'role' => ['name' => 'WAN transit'], 'site' => ['name' => 'Frankfurt']],
+    ],
+]);
+ok(
+    count($nbImported) === 2 && $nbImported[0]['classification'] === 'Corporate LAN' && $nbImported[0]['source'] === 'nautobot',
+    'imports IPAM prefix classifications and locations from Nautobot API payload'
+);
+
+$offlineEnricher = new HopEnricher();
+$offlineRes = $offlineEnricher->enrich([
+    ['hop' => 1, 'host' => '10.30.1.5', 'ip' => '10.30.1.5', 'is_timeout' => false, 'loss' => 0.0, 'avg' => 1.5],
+    ['hop' => 2, 'host' => '1.1.1.1', 'ip' => '1.1.1.1', 'is_timeout' => false, 'loss' => 0.0, 'avg' => 14.0],
+], false, true, $pfxRules, true);
+ok(
+    $offlineRes['hops'][0]['prefix_classification'] === 'OT infrastructure'
+    && str_contains($offlineRes['hops'][0]['owner_label'], 'OT infrastructure')
+    && $offlineRes['hops'][1]['asn'] === null
+    && str_contains($offlineRes['hops'][1]['owner_label'], 'Offline Mode'),
+    'enforces Offline Enterprise Mode (blocks external ASN lookups) while applying custom IP prefix classifications'
 );
 
 echo "\nAll {$passed} unit assertions passed.\n";
