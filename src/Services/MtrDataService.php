@@ -646,7 +646,7 @@ final class MtrDataService
         return $this->runner;
     }
 
-    private function resolveDeviceTarget(Device $device): string
+    public function resolveDeviceTarget(Device $device): string
     {
         $ip = trim((string) ($device->overwrite_ip ?? ''));
         if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP) !== false) {

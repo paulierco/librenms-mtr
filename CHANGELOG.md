@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.6.1 — Fix L2/L3 Path Endpoint Authorization & Managed Switch LLDP Traversal
+- **Bug Fix (`MtrDeviceController::l2Path` & `MtrDataService::resolveDeviceTarget`):** Replaced invalid `$this->authorize()` call with `Gate::authorize('view', $device)` and made `MtrDataService::resolveDeviceTarget()` public so `GET /plugin/mtr/device/{device}/l2-path`, REST API v1, and webhook endpoints work without error.
+- **Direct Switch LLDP/CDP Traversal (`LanTopologyCorrelator`):** When clicking **L2/L3 Path** on a managed switch itself (where ARP/FDB has no separate access-port host entry), the correlator now walks LLDP/CDP uplinks directly from that switch to its upstream distribution/core neighbors and attaches its live LibreNMS switch health card.
+
 ## 4.6.0 — Modern Settings Workspace UI (Sticky Sidebar Navigation & Always-Visible Save Bar)
 - **Modern Full-Width Settings Layout (`settings-panel.blade.php`):** Replaced the narrow left-aligned 12-panel vertical stack with a centered, full-width (`1440px`) 2-column layout featuring a **sticky left navigation sidebar** and a **sticky top action bar** with an always-accessible **Save Settings** button.
 - **6 Instant-Switch Sections + "Show All":** Organizes settings cleanly into **General & Offline**, **Security & Limits**, **Storage & Schedule**, **Targets & Profiles**, **API, MCP & Webhook**, and **Remote Probes** (plus **Show All Sections**), persisting the active section across saves via URL hash and `sessionStorage`.

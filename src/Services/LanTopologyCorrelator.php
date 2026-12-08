@@ -88,7 +88,11 @@ final class LanTopologyCorrelator
                 }
             }
 
-            // Collect L3 LibreNMS device IDs already enriched on the MTR hops
+            // Collect L3 LibreNMS device IDs already enriched on the MTR hops + the target device itself
+            $targetDeviceId = isset($trace['device_id']) && is_numeric($trace['device_id']) ? (int) $trace['device_id'] : 0;
+            if ($targetDeviceId > 0) {
+                $seedDeviceIds[$targetDeviceId] = true;
+            }
             foreach ($hops as $h) {
                 $did = isset($h['librenms_device_id']) && is_numeric($h['librenms_device_id']) ? (int) $h['librenms_device_id'] : 0;
                 if ($did > 0) {
@@ -470,6 +474,7 @@ final class LanTopologyCorrelator
         }
 
         $l2Chain = [];
+        $targetDevId = isset($trace['device_id']) && is_numeric($trace['device_id']) ? (int) $trace['device_id'] : 0;
         if ($accessEntry !== null) {
             $accessDevId = (int) ($accessEntry['device_id'] ?? 0);
             if ($accessDevId > 0) {
@@ -480,6 +485,17 @@ final class LanTopologyCorrelator
                     // Attach the FDB access port to the first node
                     $l2Chain[0]['access_port_id'] = (int) ($accessEntry['port_id'] ?? 0);
                 }
+            }
+        } elseif ($targetDevId > 0 && isset($adj[$targetDevId])) {
+            // When the MTR target itself is a managed switch (e.g. switch0-7), trace its LLDP/CDP uplinks directly
+            $otherGoals = array_values(array_filter(array_keys($goalDeviceIds), static fn (int $id): bool => $id !== $targetDevId));
+            $l2Chain = self::bfsPath($targetDevId, $otherGoals, $adj, 5);
+            if ($l2Chain === []) {
+                $firstEdge = $adj[$targetDevId][0];
+                $l2Chain = [
+                    ['device_id' => $targetDevId, 'via_port_id' => (int) ($firstEdge['local_port_id'] ?? 0), 'protocol' => (string) ($firstEdge['protocol'] ?? 'lldp')],
+                    ['device_id' => (int) $firstEdge['neighbor_id'], 'via_port_id' => (int) ($firstEdge['remote_port_id'] ?? 0), 'protocol' => (string) ($firstEdge['protocol'] ?? 'lldp')],
+                ];
             }
         }
 

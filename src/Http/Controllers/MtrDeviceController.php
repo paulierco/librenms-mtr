@@ -250,7 +250,7 @@ final class MtrDeviceController extends Controller
     public function l2Path(Request $request, Device $device, MtrDataService $service): JsonResponse
     {
         abort_unless(MtrServiceProvider::isEnabled(), 404);
-        $this->authorize('view', $device);
+        Gate::authorize('view', $device);
 
         $store = $service->snapshotStore();
         $snapshotId = $request->filled('snapshot_id') ? (int) $request->input('snapshot_id') : 0;
