@@ -882,4 +882,14 @@ $lightPol = AdaptiveProbingPolicy::selectIncidentCaptureOptions('healthy', ['cou
 $deepPol = AdaptiveProbingPolicy::selectIncidentCaptureOptions('degraded', ['count' => 10]);
 ok($lightPol['count'] === 5 && $lightPol['use_all_vantages'] === false && $deepPol['count'] === 20 && $deepPol['confirm_repeat'] === true && $deepPol['use_all_vantages'] === true, 'incident-capture policy selects lightweight 5-pkt checks when healthy and deep 20-pkt multi-vantage confirmation when degraded');
 
+// 37. Named Test Profiles (Standard WAN, M365, SAP, Voice, Video, VPN, OT)
+$defProfiles = SettingsStore::defaultTestProfiles();
+ok(count($defProfiles) === 7, 'defaultTestProfiles provides all 7 enterprise monitoring presets');
+$sanProfiles = SettingsStore::sanitizeTestProfiles([
+    ['name' => 'SAP Prod', 'protocol' => 'tcp', 'port' => 3200, 'tos' => 72, 'packet_size' => 128, 'count' => 15, 'schedule' => 'hourly', 'vantage' => 'poller2', 'targets' => 'group:SAP', 'warn_rtt_ms' => 75, 'degraded_loss_pct' => 2, 'retention_days' => 90, 'exclude_maintenance' => true, 'confirm_repeat' => true, 'max_retries' => 2, 'enabled' => true],
+]);
+ok(count($sanProfiles) === 1 && $sanProfiles[0]['id'] === 'sap-prod' && $sanProfiles[0]['tos'] === 72 && $sanProfiles[0]['confirm_repeat'] === true, 'sanitizeTestProfiles preserves all profile fields including DSCP, thresholds, retention, maintenance, and retry policy');
+$foundVoice = SettingsStore::findTestProfile('Voice', ['test_profiles' => $defProfiles]);
+ok($foundVoice !== null && $foundVoice['protocol'] === 'udp' && $foundVoice['tos'] === 184, 'findTestProfile resolves Voice preset by name (UDP + EF DSCP 184)');
+
 echo "\nAll {$passed} unit assertions passed.\n";

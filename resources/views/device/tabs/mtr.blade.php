@@ -172,6 +172,22 @@
             </select>
         </div>
 
+        @if (! empty($testProfiles))
+            <div class="mtr-field" style="width: 118px; min-width: 112px;">
+                <label for="mtr-profile-select">Profile</label>
+                <select id="mtr-profile-select" class="form-control input-sm" title="Apply a reusable Named Test Profile preset">
+                    <option value="">Custom</option>
+                    @foreach ($testProfiles as $tp)
+                        <option value="{{ $tp['id'] }}"
+                                data-proto="{{ $tp['protocol'] }}"
+                                data-port="{{ (int) $tp['port'] }}"
+                                data-count="{{ (int) $tp['count'] }}"
+                                data-size="{{ (int) $tp['packet_size'] }}"
+                                data-tos="{{ (int) $tp['tos'] }}">{{ $tp['name'] }}</option>
+                    @endforeach
+                </select>
+            </div>
+        @endif
         <div class="mtr-field" style="flex-direction: row; align-items: center; gap: 4px; padding-bottom: 1px; margin-left: auto;">
             <button type="button" id="mtr-run-btn" class="btn btn-primary btn-sm" title="Run MTR and save snapshot">
                 <i class="fa fa-play"></i> Run
@@ -1247,7 +1263,25 @@
     }
 
     async function executeRun(asBaseline, explicitVantages) {
-        const runBtn = document.getElementById('mtr-run-btn');
+        const profileSelect = document.getElementById('mtr-profile-select');
+    if (profileSelect) {
+        profileSelect.addEventListener('change', () => {
+            const opt = profileSelect.options[profileSelect.selectedIndex];
+            if (!opt || !opt.value) return;
+            const protoEl = document.getElementById('mtr-protocol');
+            const portEl = document.getElementById('mtr-port');
+            const countEl = document.getElementById('mtr-count');
+            const sizeEl = document.getElementById('mtr-size');
+            const tosEl = document.getElementById('mtr-tos');
+            if (protoEl && opt.dataset.proto) { protoEl.value = opt.dataset.proto; protoEl.dispatchEvent(new Event('change')); }
+            if (portEl && opt.dataset.port) portEl.value = opt.dataset.port;
+            if (countEl && opt.dataset.count) countEl.value = opt.dataset.count;
+            if (sizeEl && opt.dataset.size) sizeEl.value = opt.dataset.size;
+            if (tosEl && opt.dataset.tos !== undefined) tosEl.value = opt.dataset.tos;
+        });
+    }
+
+    const runBtn = document.getElementById('mtr-run-btn');
         const baseBtn = document.getElementById('mtr-baseline-btn');
         const errBox = document.getElementById('mtr-error-box');
         errBox.style.display = 'none';

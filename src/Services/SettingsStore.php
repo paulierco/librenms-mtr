@@ -96,6 +96,7 @@ final class SettingsStore
             'device_vantages' => [],
             'external_targets' => self::sanitizeExternalTargets((array) self::cfg($k.'.external_targets', [])),
             'group_thresholds' => self::sanitizeGroupThresholds((array) self::cfg($k.'.group_thresholds', [])),
+            'test_profiles' => self::sanitizeTestProfiles((array) self::cfg($k.'.test_profiles', self::defaultTestProfiles())),
             'vantages' => self::sanitizeVantages((array) self::cfg($k.'.vantages', [])),
         ];
 
@@ -236,6 +237,9 @@ final class SettingsStore
         if (isset($stored['group_thresholds']) && is_array($stored['group_thresholds'])) {
             $defaults['group_thresholds'] = self::sanitizeGroupThresholds($stored['group_thresholds']);
         }
+        if (isset($stored['test_profiles']) && is_array($stored['test_profiles'])) {
+            $defaults['test_profiles'] = self::sanitizeTestProfiles($stored['test_profiles']);
+        }
         if (! empty($stored['webhook_secret_encrypted']) && is_string($stored['webhook_secret_encrypted'])) {
             $dec = self::decryptSecret($stored['webhook_secret_encrypted']);
             if ($dec !== '') {
@@ -338,6 +342,10 @@ final class SettingsStore
 
             if (array_key_exists('group_thresholds', $input) && is_array($input['group_thresholds'])) {
                 $next['group_thresholds'] = self::sanitizeGroupThresholds($input['group_thresholds']);
+            }
+
+            if (array_key_exists('test_profiles', $input) && is_array($input['test_profiles'])) {
+                $next['test_profiles'] = self::sanitizeTestProfiles($input['test_profiles']);
             }
 
             if (array_key_exists('vantages', $input) && is_array($input['vantages'])) {
@@ -555,6 +563,157 @@ final class SettingsStore
         }
 
         return $clean;
+    }
+
+    /**
+     * Built-in reusable enterprise monitoring profiles (Standard WAN, Microsoft 365, SAP, Voice, Video, VPN, OT).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function defaultTestProfiles(): array
+    {
+        return [
+            [
+                'id' => 'standard-wan', 'name' => 'Standard WAN', 'purpose' => 'General WAN health',
+                'protocol' => 'icmp', 'port' => 443, 'tos' => 0, 'packet_size' => 64, 'count' => 10,
+                'schedule' => 'manual', 'vantage' => 'auto', 'targets' => '',
+                'warn_rtt_ms' => 120.0, 'degraded_loss_pct' => 5.0, 'retention_days' => 30,
+                'exclude_maintenance' => true, 'confirm_repeat' => false, 'max_retries' => 1, 'enabled' => true,
+            ],
+            [
+                'id' => 'microsoft-365', 'name' => 'Microsoft 365', 'purpose' => 'Cloud connectivity',
+                'protocol' => 'tcp', 'port' => 443, 'tos' => 0, 'packet_size' => 64, 'count' => 10,
+                'schedule' => 'manual', 'vantage' => 'auto', 'targets' => 'outlook.office365.com',
+                'warn_rtt_ms' => 100.0, 'degraded_loss_pct' => 3.0, 'retention_days' => 30,
+                'exclude_maintenance' => true, 'confirm_repeat' => false, 'max_retries' => 1, 'enabled' => true,
+            ],
+            [
+                'id' => 'sap', 'name' => 'SAP', 'purpose' => 'Business-critical applications',
+                'protocol' => 'tcp', 'port' => 3200, 'tos' => 72, 'packet_size' => 64, 'count' => 15,
+                'schedule' => 'manual', 'vantage' => 'auto', 'targets' => '',
+                'warn_rtt_ms' => 80.0, 'degraded_loss_pct' => 2.0, 'retention_days' => 90,
+                'exclude_maintenance' => true, 'confirm_repeat' => true, 'max_retries' => 2, 'enabled' => true,
+            ],
+            [
+                'id' => 'voice', 'name' => 'Voice', 'purpose' => 'Voice path diagnostics',
+                'protocol' => 'udp', 'port' => 5060, 'tos' => 184, 'packet_size' => 200, 'count' => 20,
+                'schedule' => 'manual', 'vantage' => 'auto', 'targets' => '',
+                'warn_rtt_ms' => 60.0, 'degraded_loss_pct' => 1.0, 'retention_days' => 60,
+                'exclude_maintenance' => true, 'confirm_repeat' => true, 'max_retries' => 2, 'enabled' => true,
+            ],
+            [
+                'id' => 'video', 'name' => 'Video', 'purpose' => 'Video path diagnostics',
+                'protocol' => 'udp', 'port' => 3478, 'tos' => 136, 'packet_size' => 1200, 'count' => 15,
+                'schedule' => 'manual', 'vantage' => 'auto', 'targets' => '',
+                'warn_rtt_ms' => 90.0, 'degraded_loss_pct' => 2.0, 'retention_days' => 60,
+                'exclude_maintenance' => true, 'confirm_repeat' => false, 'max_retries' => 1, 'enabled' => true,
+            ],
+            [
+                'id' => 'vpn', 'name' => 'VPN', 'purpose' => 'MTU troubleshooting',
+                'protocol' => 'icmp', 'port' => 443, 'tos' => 0, 'packet_size' => 1400, 'count' => 10,
+                'schedule' => 'manual', 'vantage' => 'auto', 'targets' => '',
+                'warn_rtt_ms' => 120.0, 'degraded_loss_pct' => 3.0, 'retention_days' => 30,
+                'exclude_maintenance' => true, 'confirm_repeat' => false, 'max_retries' => 1, 'enabled' => true,
+            ],
+            [
+                'id' => 'ot', 'name' => 'OT', 'purpose' => 'OT diagnostics',
+                'protocol' => 'icmp', 'port' => 502, 'tos' => 128, 'packet_size' => 64, 'count' => 10,
+                'schedule' => 'manual', 'vantage' => 'auto', 'targets' => '',
+                'warn_rtt_ms' => 25.0, 'degraded_loss_pct' => 1.0, 'retention_days' => 90,
+                'exclude_maintenance' => true, 'confirm_repeat' => true, 'max_retries' => 2, 'enabled' => true,
+            ],
+        ];
+    }
+
+    /**
+     * Sanitize reusable Named Test Profiles.
+     *
+     * @param array<int|string, mixed> $raw
+     * @return array<int, array<string, mixed>>
+     */
+    public static function sanitizeTestProfiles(array $raw): array
+    {
+        $clean = [];
+        $seen = [];
+        $allowedSchedules = ['manual', 'hourly', 'every_six_hours', 'daily', 'weekly'];
+
+        foreach ($raw as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $name = substr(trim((string) ($item['name'] ?? '')), 0, 64);
+            if ($name === '') {
+                continue;
+            }
+            $id = strtolower(trim((string) preg_replace('/[^a-z0-9_-]/i', '-', (string) ($item['id'] ?? $name)), '-'));
+            if ($id === '' || isset($seen[$id])) {
+                $id = 'prof-'.substr(md5($name.'|'.count($clean)), 0, 8);
+            }
+            $seen[$id] = true;
+
+            $sched = strtolower(trim((string) ($item['schedule'] ?? 'manual')));
+            if (! in_array($sched, $allowedSchedules, true)) {
+                $sched = 'manual';
+            }
+
+            $warnRtt = isset($item['warn_rtt_ms']) && is_numeric($item['warn_rtt_ms']) && (float) $item['warn_rtt_ms'] > 0
+                ? round(max(1.0, min(5000.0, (float) $item['warn_rtt_ms'])), 1)
+                : null;
+            $degLoss = isset($item['degraded_loss_pct']) && is_numeric($item['degraded_loss_pct']) && (float) $item['degraded_loss_pct'] > 0
+                ? round(max(0.1, min(100.0, (float) $item['degraded_loss_pct'])), 1)
+                : null;
+
+            $clean[] = [
+                'id' => substr($id, 0, 48),
+                'name' => $name,
+                'purpose' => substr(trim((string) ($item['purpose'] ?? '')), 0, 120),
+                'protocol' => self::normalizeProtocol((string) ($item['protocol'] ?? 'icmp')),
+                'port' => self::clampInt((int) ($item['port'] ?? 443), 1, 65535),
+                'tos' => self::clampInt((int) ($item['tos'] ?? 0), 0, 255),
+                'packet_size' => self::clampInt((int) ($item['packet_size'] ?? 64), 64, 1500),
+                'count' => self::clampInt((int) ($item['count'] ?? 10), 3, 50),
+                'schedule' => $sched,
+                'vantage' => substr(trim((string) ($item['vantage'] ?? 'auto')) ?: 'auto', 0, 48),
+                'targets' => substr(trim((string) ($item['targets'] ?? '')), 0, 500),
+                'warn_rtt_ms' => $warnRtt,
+                'degraded_loss_pct' => $degLoss,
+                'retention_days' => self::clampInt((int) ($item['retention_days'] ?? 30), 1, 365),
+                'exclude_maintenance' => ! array_key_exists('exclude_maintenance', $item) || ! empty($item['exclude_maintenance']),
+                'confirm_repeat' => ! empty($item['confirm_repeat']),
+                'max_retries' => self::clampInt((int) ($item['max_retries'] ?? 1), 0, 5),
+                'enabled' => ! array_key_exists('enabled', $item) || ! empty($item['enabled']),
+            ];
+            if (count($clean) >= 40) {
+                break;
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Find a configured Named Test Profile by ID or case-insensitive Name.
+     *
+     * @param array<string, mixed>|null $settings
+     * @return array<string, mixed>|null
+     */
+    public static function findTestProfile(string $nameOrId, ?array $settings = null): ?array
+    {
+        $needle = strtolower(trim($nameOrId));
+        if ($needle === '') {
+            return null;
+        }
+        $cfg = $settings ?? self::all();
+        foreach ((array) ($cfg['test_profiles'] ?? []) as $p) {
+            if (! is_array($p)) {
+                continue;
+            }
+            if (strtolower((string) ($p['id'] ?? '')) === $needle || strtolower((string) ($p['name'] ?? '')) === $needle) {
+                return $p;
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -34,6 +34,7 @@ final class MtrCaptureCommand extends Command
         {--external : Also capture configured External / SaaS targets}
         {--baseline : Pin captured snapshots as baselines}
         {--limit=50 : Maximum number of devices to probe in one run}
+        {--profile= : Run a saved Named Test Profile by ID or name (e.g. --profile=SAP)}
         {--adaptive : Use Adaptive Probing Frequency & Incident-Capture Policy (skips targets not yet due)}
         {--from-settings : Run using the Scheduled Capture settings configured in the LibreNMS UI}';
 
@@ -60,6 +61,50 @@ final class MtrCaptureCommand extends Command
         $groupsOpt = (array) $this->option('group');
         $asBaseline = (bool) $this->option('baseline');
         $limit = SettingsStore::clampInt((int) $this->option('limit'), 1, 200);
+        $profileOpt = trim((string) ($this->option('profile') ?? ''));
+        $activeProfile = null;
+        $profileExternalTargets = [];
+
+        if ($profileOpt !== '') {
+            $activeProfile = SettingsStore::findTestProfile($profileOpt, $settings);
+            if ($activeProfile === null) {
+                $this->error("Named Test Profile '{$profileOpt}' not found in settings.");
+
+                return self::FAILURE;
+            }
+            if (empty($activeProfile['enabled'])) {
+                $this->warn("Named Test Profile '{$activeProfile['name']}' is disabled.");
+
+                return self::SUCCESS;
+            }
+            // Parse profile targets: `group:<Name>` -> device groups; existing devices -> device; else external target
+            $rawTargets = array_values(array_filter(array_map('trim', explode(',', (string) ($activeProfile['targets'] ?? '')))));
+            foreach ($rawTargets as $rt) {
+                if (stripos($rt, 'group:') === 0) {
+                    $groupsOpt[] = trim(substr($rt, 6));
+                } elseif (class_exists(Device::class) && Device::query()->where('hostname', $rt)->exists()) {
+                    $devicesOpt[] = $rt;
+                } else {
+                    $profileExternalTargets[] = [
+                        'id' => 'profile-'.$activeProfile['id'].'-'.substr(md5($rt), 0, 6),
+                        'name' => $activeProfile['name'].': '.$rt,
+                        'target' => $rt,
+                        'protocol' => (string) ($activeProfile['protocol'] ?? 'icmp'),
+                        'port' => (int) ($activeProfile['port'] ?? 443),
+                        'enabled' => true,
+                    ];
+                }
+            }
+            $this->info(sprintf(
+                'Applying Named Test Profile "%s" [%s port=%d, DSCP=%d, size=%dB, count=%d]...',
+                (string) $activeProfile['name'],
+                strtoupper((string) $activeProfile['protocol']),
+                (int) $activeProfile['port'],
+                (int) $activeProfile['tos'],
+                (int) $activeProfile['packet_size'],
+                (int) $activeProfile['count']
+            ));
+        }
 
         if ($fromSettings) {
             if ($groupsOpt === [] && ! empty($settings['schedule_groups'])) {
@@ -81,20 +126,39 @@ final class MtrCaptureCommand extends Command
 
         $devices = $this->resolveDevices($devicesOpt, $groupsOpt, $pollerGroup, $limit);
         $runExternal = (bool) $this->option('external') || $fromSettings;
-        $externalTargets = $runExternal
-            ? array_values(array_filter((array) ($settings['external_targets'] ?? []), static fn (mixed $e): bool => is_array($e) && ! empty($e['enabled'])))
-            : [];
+        $externalTargets = $profileExternalTargets;
+        if ($runExternal) {
+            $externalTargets = array_merge(
+                $externalTargets,
+                array_values(array_filter((array) ($settings['external_targets'] ?? []), static fn (mixed $e): bool => is_array($e) && ! empty($e['enabled'])))
+            );
+        }
 
         if ($devices === [] && $externalTargets === []) {
-            $this->warn('No matching active devices or external targets found. Specify --group=<name>, --device=<id|hostname>, --external, or configure Scheduled Captures in Settings.');
+            $this->warn('No matching active devices or external targets found. Specify --group=<name>, --device=<id|hostname>, --profile=<name>, --external, or configure Scheduled Captures in Settings.');
 
             return self::SUCCESS;
         }
 
-        $protocol = trim((string) ($this->option('protocol') ?: $settings['default_protocol']));
-        $count = (int) ($this->option('count') ?: $settings['default_count']);
+        $protocol = trim((string) ($this->option('protocol') ?: ($activeProfile['protocol'] ?? $settings['default_protocol'])));
+        $count = (int) ($this->option('count') ?: ($activeProfile['count'] ?? $settings['default_count']));
+        $profilePort = (int) ($activeProfile['port'] ?? $settings['default_tcp_port']);
+        $profileTos = (int) ($activeProfile['tos'] ?? 0);
+        $profilePacketSize = isset($activeProfile['packet_size']) ? (int) $activeProfile['packet_size'] : null;
+        $profileConfirm = ! empty($activeProfile['confirm_repeat']);
+        $profileWarnRtt = $activeProfile['warn_rtt_ms'] ?? null;
+        $profileDegLoss = $activeProfile['degraded_loss_pct'] ?? null;
+        $profileExcludeMaint = $activeProfile !== null && ! empty($activeProfile['exclude_maintenance']);
         $vantagesOpt = array_values(array_filter(array_map('trim', (array) $this->option('vantage'))));
         $allVantages = (bool) $this->option('all-vantages');
+        if ($activeProfile !== null && $vantagesOpt === [] && ! $allVantages) {
+            $pv = (string) ($activeProfile['vantage'] ?? 'auto');
+            if ($pv === 'all') {
+                $allVantages = true;
+            } elseif ($pv !== '' && $pv !== 'auto') {
+                $vantagesOpt = [$pv];
+            }
+        }
         $schedMode = (string) ($settings['schedule_vantage_mode'] ?? 'auto');
         $schedSelected = array_values(array_filter(array_map('trim', explode(',', (string) ($settings['schedule_vantages'] ?? '')))));
 
@@ -115,8 +179,12 @@ final class MtrCaptureCommand extends Command
         $failCount = 0;
 
         foreach ($devices as $device) {
+            if ($profileExcludeMaint && SettingsStore::isDeviceInMaintenance((int) $device->device_id)) {
+                $skippedCount++;
+                continue;
+            }
             $effCount = $count;
-            $confirmRepeat = false;
+            $confirmRepeat = $profileConfirm;
             $adaptiveAllVantages = false;
 
             if ($adaptive) {
@@ -152,7 +220,12 @@ final class MtrCaptureCommand extends Command
                         'protocol' => $protocol,
                         'count' => $effCount,
                         'confirm_repeat' => $confirmRepeat,
-                        'port' => (int) $settings['default_tcp_port'],
+                        'port' => $profilePort,
+                        'tos' => $profileTos,
+                        'packet_size' => $profilePacketSize,
+                        'warn_rtt_ms' => $profileWarnRtt,
+                        'degraded_loss_pct' => $profileDegLoss,
+                        'note' => $activeProfile !== null ? 'profile:'.$activeProfile['id'] : null,
                         'resolve_dns' => (bool) $settings['resolve_dns'],
                     ],
                     'scheduler',

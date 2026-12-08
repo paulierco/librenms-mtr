@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.0 — Named Test Profiles (Reusable Enterprise Monitoring Templates)
+- **7 Built-in Enterprise Presets (`SettingsStore::defaultTestProfiles`):** Pre-seeded reusable templates for **Standard WAN** (ICMP / BE), **Microsoft 365** (TCP 443 / BE), **SAP** (TCP 3200 / AF21), **Voice** (UDP 5060 / EF), **Video** (UDP 3478 / AF41), **VPN** (ICMP 1400B MTU / BE), and **OT** (restricted ICMP/TCP / CS4).
+- **Complete Profile Configuration:** Each profile supports **schedule**, **source probe**, **targets** (`group:<DeviceGroup>`, hostnames, or external IPs), **protocol & port**, **DSCP priority**, **packet size**, **cycles**, **custom alert thresholds**, **retention days**, **LibreNMS maintenance window exclusion**, and **repeat-confirmation / retry policy**.
+- **Fleet-Wide Execution & Device Toolbar:** Apply any profile across hundreds of devices via **Settings → Named Test Profiles → ▶ Run**, LibreNMS's built-in scheduler (automatic per-profile schedule), CLI (`php artisan mtr:capture --profile="SAP"`), or the new **Profile** quick-preset selector in the **Device `MTR` Tab** toolbar.
+
 ## 3.2.0 — Adaptive Probing Frequency & Incident-Capture Policy
 - **Adaptive Probing State Machine (`AdaptiveProbingPolicy`):** Dynamically scales per-path monitoring intervals based on live condition — **60 min** (Healthy, non-critical), **15 min** (Healthy, Critical WAN Device Groups), **5 min** (Warning), **1 min** (Confirmed degradation, burst-capped at 15 min by default to protect router CoPP), **5 min** (Recovery until 3 consecutive healthy samples), then back to the original interval.
 - **Incident-Capture Policy:** Automatically uses lightweight 5-packet checks on healthy paths, standard 10-packet traces on warning/recovery paths, and deep 20-packet multi-vantage repeat-confirmation traces on confirmed degraded paths.

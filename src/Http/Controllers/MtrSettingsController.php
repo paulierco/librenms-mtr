@@ -129,6 +129,53 @@ final class MtrSettingsController extends Controller
             ];
         }
 
+        $testProfiles = [];
+        $tpIds = (array) $request->input('tp_id', []);
+        $tpNames = (array) $request->input('tp_name', []);
+        $tpPurposes = (array) $request->input('tp_purpose', []);
+        $tpProtos = (array) $request->input('tp_protocol', []);
+        $tpPorts = (array) $request->input('tp_port', []);
+        $tpToses = (array) $request->input('tp_tos', []);
+        $tpSizes = (array) $request->input('tp_packet_size', []);
+        $tpCounts = (array) $request->input('tp_count', []);
+        $tpScheds = (array) $request->input('tp_schedule', []);
+        $tpVantages = (array) $request->input('tp_vantage', []);
+        $tpTargets = (array) $request->input('tp_targets', []);
+        $tpWarnRtts = (array) $request->input('tp_warn_rtt', []);
+        $tpDegLosses = (array) $request->input('tp_deg_loss', []);
+        $tpRetentions = (array) $request->input('tp_retention', []);
+        $tpExclMaint = (array) $request->input('tp_exclude_maintenance', []);
+        $tpConfirm = (array) $request->input('tp_confirm_repeat', []);
+        $tpRetries = (array) $request->input('tp_max_retries', []);
+        $tpEnabled = (array) $request->input('tp_enabled', []);
+
+        foreach ($tpNames as $i => $tpName) {
+            $nStr = trim((string) $tpName);
+            if ($nStr === '') {
+                continue;
+            }
+            $testProfiles[] = [
+                'id' => trim((string) ($tpIds[$i] ?? '')),
+                'name' => $nStr,
+                'purpose' => trim((string) ($tpPurposes[$i] ?? '')),
+                'protocol' => (string) ($tpProtos[$i] ?? 'icmp'),
+                'port' => (int) ($tpPorts[$i] ?? 443),
+                'tos' => (int) ($tpToses[$i] ?? 0),
+                'packet_size' => (int) ($tpSizes[$i] ?? 64),
+                'count' => (int) ($tpCounts[$i] ?? 10),
+                'schedule' => (string) ($tpScheds[$i] ?? 'manual'),
+                'vantage' => (string) ($tpVantages[$i] ?? 'auto'),
+                'targets' => (string) ($tpTargets[$i] ?? ''),
+                'warn_rtt_ms' => ($tpWarnRtts[$i] ?? '') !== '' ? (float) $tpWarnRtts[$i] : null,
+                'degraded_loss_pct' => ($tpDegLosses[$i] ?? '') !== '' ? (float) $tpDegLosses[$i] : null,
+                'retention_days' => (int) ($tpRetentions[$i] ?? 30),
+                'exclude_maintenance' => ! empty($tpExclMaint[$i]),
+                'confirm_repeat' => ! empty($tpConfirm[$i]),
+                'max_retries' => (int) ($tpRetries[$i] ?? 1),
+                'enabled' => ! empty($tpEnabled[$i]),
+            ];
+        }
+
         $saved = SettingsStore::save([
             'device_tab' => $request->boolean('device_tab'),
             'mtr_binary' => (string) $request->input('mtr_binary', '/usr/bin/mtr'),
@@ -184,6 +231,7 @@ final class MtrSettingsController extends Controller
             'clear_webhook_secret' => $request->boolean('clear_webhook_secret'),
             'external_targets' => $externalTargets,
             'group_thresholds' => $groupThresholds,
+            'test_profiles' => $testProfiles,
             'vantages' => $vantages,
         ]);
 
@@ -340,6 +388,42 @@ final class MtrSettingsController extends Controller
         return response()->json([
             'ok' => true,
             'message' => 'Scheduled capture started in background (using your saved Groups / Devices / External Targets). Refresh Fleet Overview in a moment to watch results arrive.',
+        ]);
+    }
+
+    public function runProfile(Request $request): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+        $this->authorizeAdmin($request);
+
+        $profileId = trim((string) $request->input('profile', ''));
+        $profile = SettingsStore::findTestProfile($profileId, SettingsStore::all(true));
+        if ($profile === null) {
+            return response()->json(['ok' => false, 'error' => 'Saved test profile not found. Click Save Settings first.'], 404);
+        }
+        if (trim((string) ($profile['targets'] ?? '')) === '') {
+            return response()->json(['ok' => false, 'error' => "Profile '{$profile['name']}' has no targets configured (add device groups, hostnames, or IPs)."], 422);
+        }
+
+        $artisan = base_path('artisan');
+        $phpBin = PHP_BINARY ?: '/usr/bin/php';
+        $logDir = storage_path('app/librenms-mtr');
+        if (! is_dir($logDir)) {
+            @mkdir($logDir, 0775, true);
+        }
+        $logFile = $logDir.'/profile-'.preg_replace('/[^a-z0-9_-]/i', '_', (string) $profile['id']).'.log';
+        $cmd = sprintf(
+            'nohup %s %s mtr:capture --profile=%s > %s 2>&1 &',
+            escapeshellarg($phpBin),
+            escapeshellarg($artisan),
+            escapeshellarg((string) $profile['id']),
+            escapeshellarg($logFile)
+        );
+        @exec($cmd);
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Profile '{$profile['name']}' started in background.",
         ]);
     }
 

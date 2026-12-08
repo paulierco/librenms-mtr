@@ -27,6 +27,7 @@
      data-test-vantage-url="{{ route('mtr_plugin.settings.test_vantage') }}"
      data-install-vantage-url="{{ route('mtr_plugin.settings.install_vantage') }}"
      data-run-schedule-url="{{ route('mtr_plugin.settings.run_schedule') }}"
+     data-run-profile-url="{{ route('mtr_plugin.settings.run_profile') }}"
      data-csrf="{{ csrf_token() }}"
      style="max-width: 1080px;">
 
@@ -478,6 +479,90 @@
                 <p id="mtr-gt-empty" class="text-muted" style="margin: 4px 0 0 0; font-size: 12px; {{ count($groupThresholdsList) > 0 ? 'display:none;' : '' }}">
                     No custom group thresholds configured (using defaults). Click <strong>+ Add Group Threshold</strong> to override per Device Group.
                 </p>
+            </div>
+        </div>
+
+        @php
+            $testProfilesList = is_array($settings['test_profiles'] ?? null) ? $settings['test_profiles'] : [];
+        @endphp
+        <div class="panel panel-default">
+            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                <strong><i class="fa fa-sliders"></i> Named Test Profiles <small style="font-weight: normal; opacity: 0.75;">(Reusable templates for WAN, M365, SAP, Voice, Video, VPN, OT)</small></strong>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                    <span id="mtr-run-prof-status" style="font-size: 11px;"></span>
+                    <button type="button" id="mtr-add-tp-btn" class="btn btn-xs btn-default"><i class="fa fa-plus"></i> Add Profile</button>
+                </div>
+            </div>
+            <div class="panel-body">
+                <p class="help-block" style="margin-top: 0;">Define reusable monitoring profiles and apply them to hundreds of devices via <code>Targets</code> (comma-separated LibreNMS Device Group names like <code>group:WAN</code>, hostnames, or external IPs), scheduled runs, CLI (<code>php artisan mtr:capture --profile="SAP"</code>), or the Device MTR tab toolbar.</p>
+                <div id="mtr-tp-container">
+                    @foreach ($testProfilesList as $i => $tp)
+                        <div class="mtr-tp-row" style="margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid rgba(128,128,128,0.18);">
+                            <input type="hidden" data-field="tp_id" name="tp_id[{{ $i }}]" value="{{ $tp['id'] ?? '' }}">
+                            <div class="row">
+                                <div class="col-sm-2"><input type="text" data-field="tp_name" name="tp_name[{{ $i }}]" class="form-control input-sm" placeholder="Profile Name" value="{{ $tp['name'] ?? '' }}"></div>
+                                <div class="col-sm-2"><input type="text" data-field="tp_purpose" name="tp_purpose[{{ $i }}]" class="form-control input-sm" placeholder="Purpose" value="{{ $tp['purpose'] ?? '' }}"></div>
+                                <div class="col-sm-1">
+                                    <select data-field="tp_protocol" name="tp_protocol[{{ $i }}]" class="form-control input-sm">
+                                        <option value="icmp" {{ ($tp['protocol'] ?? 'icmp') === 'icmp' ? 'selected' : '' }}>ICMP</option>
+                                        <option value="tcp" {{ ($tp['protocol'] ?? 'icmp') === 'tcp' ? 'selected' : '' }}>TCP</option>
+                                        <option value="udp" {{ ($tp['protocol'] ?? 'icmp') === 'udp' ? 'selected' : '' }}>UDP</option>
+                                    </select>
+                                </div>
+                                <div class="col-sm-1"><input type="number" min="1" max="65535" data-field="tp_port" name="tp_port[{{ $i }}]" class="form-control input-sm" title="TCP/UDP Port" value="{{ $tp['port'] ?? 443 }}"></div>
+                                <div class="col-sm-2">
+                                    <select data-field="tp_tos" name="tp_tos[{{ $i }}]" class="form-control input-sm" title="DSCP / QoS Priority">
+                                        <option value="0" {{ (int) ($tp['tos'] ?? 0) === 0 ? 'selected' : '' }}>BE (CS0 / 0)</option>
+                                        <option value="184" {{ (int) ($tp['tos'] ?? 0) === 184 ? 'selected' : '' }}>EF Voice (184)</option>
+                                        <option value="136" {{ (int) ($tp['tos'] ?? 0) === 136 ? 'selected' : '' }}>AF41 Video (136)</option>
+                                        <option value="72" {{ (int) ($tp['tos'] ?? 0) === 72 ? 'selected' : '' }}>AF21 Critical (72)</option>
+                                        <option value="128" {{ (int) ($tp['tos'] ?? 0) === 128 ? 'selected' : '' }}>CS4 OT/Ctrl (128)</option>
+                                        <option value="32" {{ (int) ($tp['tos'] ?? 0) === 32 ? 'selected' : '' }}>CS1 Bulk (32)</option>
+                                    </select>
+                                </div>
+                                <div class="col-sm-1"><input type="number" min="64" max="1500" data-field="tp_packet_size" name="tp_packet_size[{{ $i }}]" class="form-control input-sm" title="Packet size (bytes)" value="{{ $tp['packet_size'] ?? 64 }}"></div>
+                                <div class="col-sm-1"><input type="number" min="3" max="50" data-field="tp_count" name="tp_count[{{ $i }}]" class="form-control input-sm" title="Packet cycles" value="{{ $tp['count'] ?? 10 }}"></div>
+                                <div class="col-sm-2 text-right" style="padding-top: 3px; white-space: nowrap;">
+                                    <label class="checkbox-inline" style="margin-right: 4px;"><input type="checkbox" data-field="tp_enabled" name="tp_enabled[{{ $i }}]" value="1" {{ ! empty($tp['enabled']) ? 'checked' : '' }}> On</label>
+                                    <button type="button" class="btn btn-xs btn-primary mtr-run-tp" data-profile-id="{{ $tp['id'] ?? '' }}" title="Run this saved profile now"><i class="fa fa-play"></i></button>
+                                    <button type="button" class="btn btn-xs btn-danger mtr-remove-tp" title="Remove profile"><i class="fa fa-trash"></i></button>
+                                </div>
+                            </div>
+                            <div class="row" style="margin-top: 5px;">
+                                <div class="col-sm-2">
+                                    <select data-field="tp_schedule" name="tp_schedule[{{ $i }}]" class="form-control input-sm" title="Schedule">
+                                        <option value="manual" {{ ($tp['schedule'] ?? 'manual') === 'manual' ? 'selected' : '' }}>Manual only</option>
+                                        <option value="hourly" {{ ($tp['schedule'] ?? 'manual') === 'hourly' ? 'selected' : '' }}>Hourly</option>
+                                        <option value="every_six_hours" {{ ($tp['schedule'] ?? 'manual') === 'every_six_hours' ? 'selected' : '' }}>Every 6 Hours</option>
+                                        <option value="daily" {{ ($tp['schedule'] ?? 'manual') === 'daily' ? 'selected' : '' }}>Daily</option>
+                                        <option value="weekly" {{ ($tp['schedule'] ?? 'manual') === 'weekly' ? 'selected' : '' }}>Weekly</option>
+                                    </select>
+                                </div>
+                                <div class="col-sm-2">
+                                    <select data-field="tp_vantage" name="tp_vantage[{{ $i }}]" class="form-control input-sm" title="Source Probe">
+                                        <option value="auto" {{ ($tp['vantage'] ?? 'auto') === 'auto' ? 'selected' : '' }}>Probe: Auto</option>
+                                        <option value="local" {{ ($tp['vantage'] ?? 'auto') === 'local' ? 'selected' : '' }}>Probe: Local</option>
+                                        <option value="all" {{ ($tp['vantage'] ?? 'auto') === 'all' ? 'selected' : '' }}>Probe: All</option>
+                                        @foreach ($vantagesList as $v)
+                                            @if (! empty($v['id']))
+                                                <option value="{{ $v['id'] }}" {{ ($tp['vantage'] ?? 'auto') === $v['id'] ? 'selected' : '' }}>{{ $v['name'] }}</option>
+                                            @endif
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-sm-3"><input type="text" data-field="tp_targets" name="tp_targets[{{ $i }}]" class="form-control input-sm" style="font-family:monospace;" placeholder="group:WAN, host, or IP" title="Comma-separated targets (prefix Device Groups with group:)" value="{{ $tp['targets'] ?? '' }}"></div>
+                                <div class="col-sm-1"><input type="number" step="0.1" min="1" max="5000" data-field="tp_warn_rtt" name="tp_warn_rtt[{{ $i }}]" class="form-control input-sm" placeholder="ms" title="Warning RTT (ms)" value="{{ $tp['warn_rtt_ms'] ?? '' }}"></div>
+                                <div class="col-sm-1"><input type="number" step="0.1" min="0.1" max="100" data-field="tp_deg_loss" name="tp_deg_loss[{{ $i }}]" class="form-control input-sm" placeholder="%" title="Degraded Loss (%)" value="{{ $tp['degraded_loss_pct'] ?? '' }}"></div>
+                                <div class="col-sm-1"><input type="number" min="1" max="365" data-field="tp_retention" name="tp_retention[{{ $i }}]" class="form-control input-sm" title="Retention (days)" value="{{ $tp['retention_days'] ?? 30 }}"></div>
+                                <div class="col-sm-2" style="padding-top: 3px; font-size: 11px; white-space: nowrap;">
+                                    <label class="checkbox-inline" style="margin-right: 4px;" title="Exclude LibreNMS maintenance windows"><input type="checkbox" data-field="tp_exclude_maintenance" name="tp_exclude_maintenance[{{ $i }}]" value="1" {{ ! empty($tp['exclude_maintenance']) ? 'checked' : '' }}> Maint</label>
+                                    <label class="checkbox-inline" style="margin-right: 4px;" title="Run repeat confirmation on anomalies"><input type="checkbox" data-field="tp_confirm_repeat" name="tp_confirm_repeat[{{ $i }}]" value="1" {{ ! empty($tp['confirm_repeat']) ? 'checked' : '' }}> Confirm</label>
+                                    <input type="hidden" data-field="tp_max_retries" name="tp_max_retries[{{ $i }}]" value="{{ $tp['max_retries'] ?? 1 }}">
+                                </div>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
             </div>
         </div>
 
@@ -964,6 +1049,84 @@
                 '<div class="col-sm-1 text-right" style="padding-top:3px;"><button type="button" class="btn btn-xs btn-danger mtr-remove-gt" title="Remove rule"><i class="fa fa-trash"></i></button></div>';
             gtContainer.appendChild(row);
             reindexGt();
+        });
+    }
+
+    const tpContainer = document.getElementById('mtr-tp-container');
+    const addTpBtn = document.getElementById('mtr-add-tp-btn');
+    const runProfStatus = document.getElementById('mtr-run-prof-status');
+
+    function reindexTp() {
+        if (!tpContainer) return;
+        tpContainer.querySelectorAll('.mtr-tp-row').forEach((row, idx) => {
+            row.querySelectorAll('[data-field]').forEach(el => { el.name = el.dataset.field + '[' + idx + ']'; });
+        });
+    }
+
+    if (tpContainer) {
+        tpContainer.addEventListener('click', async (e) => {
+            const del = e.target.closest('.mtr-remove-tp');
+            if (del) {
+                const row = del.closest('.mtr-tp-row');
+                if (row) { row.remove(); reindexTp(); }
+                return;
+            }
+            const runBtn = e.target.closest('.mtr-run-tp');
+            if (runBtn && runProfStatus) {
+                const pid = runBtn.dataset.profileId || '';
+                runBtn.disabled = true;
+                runProfStatus.textContent = 'Starting profile...';
+                try {
+                    const res = await fetch(root.dataset.runProfileUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': root.dataset.csrf },
+                        body: JSON.stringify({ profile: pid })
+                    });
+                    const data = await res.json();
+                    runProfStatus.style.color = (res.ok && data.ok) ? '#3c763d' : '#a94442';
+                    runProfStatus.textContent = (res.ok && data.ok) ? ('✓ ' + (data.message || 'Started')) : ('✗ ' + (data.error || 'Failed'));
+                } catch (err) {
+                    runProfStatus.style.color = '#a94442';
+                    runProfStatus.textContent = '✗ Request failed';
+                } finally {
+                    runBtn.disabled = false;
+                }
+            }
+        });
+    }
+
+    if (addTpBtn && tpContainer) {
+        addTpBtn.addEventListener('click', () => {
+            const idx = tpContainer.querySelectorAll('.mtr-tp-row').length;
+            const row = document.createElement('div');
+            row.className = 'mtr-tp-row';
+            row.style.cssText = 'margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid rgba(128,128,128,0.18);';
+            row.innerHTML =
+                '<input type="hidden" data-field="tp_id" name="tp_id[' + idx + ']" value="">' +
+                '<div class="row">' +
+                '<div class="col-sm-2"><input type="text" data-field="tp_name" name="tp_name[' + idx + ']" class="form-control input-sm" placeholder="Profile Name"></div>' +
+                '<div class="col-sm-2"><input type="text" data-field="tp_purpose" name="tp_purpose[' + idx + ']" class="form-control input-sm" placeholder="Purpose"></div>' +
+                '<div class="col-sm-1"><select data-field="tp_protocol" name="tp_protocol[' + idx + ']" class="form-control input-sm"><option value="icmp">ICMP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>' +
+                '<div class="col-sm-1"><input type="number" min="1" max="65535" data-field="tp_port" name="tp_port[' + idx + ']" class="form-control input-sm" value="443"></div>' +
+                '<div class="col-sm-2"><select data-field="tp_tos" name="tp_tos[' + idx + ']" class="form-control input-sm"><option value="0">BE (CS0 / 0)</option><option value="184">EF Voice (184)</option><option value="136">AF41 Video (136)</option><option value="72">AF21 Critical (72)</option><option value="128">CS4 OT/Ctrl (128)</option><option value="32">CS1 Bulk (32)</option></select></div>' +
+                '<div class="col-sm-1"><input type="number" min="64" max="1500" data-field="tp_packet_size" name="tp_packet_size[' + idx + ']" class="form-control input-sm" value="64"></div>' +
+                '<div class="col-sm-1"><input type="number" min="3" max="50" data-field="tp_count" name="tp_count[' + idx + ']" class="form-control input-sm" value="10"></div>' +
+                '<div class="col-sm-2 text-right" style="padding-top:3px;white-space:nowrap;">' +
+                '<label class="checkbox-inline" style="margin-right:4px;"><input type="checkbox" data-field="tp_enabled" name="tp_enabled[' + idx + ']" value="1" checked> On</label>' +
+                '<button type="button" class="btn btn-xs btn-danger mtr-remove-tp" title="Remove profile"><i class="fa fa-trash"></i></button></div></div>' +
+                '<div class="row" style="margin-top:5px;">' +
+                '<div class="col-sm-2"><select data-field="tp_schedule" name="tp_schedule[' + idx + ']" class="form-control input-sm"><option value="manual">Manual only</option><option value="hourly">Hourly</option><option value="every_six_hours">Every 6 Hours</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></div>' +
+                '<div class="col-sm-2"><select data-field="tp_vantage" name="tp_vantage[' + idx + ']" class="form-control input-sm"><option value="auto">Probe: Auto</option><option value="local">Probe: Local</option><option value="all">Probe: All</option></select></div>' +
+                '<div class="col-sm-3"><input type="text" data-field="tp_targets" name="tp_targets[' + idx + ']" class="form-control input-sm" style="font-family:monospace;" placeholder="group:WAN, host, or IP"></div>' +
+                '<div class="col-sm-1"><input type="number" step="0.1" min="1" max="5000" data-field="tp_warn_rtt" name="tp_warn_rtt[' + idx + ']" class="form-control input-sm" placeholder="ms"></div>' +
+                '<div class="col-sm-1"><input type="number" step="0.1" min="0.1" max="100" data-field="tp_deg_loss" name="tp_deg_loss[' + idx + ']" class="form-control input-sm" placeholder="%"></div>' +
+                '<div class="col-sm-1"><input type="number" min="1" max="365" data-field="tp_retention" name="tp_retention[' + idx + ']" class="form-control input-sm" value="30"></div>' +
+                '<div class="col-sm-2" style="padding-top:3px;font-size:11px;white-space:nowrap;">' +
+                '<label class="checkbox-inline" style="margin-right:4px;"><input type="checkbox" data-field="tp_exclude_maintenance" name="tp_exclude_maintenance[' + idx + ']" value="1" checked> Maint</label>' +
+                '<label class="checkbox-inline" style="margin-right:4px;"><input type="checkbox" data-field="tp_confirm_repeat" name="tp_confirm_repeat[' + idx + ']" value="1"> Confirm</label>' +
+                '<input type="hidden" data-field="tp_max_retries" name="tp_max_retries[' + idx + ']" value="1"></div></div>';
+            tpContainer.appendChild(row);
+            reindexTp();
         });
     }
 

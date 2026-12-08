@@ -67,6 +67,7 @@ final class MtrDataService
             'defaultCount' => (int) $settings['default_count'],
             'defaultTcpPort' => (int) $settings['default_tcp_port'],
             'allowCustomTargets' => (bool) $settings['allow_custom_targets'],
+            'testProfiles' => array_values(array_filter((array) ($settings['test_profiles'] ?? []), static fn (mixed $p): bool => is_array($p) && ! empty($p['enabled']))),
             'binaryCheck' => $this->runner->testLocalBinary((string) $settings['mtr_binary']),
         ];
     }

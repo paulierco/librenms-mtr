@@ -77,6 +77,28 @@ final class MtrServiceProvider extends ServiceProvider
 
         $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
             $settings = SettingsStore::all();
+
+            // Schedule any enabled Named Test Profiles with an automatic cadence
+            foreach ((array) ($settings['test_profiles'] ?? []) as $tp) {
+                if (! is_array($tp) || empty($tp['enabled']) || trim((string) ($tp['targets'] ?? '')) === '') {
+                    continue;
+                }
+                $tpSched = (string) ($tp['schedule'] ?? 'manual');
+                if ($tpSched === 'manual') {
+                    continue;
+                }
+                $tpEvent = $schedule->command('mtr:capture --profile='.escapeshellarg((string) $tp['id']))
+                    ->withoutOverlapping()
+                    ->runInBackground();
+                $time = (string) ($settings['schedule_time'] ?? '06:00');
+                match ($tpSched) {
+                    'hourly' => $tpEvent->hourly(),
+                    'every_six_hours' => $tpEvent->everySixHours(),
+                    'weekly' => $tpEvent->weeklyOn(1, $time),
+                    default => $tpEvent->dailyAt($time),
+                };
+            }
+
             if (empty($settings['schedule_enabled'])) {
                 return;
             }

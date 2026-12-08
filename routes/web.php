@@ -157,6 +157,9 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
 
     Route::post('/settings/run-schedule', [MtrSettingsController::class, 'runSchedule'])
         ->name('settings.run_schedule');
+
+    Route::post('/settings/run-profile', [MtrSettingsController::class, 'runProfile'])
+        ->name('settings.run_profile');
 });
 
 // Stateless Alert Transport / n8n webhook (authenticated by X-Mtr-Webhook-Secret or Bearer token)
