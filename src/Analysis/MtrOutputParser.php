@@ -164,6 +164,9 @@ final class MtrOutputParser
         return [
             'src' => (string) ($mtrMeta['src'] ?? ''),
             'dst' => (string) ($mtrMeta['dst'] ?? ''),
+            'resolved_target' => isset($decoded['resolved_target']) && is_string($decoded['resolved_target'])
+                ? trim($decoded['resolved_target'])
+                : (isset($mtrMeta['resolved_target']) && is_string($mtrMeta['resolved_target']) ? trim($mtrMeta['resolved_target']) : null),
             'hops' => $hops,
             'has_routing_loop' => $loopIps !== [],
             'loop_ips' => array_values(array_keys($loopIps)),

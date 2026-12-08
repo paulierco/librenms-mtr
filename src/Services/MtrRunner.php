@@ -119,10 +119,13 @@ final class MtrRunner
 
         $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
         $parsed = self::parseMtrJson($rawJson);
+        $resolvedTargetIp = is_string($parsed['resolved_target'] ?? null) && $parsed['resolved_target'] !== ''
+            ? $parsed['resolved_target']
+            : self::resolveTargetIp($validatedTarget, $ipVersion);
         $warnRttMs = isset($options['warn_rtt_ms']) && is_numeric($options['warn_rtt_ms']) ? (float) $options['warn_rtt_ms'] : null;
         $degradedLossPct = isset($options['degraded_loss_pct']) && is_numeric($options['degraded_loss_pct']) ? (float) $options['degraded_loss_pct'] : null;
         $histBaseline = is_array($options['historical_baseline'] ?? null) ? $options['historical_baseline'] : null;
-        $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops, $histBaseline);
+        $analysis = self::analyzeHops($parsed['hops'], $warnRttMs, $degradedLossPct, $validatedTarget, $maxHops, $histBaseline, $resolvedTargetIp);
 
         // Optional repeat confirmation test when initial trace shows degradation/warning
         if (! empty($options['confirm_repeat']) && ($analysis['summary']['status'] ?? 'healthy') !== 'healthy') {
@@ -151,6 +154,8 @@ final class MtrRunner
         return [
             'ok' => true,
             'target' => $validatedTarget,
+            'requested_target' => $validatedTarget,
+            'resolved_target' => $resolvedTargetIp,
             'vantage_id' => $vantageId,
             'vantage_name' => $vantageName,
             'protocol' => $protocol,
@@ -607,7 +612,8 @@ final class MtrRunner
         ?float $degradedLossPct = null,
         ?string $requestedTarget = null,
         int $maxHops = 30,
-        ?array $historicalBaseline = null
+        ?array $historicalBaseline = null,
+        ?string $resolvedTargetIp = null
     ): array {
         $count = count($hops);
         if ($count === 0) {
@@ -621,6 +627,8 @@ final class MtrRunner
                     'jitter' => 0.0,
                     'status' => 'unreachable',
                     'path_completion' => 'unreachable',
+                    'requested_target' => $requestedTarget,
+                    'resolved_target' => $resolvedTargetIp,
                     'destination_reached' => false,
                     'confidence_score' => 25,
                     'confidence_level' => 'low',
@@ -636,19 +644,22 @@ final class MtrRunner
         $targetLoss = (float) ($targetHop['loss'] ?? 0.0);
         $targetSnt = (int) ($targetHop['snt'] ?? 0);
 
-        // 1. Verify whether the requested destination was actually reached vs incomplete path / destination filtering
+        // 1. Verify whether the requested destination was actually reached using normalized binary IP comparison
+        //    (covers IPv4, normalized IPv6, and hostname targets resolved via internal DNS)
         $destReached = ! empty($targetHop) && empty($targetHop['is_timeout']) && $targetLoss < 100.0;
-        if ($destReached && $requestedTarget !== null && trim($requestedTarget) !== '') {
+        $lastIp = trim((string) ($targetHop['ip'] ?? ''));
+        $lastHost = strtolower(trim((string) ($targetHop['host'] ?? '')));
+
+        $expectedIp = ($resolvedTargetIp !== null && filter_var(trim($resolvedTargetIp), FILTER_VALIDATE_IP) !== false)
+            ? trim($resolvedTargetIp)
+            : (($requestedTarget !== null && filter_var(trim($requestedTarget), FILTER_VALIDATE_IP) !== false) ? trim($requestedTarget) : null);
+
+        if ($destReached && $expectedIp !== null) {
+            $destReached = self::ipsEqual($lastIp, $expectedIp) || self::ipsEqual($lastHost, $expectedIp);
+        } elseif ($destReached && $requestedTarget !== null && trim($requestedTarget) !== '') {
             $reqClean = strtolower(trim($requestedTarget));
-            $lastIp = strtolower(trim((string) ($targetHop['ip'] ?? '')));
-            $lastHost = strtolower(trim((string) ($targetHop['host'] ?? '')));
-            if (filter_var($reqClean, FILTER_VALIDATE_IP) !== false) {
-                $destReached = ($lastIp === $reqClean || $lastHost === $reqClean);
-            } else {
-                // Hostname target: if we hit maxHops and neither host nor ip matches, treat as incomplete TTL limit
-                if ($count >= $maxHops && $lastHost !== $reqClean && $lastIp !== $reqClean) {
-                    $destReached = false;
-                }
+            if ($count >= $maxHops && $lastHost !== $reqClean && strtolower($lastIp) !== $reqClean) {
+                $destReached = false;
             }
         }
 
@@ -864,6 +875,8 @@ final class MtrRunner
                 'rtt_baseline_delta_ms' => $rttBaselineDelta,
                 'status' => $status,
                 'path_completion' => $pathCompletion,
+                'requested_target' => $requestedTarget,
+                'resolved_target' => $expectedIp,
                 'destination_reached' => $destReached,
                 'confidence_score' => $confidence,
                 'confidence_level' => $confidenceLevel,
@@ -953,6 +966,63 @@ final class MtrRunner
             'shared_fault_ip' => null,
             'summary' => "All {$n} probes observe loss on different transit hops — likely destination-side or downstream access issue.",
         ];
+    }
+
+    /**
+     * Compare two IPv4 or IPv6 addresses by normalized binary representation (inet_pton).
+     */
+    public static function ipsEqual(string $a, string $b): bool
+    {
+        $ca = trim($a);
+        $cb = trim($b);
+        if ($ca === '' || $cb === '') {
+            return false;
+        }
+        $pa = @inet_pton($ca);
+        $pb = @inet_pton($cb);
+        if ($pa === false || $pb === false) {
+            return false;
+        }
+
+        return $pa === $pb;
+    }
+
+    /**
+     * Resolve a hostname to its IP using the host's internal DNS resolver (zero internet dependency).
+     */
+    public static function resolveTargetIp(string $target, string $ipVersion = 'auto'): ?string
+    {
+        $clean = trim($target);
+        if ($clean === '') {
+            return null;
+        }
+        if (filter_var($clean, FILTER_VALIDATE_IP) !== false) {
+            return $clean;
+        }
+
+        $ver = self::normalizeIpVersion($ipVersion);
+        if ($ver === '6') {
+            $recs = @dns_get_record($clean, DNS_AAAA);
+            if (is_array($recs) && ! empty($recs[0]['ipv6'])) {
+                return (string) $recs[0]['ipv6'];
+            }
+
+            return null;
+        }
+
+        $v4 = @gethostbyname($clean);
+        if (is_string($v4) && $v4 !== $clean && filter_var($v4, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            return $v4;
+        }
+
+        if ($ver === 'auto') {
+            $recs = @dns_get_record($clean, DNS_AAAA);
+            if (is_array($recs) && ! empty($recs[0]['ipv6'])) {
+                return (string) $recs[0]['ipv6'];
+            }
+        }
+
+        return null;
     }
 
     public static function normalizeIpVersion(string $version): string

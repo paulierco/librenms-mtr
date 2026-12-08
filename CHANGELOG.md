@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.9.3 — Hostname Destination Verification & Binary IPv6 Comparison (Audit 2.5)
+- **Internal DNS Target Resolution (`MtrRunner::resolveTargetIp`):** Resolves hostname targets via the executing host's internal DNS (`requested_target` + `resolved_target`) and verifies the final responding hop against the resolved IP even on short traces (< max TTL), preventing false-healthy results when an intermediate router stops responding.
+- **Normalized Binary IPv6 Comparison (`MtrRunner::ipsEqual`):** Compares IPv4 and IPv6 addresses via `inet_pton()` so expanded and compressed IPv6 notations (e.g. `2001:0db8::0001` vs. `2001:db8::1`) match accurately.
+
 ## 4.9.2 — Strict 5-State LAN Assessment & Unknown Node Status Default (Audit 2.3 & 2.4)
 - **5-State LAN Assessment (`ResponsibilityDetector` — Audit 2.3):** Added explicit `lan_assessment` (`verified_healthy`, `partially_healthy`, `degraded`, `unknown`, `not_applicable`). A single healthy LAN core with unknown access/distribution/firewall/WAN-edge stages is classified as `partially_healthy` and returns **`Insufficient evidence`** instead of prematurely escalating to the WAN team.
 - **Missing Node Status Default (`ResponsibilityDetector` — Audit 2.4):** Nodes missing a `status` key now default to `unknown` instead of `healthy`.

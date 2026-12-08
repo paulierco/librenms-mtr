@@ -1597,4 +1597,31 @@ ok(
     '2.4: treats nodes with missing status key as unknown instead of healthy'
 );
 
+// 2.5 (v4.9.3): Hostname destination verification via resolved IP + normalized binary IPv6 comparison
+$hostShortHops = [
+    ['hop' => 1, 'host' => '10.10.1.1', 'ip' => '10.10.1.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 10, 'avg' => 1.0, 'wrst' => 1.2, 'stdev' => 0.1, 'delta_ms' => 1.0],
+    ['hop' => 2, 'host' => '10.10.2.1', 'ip' => '10.10.2.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 10, 'avg' => 2.0, 'wrst' => 2.3, 'stdev' => 0.1, 'delta_ms' => 1.0],
+    ['hop' => 3, 'host' => '10.10.3.1', 'ip' => '10.10.3.1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 10, 'avg' => 3.0, 'wrst' => 3.4, 'stdev' => 0.1, 'delta_ms' => 1.0],
+];
+$hostUnreached = MtrRunner::analyzeHops($hostShortHops, null, null, 'server.internal.company', 30, null, '10.50.20.15');
+ok(
+    $hostUnreached['summary']['requested_target'] === 'server.internal.company'
+    && $hostUnreached['summary']['resolved_target'] === '10.50.20.15'
+    && $hostUnreached['summary']['destination_reached'] === false
+    && $hostUnreached['summary']['status'] === 'unreachable'
+    && $hostUnreached['summary']['end_to_end_loss'] === 100.0,
+    '2.5: rejects short trace to hostname when final hop does not match resolved IP 10.50.20.15'
+);
+
+$ipv6Hops = [
+    ['hop' => 1, 'host' => '2001:db8::1', 'ip' => '2001:db8::1', 'is_timeout' => false, 'loss' => 0.0, 'snt' => 10, 'avg' => 4.0, 'wrst' => 4.5, 'stdev' => 0.1, 'delta_ms' => 4.0],
+];
+$ipv6Norm = MtrRunner::analyzeHops($ipv6Hops, null, null, '2001:0db8:0000:0000:0000:0000:0000:0001', 30);
+ok(
+    MtrRunner::ipsEqual('2001:0db8::0001', '2001:db8::1')
+    && $ipv6Norm['summary']['destination_reached'] === true
+    && $ipv6Norm['summary']['status'] === 'healthy',
+    '2.5: compares IPv6 destinations using normalized binary addresses (inet_pton)'
+);
+
 echo "\nAll {$passed} unit assertions passed.\n";
