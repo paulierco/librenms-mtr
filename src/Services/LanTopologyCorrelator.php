@@ -119,7 +119,7 @@ final class LanTopologyCorrelator
                     $fdbRows = DB::table('ports_fdb')
                         ->whereIn('mac_address', array_values(array_unique($rawMacVariants)))
                         ->limit(40)
-                        ->get(['device_id', 'port_id', 'mac_address', 'vlan_id']);
+                        ->get();
                     foreach ($fdbRows as $r) {
                         $did = (int) ($r->device_id ?? 0);
                         if ($did > 0) {
@@ -129,7 +129,7 @@ final class LanTopologyCorrelator
                             'device_id' => $did,
                             'port_id' => (int) ($r->port_id ?? 0),
                             'mac_address' => self::normalizeMac((string) ($r->mac_address ?? '')),
-                            'vlan_id' => (int) ($r->vlan_id ?? 0),
+                            'vlan_id' => (int) ($r->vlan_id ?? $r->vlans_id ?? $r->vlan ?? 0),
                         ];
                     }
                 } catch (Throwable $e) {

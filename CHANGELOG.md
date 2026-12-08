@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.10.2
+
+### Schema Resilience Fix for `ports_fdb`
+- **No hardcoded `vlan_id` column in `ports_fdb` query** (`src/Services/LanTopologyCorrelator.php`): Replaced `->get(['device_id', 'port_id', 'mac_address', 'vlan_id'])` with `->get()` and defensive fallback (`$r->vlan_id ?? $r->vlans_id ?? $r->vlan ?? 0`) so LibreNMS installations whose `ports_fdb` table does not have a `vlan_id` column no longer fail with `SQLSTATE[42S22]: Column not found: 1054 Unknown column 'vlan_id' in 'SELECT'`.
+
 ## 4.10.1 — Granular Per-Table L2 Topology Error Isolation & Diagnostics
 - **Per-Table Query Isolation (`LanTopologyCorrelator`):** Isolated `ipv4_mac`, `ports_fdb`, and `links` into individual `try/catch` blocks with concise SQL error diagnostics so one unavailable table never aborts the rest of the Layer 2 topology walk.
 
