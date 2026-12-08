@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Mtr\Services;
 
 use Illuminate\Support\Facades\DB;
+use LibreNMS\Plugins\Mtr\Contracts\TelemetryStatus;
 use Throwable;
 
 /**
@@ -31,6 +32,8 @@ final class LibreNmsMetricsCorrelator
         if ($deviceId <= 0 || ! class_exists(DB::class)) {
             return null;
         }
+
+        $telemetry = new TelemetryStatus();
 
         try {
             $device = DB::table('devices')
@@ -101,8 +104,8 @@ final class LibreNmsMetricsCorrelator
                     if ($stats !== null) {
                         $crcErrors = (int) ($stats->dot3StatsFCSErrors_delta ?? $stats->dot3StatsFCSErrors ?? 0);
                     }
-                } catch (Throwable) {
-                    // Optional table
+                } catch (Throwable $e) {
+                    $telemetry->recordFailure('ports_statistics', 'CRC / FCS error counters could not be retrieved', $e);
                 }
 
                 $duplexRaw = strtolower(trim((string) ($portRow->ifDuplex ?? '')));
@@ -177,6 +180,7 @@ final class LibreNmsMetricsCorrelator
                 'bgp' => $bgp,
                 'active_alerts' => $alerts,
                 'recent_events' => $events,
+                'telemetry_status' => $telemetry->toArray(),
                 'collected_at' => gmdate('c'),
             ];
 

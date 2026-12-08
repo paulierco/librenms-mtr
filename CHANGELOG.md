@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.8.1 — Structured Telemetry Diagnostics & Failure Logging (Audit 2.10)
+- **Telemetry Status Reporting (`TelemetryStatus`):** Replaced silent `catch (Throwable)` blocks across `LanTopologyCorrelator`, `LibreNmsMetricsCorrelator`, and `SiteWorkspaceService` with structured `TelemetryStatus` tracking that logs underlying DB/schema exceptions via Laravel `Log::warning` and returns `telemetry_complete`, `unavailable_sources`, and `warnings` metadata.
+- **Partial Telemetry Banner in UI:** The Device `MTR` Tab **L2/L3 Path** panel now displays an explicit warning banner whenever any LibreNMS table (`ports_stack`, `ports_stp`, `vlans`, `alerts`, etc.) could not be queried, preventing silent false-healthy assumptions.
+
 ## 4.8.0 — STP-Aware L2 Path Selection, Per-Member LACP Health & 7-Tier Ownership Priority
 - **2.6 (P1) — STP-Aware & FDB-Consistent L2 Path Selection (`LanTopologyCorrelator`):** Queries `ports_stp` forwarding states, skips operationally down or STP-blocked/discarding links in redundant topologies, prefers FDB-consistent transit switches, and returns `partial_topology: true` instead of selecting an arbitrary neighboring switch when no credible path reaches the gateway.
 - **2.7 (P1) — Dual Endpoint & Uplink Port Tracking (`LanTopologyCorrelator`):** Retains both `access_interface` (endpoint-facing) and `uplink_interface` (upstream-facing) separately on Layer 2 nodes.

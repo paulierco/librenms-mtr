@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../src/Contracts/ErrorCode.php';
 require_once __DIR__.'/../src/Contracts/LossClassification.php';
+require_once __DIR__.'/../src/Contracts/TelemetryStatus.php';
 require_once __DIR__.'/../src/Contracts/MtrException.php';
 require_once __DIR__.'/../src/DTO/HopMetric.php';
 require_once __DIR__.'/../src/DTO/TraceResult.php';
@@ -1540,6 +1541,18 @@ $tierResp = ResponsibilityDetector::evaluate(
 ok(
     $tierResp['recommended_team'] === 'LAN team',
     '2.9: LibreNMS device group ownership overrides misleading hostname substring patterns'
+);
+
+// 2.10: TelemetryStatus surfaces DB/schema failures instead of swallowing exceptions silently
+$ts = new \LibreNMS\Plugins\Mtr\Contracts\TelemetryStatus();
+$ts->recordFailure('ports_stack', 'LACP telemetry could not be retrieved', new RuntimeException('Unknown column ifStackStatus'));
+$ts->recordFailure('stp', 'STP telemetry could not be retrieved', new RuntimeException('Table stp missing'));
+$tsOut = $ts->toArray();
+ok(
+    $tsOut['telemetry_complete'] === false
+    && $tsOut['unavailable_sources'] === ['ports_stack', 'stp']
+    && count($tsOut['warnings']) === 2,
+    '2.10: TelemetryStatus emits telemetry_complete=false, unavailable_sources, and warnings on DB failures'
 );
 
 echo "\nAll {$passed} unit assertions passed.\n";

@@ -6,6 +6,7 @@ namespace LibreNMS\Plugins\Mtr\Services;
 
 use Illuminate\Support\Facades\DB;
 use LibreNMS\Plugins\Mtr\Contracts\LossClassification;
+use LibreNMS\Plugins\Mtr\Contracts\TelemetryStatus;
 use Throwable;
 
 /**
@@ -49,6 +50,8 @@ final class LanTopologyCorrelator
                 $targetIp = $candidate;
             }
         }
+
+        $telemetry = new TelemetryStatus();
 
         $context = [
             'arp' => [],
@@ -225,8 +228,8 @@ final class LanTopologyCorrelator
                                 ];
                             }
                         }
-                    } catch (Throwable) {
-                        // ports_stack optional
+                    } catch (Throwable $e) {
+                        $telemetry->recordFailure('ports_stack', 'LACP membership telemetry could not be retrieved', $e);
                     }
 
                     $portRows = DB::table('ports')
@@ -270,8 +273,8 @@ final class LanTopologyCorrelator
                                 'vlan_name' => (string) ($v->vlan_name ?? ''),
                             ];
                         }
-                    } catch (Throwable) {
-                        // vlans optional
+                    } catch (Throwable $e) {
+                        $telemetry->recordFailure('vlans', 'VLAN metadata could not be retrieved', $e);
                     }
                 }
 
@@ -284,8 +287,8 @@ final class LanTopologyCorrelator
                         foreach ($stpRows as $sr) {
                             $context['stp_ports'][(int) $sr->port_id] = strtolower(trim((string) ($sr->state ?? '')));
                         }
-                    } catch (Throwable) {
-                        // ports_stp optional
+                    } catch (Throwable $e) {
+                        $telemetry->recordFailure('ports_stp', 'STP port forwarding state could not be retrieved', $e);
                     }
                 }
 
@@ -300,15 +303,19 @@ final class LanTopologyCorrelator
                     foreach ($alertRows as $a) {
                         $context['active_alerts'][(int) $a->device_id] = (int) $a->cnt;
                     }
-                } catch (Throwable) {
-                    // alerts optional
+                } catch (Throwable $e) {
+                    $telemetry->recordFailure('alerts', 'Active LibreNMS alerts could not be retrieved', $e);
                 }
             }
-        } catch (Throwable) {
-            // Return best-effort L3 path if DB query fails
+        } catch (Throwable $e) {
+            $telemetry->recordFailure('topology_db', 'LibreNMS Layer 2 topology tables could not be queried', $e);
         }
 
         $combined = self::buildCombinedPath($trace, $context);
+        $tsArr = $telemetry->toArray();
+        $combined['telemetry_complete'] = $tsArr['telemetry_complete'];
+        $combined['unavailable_sources'] = $tsArr['unavailable_sources'];
+        $combined['warnings'] = $tsArr['warnings'];
 
         // Automatically attach LibreNMS interface & device health card for the highest-priority
         // degraded or primary associated LAN switch / L3 LibreNMS hop.

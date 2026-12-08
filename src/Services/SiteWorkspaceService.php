@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace LibreNMS\Plugins\Mtr\Services;
 
 use Illuminate\Support\Facades\DB;
+use LibreNMS\Plugins\Mtr\Contracts\TelemetryStatus;
 use Throwable;
 
 /**
@@ -69,6 +70,8 @@ final class SiteWorkspaceService
         if ($locationId <= 0 || ! class_exists(DB::class)) {
             return null;
         }
+
+        $telemetry = new TelemetryStatus();
 
         try {
             $locRow = DB::table('locations')->where('id', $locationId)->first(['id', 'location']);
@@ -145,8 +148,8 @@ final class SiteWorkspaceService
                             ];
                         }
                     }
-                } catch (Throwable) {
-                    // optional
+                } catch (Throwable $e) {
+                    $telemetry->recordFailure('ports', 'Site interface utilization/error telemetry could not be retrieved', $e);
                 }
 
                 // Active alerts for devices in this location
@@ -166,8 +169,8 @@ final class SiteWorkspaceService
                             'timestamp' => (string) ($a->timestamp ?? ''),
                         ];
                     }
-                } catch (Throwable) {
-                    // optional
+                } catch (Throwable $e) {
+                    $telemetry->recordFailure('alerts', 'Site active alerts could not be retrieved', $e);
                 }
 
                 // Recent configuration / Oxidized / reboot changes (last 7 days)
@@ -195,8 +198,8 @@ final class SiteWorkspaceService
                             'message' => mb_strimwidth((string) ($ev->message ?? ''), 0, 150, '…'),
                         ];
                     }
-                } catch (Throwable) {
-                    // optional
+                } catch (Throwable $e) {
+                    $telemetry->recordFailure('eventlog', 'Recent configuration change events could not be retrieved', $e);
                 }
 
                 // Latest MTR snapshots matching devices in this location
@@ -211,9 +214,12 @@ final class SiteWorkspaceService
 
             $report = self::assembleSiteReport($locationName, $devices, $ports, $alerts, $configEvents, $mtrSnapshots);
             $report['location_id'] = $locationId;
+            $report['telemetry_status'] = $telemetry->toArray();
 
             return $report;
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            $telemetry->recordFailure('site_db', 'Site inventory could not be queried from LibreNMS', $e);
+
             return null;
         }
     }

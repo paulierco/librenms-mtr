@@ -1576,6 +1576,11 @@
                 html += '</div>';
                 const verdictColor = p.fault_layer === 'L2' || p.fault_layer === 'L3' ? '#ff7b72' : '#3fb950';
                 html += '<div style="border-top:1px solid #2b313a;margin-top:8px;padding-top:10px;font-size:13px;font-weight:600;color:' + verdictColor + ';">' + esc(p.suspected_problem || '') + '</div>';
+                if (p.telemetry_complete === false && Array.isArray(p.warnings) && p.warnings.length > 0) {
+                    html += '<div style="margin-top:8px;padding:8px 10px;border-radius:6px;background:rgba(210,153,34,0.16);border:1px solid rgba(210,153,34,0.4);color:#e3b341;font-size:12px;">';
+                    html += '<strong><i class="fa fa-exclamation-triangle"></i> Partial telemetry (' + esc((p.unavailable_sources || []).join(', ')) + '):</strong> ' + esc(p.warnings.join('; '));
+                    html += '</div>';
+                }
                 html += '<div style="font-size:11px;color:#8b949e;margin-top:6px;"><i class="fa fa-info-circle"></i> ' + esc(p.inference_note || '') + '</div>';
 
                 if (p.device_health_card) {
