@@ -1566,4 +1566,35 @@ ok(
     'v4.9.1: distinguishes all 5 incident telemetry replay states (preserved, partial, failed, not_requested, pre_preservation)'
 );
 
+// 2.3 & 2.4 (v4.9.2): Single healthy LAN core + unknown access/dist/firewall/WAN-edge must return Insufficient evidence (partially_healthy), and missing node status defaults to unknown
+$partialLanResp = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'unreachable', 'end_to_end_loss' => 100.0, 'destination_reached' => false], 'hops' => []],
+    [
+        'nodes' => [
+            ['layer' => 'L2', 'role' => 'core', 'title' => 'LAN core', 'status' => 'healthy'],
+        ],
+    ]
+);
+ok(
+    $partialLanResp['lan_assessment'] === 'partially_healthy'
+    && $partialLanResp['recommended_team'] === 'Insufficient evidence'
+    && $partialLanResp['evidence_sufficient'] === false,
+    '2.3: returns Insufficient evidence (partially_healthy) when only LAN core is healthy and other LAN/boundary stages are unknown'
+);
+
+$missingNodeStatusResp = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'unreachable', 'end_to_end_loss' => 100.0, 'destination_reached' => false], 'hops' => []],
+    [
+        'nodes' => [
+            ['layer' => 'L2', 'role' => 'access', 'title' => 'Access switch'], // missing 'status' key!
+            ['layer' => 'L2', 'role' => 'core', 'title' => 'LAN core'],         // missing 'status' key!
+        ],
+    ]
+);
+ok(
+    $missingNodeStatusResp['lan_assessment'] === 'unknown'
+    && $missingNodeStatusResp['recommended_team'] === 'Insufficient evidence',
+    '2.4: treats nodes with missing status key as unknown instead of healthy'
+);
+
 echo "\nAll {$passed} unit assertions passed.\n";

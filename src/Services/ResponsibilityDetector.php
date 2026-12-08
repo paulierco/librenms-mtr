@@ -94,7 +94,8 @@ final class ResponsibilityDetector
             if ($stageKey === null || ! isset($stages[$stageKey])) {
                 continue;
             }
-            $nStatus = strtolower((string) ($n['status'] ?? 'healthy'));
+            // 2.4: Missing node status must default to `unknown`, never `healthy`
+            $nStatus = strtolower(trim((string) ($n['status'] ?? 'unknown'))) ?: 'unknown';
             $detail = self::formatStageDetail($n, $nStatus);
             $stages[$stageKey] = self::mergeStage($stages[$stageKey], $nStatus, $detail);
         }
@@ -208,7 +209,24 @@ final class ResponsibilityDetector
         $sev = $firstFaultStage['status'];
         $lanStages = [$stages['access']['status'], $stages['distribution']['status'], $stages['core']['status']];
         $lanObservedCount = count(array_filter($lanStages, static fn (string $s): bool => ! in_array($s, ['unknown', 'not_applicable'], true)));
-        $lanVerifiedHealthy = $lanObservedCount > 0 && count(array_filter($lanStages, static fn (string $s): bool => in_array($s, ['degraded', 'warning'], true))) === 0;
+        $lanDegradedCount = count(array_filter($lanStages, static fn (string $s): bool => in_array($s, ['degraded', 'warning'], true)));
+        $lanUnknownCount = count(array_filter($lanStages, static fn (string $s): bool => $s === 'unknown'));
+        $boundaryHealthy = ($stages['firewall']['status'] === 'healthy' || $stages['wan_edge']['status'] === 'healthy');
+        $isPartialL2 = ! empty($combinedL2L3['partial_topology']);
+
+        // 2.3: Explicit 5-state LAN assessment (verified_healthy, partially_healthy, degraded, unknown, not_applicable)
+        // A single healthy LAN core with unknown access/distribution/firewall/WAN-edge is `partially_healthy`, NOT `verified_healthy`.
+        if ($lanDegradedCount > 0) {
+            $lanAssessment = 'degraded';
+        } elseif ($lanObservedCount === 0) {
+            $lanAssessment = count(array_filter($lanStages, static fn (string $s): bool => $s === 'not_applicable')) === 3
+                ? 'not_applicable'
+                : 'unknown';
+        } elseif (! $isPartialL2 && ($lanUnknownCount === 0 || ($lanObservedCount >= 1 && $boundaryHealthy))) {
+            $lanAssessment = 'verified_healthy';
+        } else {
+            $lanAssessment = 'partially_healthy';
+        }
 
         if (in_array($firstFaultStage['key'], ['access', 'distribution', 'core'], true)) {
             $evidenceSufficient = true;
@@ -218,19 +236,25 @@ final class ResponsibilityDetector
                 $firstFaultStage['detail']
             );
         } elseif ($firstFaultStage['key'] === 'firewall') {
-            $evidenceSufficient = $lanVerifiedHealthy;
-            $narrative = $lanVerifiedHealthy
+            $evidenceSufficient = ($lanAssessment === 'verified_healthy' || ($lanAssessment === 'partially_healthy' && $lanObservedCount >= 2));
+            $narrative = $evidenceSufficient
                 ? sprintf('Observed LAN stages appear healthy; degradation begins at %s (%s). Security / firewall investigation is recommended.', strtolower($firstFaultStage['label']), $firstFaultStage['detail'])
-                : sprintf('Degradation observed at %s (%s), but local LAN stages were not observed. Verify LAN uplink health alongside firewall investigation.', strtolower($firstFaultStage['label']), $firstFaultStage['detail']);
-        } elseif (! $lanVerifiedHealthy && $stages['wan_edge']['status'] !== 'healthy' && $stages['firewall']['status'] !== 'healthy') {
-            // Destination is unreachable/degraded, but zero LAN/firewall/WAN-edge stages were verified healthy -> Insufficient evidence!
+                : sprintf('Degradation observed at %s (%s), but local LAN coverage is incomplete (%s). Verify LAN uplink health alongside firewall investigation.', strtolower($firstFaultStage['label']), $firstFaultStage['detail'], str_replace('_', ' ', $lanAssessment));
+        } elseif ($lanAssessment !== 'verified_healthy' && ! $boundaryHealthy) {
+            // Destination is unreachable/degraded, but LAN + site egress boundary are not verified healthy -> Insufficient evidence!
             $recTeam = 'Insufficient evidence';
             $evidenceSufficient = false;
-            $narrative = sprintf(
-                'Destination shows %s, but local LAN and site boundary stages were not observed. Collect LAN/switch telemetry before escalating to %s.',
-                strtolower($firstFaultStage['detail']),
-                $wanTeam
-            );
+            $narrative = $lanAssessment === 'partially_healthy'
+                ? sprintf(
+                    'Destination shows %s, but only partial LAN telemetry was observed (other LAN and site boundary stages are unknown). Collect full LAN/boundary telemetry before escalating to %s.',
+                    strtolower($firstFaultStage['detail']),
+                    $wanTeam
+                )
+                : sprintf(
+                    'Destination shows %s, but local LAN and site boundary stages were not observed. Collect LAN/switch telemetry before escalating to %s.',
+                    strtolower($firstFaultStage['detail']),
+                    $wanTeam
+                );
         } else {
             $evidenceSufficient = true;
             $narrative = 'Available LAN telemetry does not show an obvious fault. Further WAN investigation is recommended.';
@@ -238,6 +262,7 @@ final class ResponsibilityDetector
 
         return [
             'stages' => array_values($stages),
+            'lan_assessment' => $lanAssessment,
             'recommended_team' => $recTeam,
             'escalation_required' => $evidenceSufficient,
             'evidence_sufficient' => $evidenceSufficient,
