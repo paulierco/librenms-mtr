@@ -24,6 +24,7 @@
                     <span class="badge" style="margin-left: 3px; background: #fff; color: #c9302c;">{{ (int) $rcaSummary['active_incidents'] }}</span>
                 @endif
             </a>
+            <a href="{{ route('mtr_plugin.sites') }}" class="btn btn-primary btn-sm"><i class="fa fa-building"></i> Site Workspace</a>
             <a href="{{ route('mtr_plugin.synthetic') }}" class="btn btn-default btn-sm"><i class="fa fa-heartbeat"></i> Network Experience</a>
             <a href="{{ route('mtr_plugin.map') }}" class="btn btn-default btn-sm"><i class="fa fa-map"></i> Health Map</a>
             <a href="{{ route('mtr_plugin.hops') }}" class="btn btn-default btn-sm"><i class="fa fa-share-alt"></i> Hop Explorer</a>

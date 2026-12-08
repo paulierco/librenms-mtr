@@ -18,6 +18,7 @@ use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtuDiscoveryService;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
+use LibreNMS\Plugins\Mtr\Services\SiteWorkspaceService;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
 use LibreNMS\Plugins\Mtr\Services\SyntheticMonitorService;
 use RuntimeException;
@@ -630,5 +631,39 @@ final class MtrOverviewController extends Controller
         } catch (RuntimeException $e) {
             return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
         }
+    }
+
+    /**
+     * GET /plugin/mtr/sites
+     * Site Troubleshooting Workspace for 600+ enterprise/plant locations.
+     */
+    public function sites(Request $request, MtrDataService $service): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $locations = SiteWorkspaceService::listLocations();
+        $selectedId = $request->filled('location_id') ? (int) $request->input('location_id') : 0;
+        if ($selectedId <= 0 && $locations !== []) {
+            // Default to first location with down devices, else first location alphabetically
+            foreach ($locations as $loc) {
+                if (($loc['down_count'] ?? 0) > 0) {
+                    $selectedId = (int) $loc['id'];
+                    break;
+                }
+            }
+            if ($selectedId <= 0) {
+                $selectedId = (int) $locations[0]['id'];
+            }
+        }
+
+        $workspace = $selectedId > 0
+            ? SiteWorkspaceService::buildWorkspace($selectedId, $service->snapshotStore())
+            : null;
+
+        return view('mtr::overview.sites', [
+            'locations' => $locations,
+            'selectedId' => $selectedId,
+            'workspace' => $workspace,
+        ]);
     }
 }

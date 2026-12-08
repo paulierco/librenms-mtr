@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.4.0 — Site Troubleshooting Workspace (600+ Locations)
+- **Site Troubleshooting Workspace (`/plugin/mtr/sites`, `SiteWorkspaceService`):** Purpose-built per-location plant & branch triage view accessible from **Fleet Overview → Site Workspace**, with instant client-side filtering across hundreds of LibreNMS locations.
+- **Dark Site KPI & Diagnostic Target Card:** Displays site health status (`Healthy` / `Degraded` / `Critical`), **LAN devices**, **Unreachable devices**, **Interfaces with errors**, **Active alerts**, and a **Diagnostic target → Result** summary table (Local core, Distribution switch, Site/OT firewall, WAN edge, and external MTR targets).
+- **Complete Site Triage Panels:** Automatically classifies site inventory into **Core switches**, **Distribution switches**, **Access switches**, **Firewalls**, and **WAN handoff devices**, and surfaces **Active alerts**, **Interfaces with errors/discards**, **High-utilization interfaces (`>= 75%`)**, **Recent configuration & Oxidized changes (7d)**, and **Relevant MTR results**.
+
 ## 4.3.0 — LAN vs. Firewall vs. WAN Responsibility Detection & Escalation Summary
 - **Responsibility Detection Engine (`ResponsibilityDetector`):** Evaluates combined Layer 2 (Access, Distribution, Core) and Layer 3 (Site Firewall, WAN Edge, Remote Destination) telemetry across 6 organizational stages to determine which team should investigate next (**`LAN team`**, **`Security / Firewall team`**, or **`WAN team`**).
 - **Configurable Responsibility Boundaries:** Supports customization by device roles, hostname conventions, IP CIDRs, LibreNMS device groups, and WAN handoff interfaces (`responsibility_rules`), with smart enterprise defaults (ALE/switch LAN, FortiGate/Palo Alto firewall, VeloCloud/SD-WAN/ISP edge).

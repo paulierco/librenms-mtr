@@ -45,6 +45,9 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::get('/map', [MtrOverviewController::class, 'healthMap'])
         ->name('map');
 
+    Route::get('/sites', [MtrOverviewController::class, 'sites'])
+        ->name('sites');
+
     Route::get('/synthetic', [MtrOverviewController::class, 'synthetic'])
         ->name('synthetic');
 

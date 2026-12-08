@@ -30,6 +30,7 @@ require_once __DIR__.'/../src/Services/SyntheticMonitorService.php';
 require_once __DIR__.'/../src/Services/MtrApiEvidenceService.php';
 require_once __DIR__.'/../src/Services/LanTopologyCorrelator.php';
 require_once __DIR__.'/../src/Services/ResponsibilityDetector.php';
+require_once __DIR__.'/../src/Services/SiteWorkspaceService.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
@@ -42,6 +43,7 @@ use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
 use LibreNMS\Plugins\Mtr\Services\LanTopologyCorrelator;
 use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
 use LibreNMS\Plugins\Mtr\Services\ResponsibilityDetector;
+use LibreNMS\Plugins\Mtr\Services\SiteWorkspaceService;
 use LibreNMS\Plugins\Mtr\Services\MtrApiEvidenceService;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
@@ -1289,6 +1291,44 @@ $fwEscalation = ResponsibilityDetector::evaluate(
 ok(
     $fwEscalation['recommended_team'] === 'Security / Firewall team',
     'recommends Security / Firewall team when LAN is healthy and degradation starts at site firewall'
+);
+
+// --- Site Troubleshooting Workspace (v4.4.0) ---
+$siteReport = SiteWorkspaceService::assembleSiteReport(
+    'Romania — Plant 01',
+    [
+        ['device_id' => 1, 'hostname' => 'ro-p01-core-01', 'hardware' => 'OS9900', 'type' => 'network', 'status' => 1, 'ping_ms' => 1.0],
+        ['device_id' => 2, 'hostname' => 'ro-p01-dist-01', 'hardware' => 'OS6900', 'type' => 'network', 'status' => 1, 'ping_ms' => 2.0],
+        ['device_id' => 3, 'hostname' => 'ro-p01-acc-01', 'hardware' => 'OS6860', 'type' => 'network', 'status' => 1, 'ping_ms' => 2.5],
+        ['device_id' => 4, 'hostname' => 'ro-p01-fg-ot-01', 'hardware' => 'FortiGate 200F', 'type' => 'firewall', 'status' => 1, 'ping_ms' => 3.0],
+        ['device_id' => 5, 'hostname' => 'ro-p01-velo-01', 'hardware' => 'VeloCloud 640', 'type' => 'network', 'status' => 1, 'ping_ms' => 2.0],
+    ],
+    [
+        ['port_id' => 10, 'device_id' => 2, 'ifName' => 'LACP 10', 'ifAlias' => 'Core Uplink', 'max_util_pct' => 92.0, 'in_util_pct' => 70.0, 'out_util_pct' => 92.0, 'errors_delta' => 12, 'discards_delta' => 45],
+    ],
+    [
+        ['device_id' => 2, 'rule' => 'Port Errors', 'severity' => 'warning', 'timestamp' => '2026-12-08 09:00:00'],
+    ],
+    [
+        ['device_id' => 4, 'datetime' => '2026-12-07 14:10:00', 'type' => 'oxidized', 'message' => 'Policy config changed'],
+    ],
+    [
+        ['device_id' => null, 'label' => 'Frankfurt datacenter', 'target' => '10.90.0.1', 'status' => 'healthy', 'avg_rtt' => 28.0, 'end_to_end_loss' => 0.0],
+    ]
+);
+ok(
+    $siteReport['status'] === 'degraded'
+    && $siteReport['summary']['lan_devices'] === 3
+    && $siteReport['summary']['unreachable_count'] === 0
+    && $siteReport['summary']['interfaces_with_errors'] === 1
+    && $siteReport['summary']['high_util_interfaces'] === 1
+    && $siteReport['summary']['active_alerts_count'] === 1
+    && $siteReport['summary']['config_changes_7d'] === 1
+    && count($siteReport['roles']['core']) === 1
+    && count($siteReport['roles']['firewall']) === 1
+    && count($siteReport['roles']['wan']) === 1
+    && count($siteReport['diagnostic_targets']) === 5,
+    'assembles complete site troubleshooting workspace with role classification, errors, alerts, config changes & diagnostic targets'
 );
 
 echo "\nAll {$passed} unit assertions passed.\n";
