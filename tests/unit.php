@@ -1555,4 +1555,15 @@ ok(
     '2.10: TelemetryStatus emits telemetry_complete=false, unavailable_sources, and warnings on DB failures'
 );
 
+// 2.1 & 2.2 (v4.9.1): Explicit 5-state incident telemetry replay classification
+ok(
+    MtrDataService::resolveReplayState(['incident_telemetry_status' => 'preserved', 'incident_telemetry' => ['nodes' => []]])['state'] === 'preserved'
+    && MtrDataService::resolveReplayState(['incident_telemetry_status' => 'partial', 'incident_telemetry' => ['nodes' => [], 'telemetry_complete' => false]])['state'] === 'partial'
+    && MtrDataService::resolveReplayState(['incident_telemetry_status' => 'failed', 'incident_telemetry_error' => 'Topology collection failed'])['can_replay'] === false
+    && MtrDataService::resolveReplayState(['incident_telemetry_status' => 'failed', 'incident_telemetry_error' => 'Topology collection failed'])['state'] === 'failed'
+    && MtrDataService::resolveReplayState(['incident_telemetry_status' => 'not_requested'])['state'] === 'not_requested'
+    && MtrDataService::resolveReplayState([])['state'] === 'pre_preservation',
+    'v4.9.1: distinguishes all 5 incident telemetry replay states (preserved, partial, failed, not_requested, pre_preservation)'
+);
+
 echo "\nAll {$passed} unit assertions passed.\n";

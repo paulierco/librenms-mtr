@@ -1546,8 +1546,16 @@
                 };
                 const nodes = Array.isArray(p.nodes) ? p.nodes : [];
                 let html = '';
+                const rState = p.replay_state || (p.replayed_from_snapshot ? 'preserved' : 'live_requested');
                 if (p.replayed_from_snapshot) {
-                    html += '<div style="margin-bottom:10px;padding:6px 10px;border-radius:6px;background:rgba(88,166,255,0.14);border:1px solid rgba(88,166,255,0.35);color:#79c0ff;font-size:12px;"><i class="fa fa-history"></i> <strong>Historical Incident Replay:</strong> Replaying preserved L2/L3 telemetry captured at ' + esc(p.telemetry_captured_at || 'incident time') + ' (snapshot #' + esc(data.snapshot_id || '') + ').</div>';
+                    const isPartial = rState === 'partial';
+                    const bBg = isPartial ? 'rgba(210,153,34,0.16);border:1px solid rgba(210,153,34,0.4);color:#e3b341;' : 'rgba(88,166,255,0.14);border:1px solid rgba(88,166,255,0.35);color:#79c0ff;';
+                    html += '<div style="margin-bottom:10px;padding:6px 10px;border-radius:6px;background:' + bBg + 'font-size:12px;"><i class="fa fa-history"></i> <strong>Historical Incident Replay (' + (isPartial ? 'Partial' : 'Preserved') + '):</strong> Replaying preserved L2/L3 telemetry captured at ' + esc(p.telemetry_captured_at || 'incident time') + ' (snapshot #' + esc(data.snapshot_id || '') + ').</div>';
+                } else if (rState === 'failed') {
+                    html += '<div style="margin-bottom:10px;padding:6px 10px;border-radius:6px;background:rgba(248,81,73,0.16);border:1px solid rgba(248,81,73,0.4);color:#ff7b72;font-size:12px;"><i class="fa fa-exclamation-circle"></i> <strong>Incident telemetry preservation failed:</strong> ' + esc(p.incident_telemetry_error || 'Topology collection failed') + '. Displaying live state is suppressed for historical accuracy.</div>';
+                } else if (rState === 'not_requested' || rState === 'pre_preservation') {
+                    const reason = rState === 'not_requested' ? 'preservation was not requested for this healthy snapshot' : 'snapshot was created before incident telemetry preservation was supported';
+                    html += '<div style="margin-bottom:10px;padding:6px 10px;border-radius:6px;background:rgba(139,148,158,0.14);border:1px solid rgba(139,148,158,0.35);color:#8b949e;font-size:12px;"><i class="fa fa-clock-o"></i> <strong>Live telemetry shown:</strong> ' + esc(reason) + ' — current switch counters may differ from snapshot time.</div>';
                 }
                 html += '<div style="margin-top:6px;">';
                 nodes.forEach((n, idx) => {

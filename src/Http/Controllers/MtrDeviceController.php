@@ -269,19 +269,36 @@ final class MtrDeviceController extends Controller
         $trace['device_id'] = (int) $device->device_id;
         $trace['device_hostname'] = (string) $device->hostname;
 
-        // 3.3: Replay preserved incident-time telemetry when available (unless live=1 is requested)
+        // 3.3 / 2.2: Explicitly distinguish all 5 replay states and never disguise live data as historical
         $forceLive = $request->boolean('live', false);
-        $preserved = (! $forceLive && is_array($trace['incident_telemetry'] ?? null))
-            ? $trace['incident_telemetry']
-            : null;
+        $replay = MtrDataService::resolveReplayState($trace, $forceLive);
 
-        if ($preserved !== null) {
-            $combined = $preserved;
+        if ($replay['can_replay'] && is_array($trace['incident_telemetry'] ?? null)) {
+            $combined = $trace['incident_telemetry'];
             $combined['replayed_from_snapshot'] = true;
-            $combined['telemetry_captured_at'] = (string) ($preserved['captured_at'] ?? ($snap['created_at'] ?? ''));
+            $combined['replay_state'] = $replay['state'];
+            $combined['telemetry_captured_at'] = (string) ($combined['captured_at'] ?? ($snap['created_at'] ?? ''));
+        } elseif ($replay['state'] === 'failed' && $snapshotId > 0) {
+            // Historical snapshot explicitly requested, but preservation failed at incident time -> do NOT substitute live state silently
+            $combined = [
+                'l2_available' => false,
+                'l2_nodes_count' => 0,
+                'replayed_from_snapshot' => false,
+                'replay_state' => 'failed',
+                'incident_telemetry_error' => $replay['error'] ?? 'Topology collection failed',
+                'telemetry_complete' => false,
+                'unavailable_sources' => ['incident_telemetry'],
+                'warnings' => ['Incident telemetry preservation failed when this snapshot was captured ('.($replay['error'] ?? 'Topology collection failed').'). Live state is not substituted automatically; pass ?live=1 to inspect current state.'],
+                'fault_layer' => 'unknown',
+                'suspected_problem' => 'Historical incident telemetry could not be preserved for this snapshot.',
+                'inference_note' => LanTopologyCorrelator::L2_INFERENCE_NOTE,
+                'nodes' => [],
+            ];
         } else {
             $combined = LanTopologyCorrelator::correlateTrace($trace);
             $combined['replayed_from_snapshot'] = false;
+            $combined['replay_state'] = $replay['state'];
+            $combined['incident_telemetry_error'] = $replay['error'];
             $combined['telemetry_captured_at'] = gmdate('c');
         }
 
@@ -289,6 +306,7 @@ final class MtrDeviceController extends Controller
             'ok' => true,
             'snapshot_id' => $snap !== null ? (int) ($snap['id'] ?? 0) : null,
             'replayed_from_snapshot' => $combined['replayed_from_snapshot'],
+            'replay_state' => $combined['replay_state'],
             'l2_path' => $combined,
         ]);
     }

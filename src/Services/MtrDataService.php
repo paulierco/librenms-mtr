@@ -9,6 +9,7 @@ use App\Models\Eventlog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use LibreNMS\Enum\Severity;
 use RuntimeException;
 use Throwable;
@@ -137,26 +138,8 @@ final class MtrDataService
         $trace['in_maintenance'] = $inMaint;
         $effectiveTrigger = ($inMaint && $triggerType === 'scheduled') ? 'maintenance' : $triggerType;
 
-        // 3.3: Incident-time telemetry preservation — snapshot L2 topology, interface counters,
-        // LACP members, optical power, STP state & active alerts at the exact moment of alert/degradation.
-        $traceStatus = strtolower((string) ($trace['summary']['status'] ?? 'healthy'));
-        $shouldPreserve = $saveSnapshot && (
-            $effectiveTrigger === 'alert'
-            || in_array($traceStatus, ['degraded', 'unreachable', 'warning'], true)
-            || ! empty($options['preserve_telemetry'])
-        );
-        if ($shouldPreserve) {
-            try {
-                $correlateInput = $trace;
-                $correlateInput['device_id'] = (int) $device->device_id;
-                $correlateInput['device_hostname'] = (string) $device->hostname;
-                $preserved = LanTopologyCorrelator::correlateTrace($correlateInput);
-                $preserved['captured_at'] = gmdate('c');
-                $preserved['preserved'] = true;
-                $trace['incident_telemetry'] = $preserved;
-            } catch (Throwable) {
-                // Never block MTR snapshot persistence if L2 preservation fails
-            }
+        if ($saveSnapshot) {
+            $trace = $this->preserveIncidentTelemetry($trace, $device, $effectiveTrigger, $options);
         }
 
         $snapshotId = null;
@@ -235,6 +218,10 @@ final class MtrDataService
             $inMaint = SettingsStore::isDeviceInMaintenance((int) $device->device_id);
             $trace['in_maintenance'] = $inMaint;
             $effectiveTrigger = ($inMaint && $triggerType === 'scheduled') ? 'maintenance' : $triggerType;
+
+            if ($saveSnapshot) {
+                $trace = $this->preserveIncidentTelemetry($trace, $device, $effectiveTrigger, $options);
+            }
 
             $snapshotId = null;
             if ($saveSnapshot) {
@@ -730,6 +717,109 @@ final class MtrDataService
         }
 
         return $targets;
+    }
+
+    /**
+     * Shared incident-time telemetry preservation invoked by both single-vantage (`runForDevice`)
+     * and multi-vantage (`runMultiForDevice`) execution paths.
+     *
+     * Sets explicit `incident_telemetry_status` (`preserved`, `partial`, `failed`, or `not_requested`)
+     * and logs any underlying exception instead of silently swallowing failures.
+     *
+     * @param array<string, mixed> $trace
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    private function preserveIncidentTelemetry(array $trace, Device $device, string $effectiveTrigger, array $options): array
+    {
+        $traceStatus = strtolower((string) ($trace['summary']['status'] ?? 'healthy'));
+        $shouldPreserve = (
+            $effectiveTrigger === 'alert'
+            || in_array($traceStatus, ['degraded', 'unreachable', 'warning'], true)
+            || ! empty($options['preserve_telemetry'])
+        );
+
+        if (! $shouldPreserve) {
+            $trace['incident_telemetry_status'] = 'not_requested';
+
+            return $trace;
+        }
+
+        try {
+            $correlateInput = $trace;
+            $correlateInput['device_id'] = (int) $device->device_id;
+            $correlateInput['device_hostname'] = (string) $device->hostname;
+            $preserved = LanTopologyCorrelator::correlateTrace($correlateInput);
+            $preserved['captured_at'] = gmdate('c');
+            $preserved['preserved'] = true;
+            $isComplete = ! array_key_exists('telemetry_complete', $preserved) || (bool) $preserved['telemetry_complete'];
+            $trace['incident_telemetry'] = $preserved;
+            $trace['incident_telemetry_status'] = $isComplete ? 'preserved' : 'partial';
+        } catch (Throwable $e) {
+            $trace['incident_telemetry_status'] = 'failed';
+            $trace['incident_telemetry_error'] = 'Topology collection failed';
+            if (class_exists(Log::class)) {
+                try {
+                    Log::warning('[librenms-mtr] Incident telemetry preservation failed', [
+                        'device_id' => (int) $device->device_id,
+                        'hostname' => (string) $device->hostname,
+                        'trigger' => $effectiveTrigger,
+                        'exception' => $e::class,
+                        'message' => $e->getMessage(),
+                    ]);
+                } catch (Throwable) {
+                    // Logging facade unavailable
+                }
+            }
+        }
+
+        return $trace;
+    }
+
+    /**
+     * Classify a stored snapshot payload's historical telemetry replay state into one of 5 explicit modes:
+     *  - `preserved`: Telemetry successfully preserved at incident time
+     *  - `partial`: Telemetry partially preserved (some LibreNMS sources were unavailable)
+     *  - `failed`: Preservation was attempted at incident time but failed
+     *  - `not_requested`: Healthy trace where preservation was not requested
+     *  - `pre_preservation`: Legacy snapshot created before incident telemetry preservation was supported
+     *
+     * @param array<string, mixed> $trace
+     * @return array{state: string, can_replay: bool, error: ?string}
+     */
+    public static function resolveReplayState(array $trace, bool $forceLive = false): array
+    {
+        if ($forceLive) {
+            return ['state' => 'live_requested', 'can_replay' => false, 'error' => null];
+        }
+
+        $status = strtolower(trim((string) ($trace['incident_telemetry_status'] ?? '')));
+        $hasPreserved = is_array($trace['incident_telemetry'] ?? null);
+
+        if ($status === 'preserved' && $hasPreserved) {
+            return ['state' => 'preserved', 'can_replay' => true, 'error' => null];
+        }
+        if ($status === 'partial' && $hasPreserved) {
+            return ['state' => 'partial', 'can_replay' => true, 'error' => null];
+        }
+        if ($status === 'failed') {
+            return [
+                'state' => 'failed',
+                'can_replay' => false,
+                'error' => (string) ($trace['incident_telemetry_error'] ?? 'Topology collection failed'),
+            ];
+        }
+        if ($status === 'not_requested') {
+            return ['state' => 'not_requested', 'can_replay' => false, 'error' => null];
+        }
+        if ($hasPreserved) {
+            $complete = ! array_key_exists('telemetry_complete', $trace['incident_telemetry'])
+                || (bool) $trace['incident_telemetry']['telemetry_complete'];
+
+            return ['state' => $complete ? 'preserved' : 'partial', 'can_replay' => true, 'error' => null];
+        }
+
+        return ['state' => 'pre_preservation', 'can_replay' => false, 'error' => null];
     }
 
     private function logEvent(Device $device, string $message): void

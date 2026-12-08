@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.9.1 — Multi-Vantage Telemetry Preservation & Explicit 5-State Replay Status
+- **Shared Telemetry Preservation (`MtrDataService::preserveIncidentTelemetry` — Audit 2.1):** Extracted incident-time telemetry preservation into a shared method invoked by both `runForDevice()` and `runMultiForDevice()` so single-vantage, multi-vantage, alert-triggered, degraded, and manual `preserve_telemetry` runs all preserve identical point-in-time evidence.
+- **Explicit 5-State Replay Status & Failure Logging (`MtrDataService::resolveReplayState` — Audit 2.2):** Replaced silent preservation failure catching with explicit `incident_telemetry_status` (`preserved`, `partial`, `failed`, `not_requested`, or `pre_preservation`), `incident_telemetry_error`, and `Log::warning` logging. Historical replay in `MtrDeviceController::l2Path()` and the **L2/L3 Path** UI clearly distinguishes all 5 states and never silently disguises live telemetry as historical data when preservation failed.
+
 ## 4.9.0 — Incident-Time Telemetry Preservation & Historical Replay
 - **Incident-Time Telemetry Preservation (`MtrDataService::runForDevice`):** Whenever an alert-triggered or degraded/warning/unreachable MTR snapshot is persisted, automatically captures and freezes point-in-time `incident_telemetry` inside the snapshot JSON — preserving LLDP/FDB/ARP topology, LACP per-member status, interface error/discard counters, optical power, STP state, active alerts, and responsibility verdict at the exact moment of the incident.
 - **Historical Incident Replay (`MtrDeviceController::l2Path` & `MtrApiController::getPathHealth`):** Replays the preserved `incident_telemetry` from historical snapshots (flagged `replayed_from_snapshot: true` with a **Historical Incident Replay** banner in the Device `MTR` Tab **L2/L3 Path** panel) instead of reconstructing yesterday's outage with today's live port counters. Pass `live=1` to force a fresh live query.
