@@ -113,6 +113,7 @@ final class MtrSettingsController extends Controller
         $saved = SettingsStore::save([
             'device_tab' => $request->boolean('device_tab'),
             'mtr_binary' => (string) $request->input('mtr_binary', '/usr/bin/mtr'),
+            'storage_driver' => (string) $request->input('storage_driver', 'auto'),
             'snapshot_db' => (string) $request->input('snapshot_db', ''),
             'default_count' => (int) $request->input('default_count', 10),
             'default_protocol' => (string) $request->input('default_protocol', 'icmp'),
@@ -121,6 +122,9 @@ final class MtrSettingsController extends Controller
             'timeout' => (int) $request->input('timeout', 30),
             'rate_limit_per_minute' => (int) $request->input('rate_limit_per_minute', 15),
             'snapshot_retention_days' => (int) $request->input('snapshot_retention_days', 30),
+            'rollup_retention_days' => (int) $request->input('rollup_retention_days', 365),
+            'baseline_retention_days' => (int) $request->input('baseline_retention_days', 0),
+            'storage_quota_mb' => (int) $request->input('storage_quota_mb', 0),
             'snapshot_max_per_device' => (int) $request->input('snapshot_max_per_device', 100),
             'allow_custom_targets' => $request->boolean('allow_custom_targets'),
             'resolve_dns' => $request->boolean('resolve_dns'),

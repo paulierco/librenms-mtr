@@ -12,6 +12,7 @@ use LibreNMS\Interfaces\Plugins\Hooks\MenuEntryHook;
 use LibreNMS\Interfaces\Plugins\Hooks\SettingsHook;
 use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
 use LibreNMS\Plugins\Mtr\Console\MtrCaptureCommand;
+use LibreNMS\Plugins\Mtr\Console\MtrMigrateStorageCommand;
 use LibreNMS\Plugins\Mtr\Hooks\MtrDeviceOverviewHook;
 use LibreNMS\Plugins\Mtr\Hooks\MtrMenu;
 use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsHook;
@@ -38,7 +39,10 @@ final class MtrServiceProvider extends ServiceProvider
         $this->loadRoutesFrom(__DIR__.'/../routes/web.php');
 
         if ($this->app->runningInConsole()) {
-            $this->commands([MtrCaptureCommand::class]);
+            $this->commands([
+                MtrCaptureCommand::class,
+                MtrMigrateStorageCommand::class,
+            ]);
         }
 
         $this->registerScheduledCaptures($plugins);

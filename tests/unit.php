@@ -365,4 +365,33 @@ $minorLoss = MtrRunner::analyzeHops([
 ]);
 ok($minorLoss['summary']['status'] === 'warning', 'marks >0% and <5% end-to-end loss as warning');
 
+// 27. Enterprise Storage: test_profile, Hourly/Daily Rollups, Obsolete Baseline Cleanup & Migration
+ok(SnapshotStore::computeTestProfile(['protocol' => 'tcp', 'port' => 443, 'packet_size' => 1472, 'tos' => 184]) === 'tcp443:1472B:tos184', 'builds indexed test_profile string');
+ok(SettingsStore::normalizeStorageDriver('mysql') === 'mysql' && SettingsStore::normalizeStorageDriver('invalid') === 'auto', 'normalizes storage_driver setting');
+
+$hourlyRollups = $store->listRollups('hourly', 30, 104);
+$dailyRollups = $store->listRollups('daily', 30, 104);
+ok(count($hourlyRollups) >= 1 && count($dailyRollups) >= 1, 'records hourly and daily aggregated rollups on save');
+
+// Rebuild rollups & export/import migration round-trip (SQLite -> SQLite / JSON)
+$rebuilt = $store->rebuildRollups();
+ok($rebuilt > 0, 'rebuilds hourly and daily rollups from raw snapshots');
+
+$exported = $store->exportAllSnapshots();
+$migDest = new SnapshotStore(':memory:', 'sqlite');
+foreach ($exported as $row) {
+    $migDest->importSnapshot($row);
+}
+ok(count($migDest->exportAllSnapshots()) === count($exported), 'migrates all snapshots cleanly via export/import');
+
+// Obsolete baseline cleanup keeps newest baseline per (scope, vantage) and removes older expired baselines
+$oldBase = $traceA;
+$oldBase['captured_at'] = gmdate('c', time() - (120 * 86400));
+$newBase = $traceA;
+$newBase['captured_at'] = gmdate('c');
+$migDest->save(999, 'base-test', $oldBase, 'baseline', 'admin');
+$migDest->save(999, 'base-test', $newBase, 'baseline', 'admin');
+$removedBases = $migDest->pruneObsoleteBaselines(null, 60);
+ok($removedBases === 1 && count($migDest->listForDevice(999)) === 1, 'cleans up obsolete baselines while preserving newest baseline per scope+vantage');
+
 echo "\nAll {$passed} unit assertions passed.\n";

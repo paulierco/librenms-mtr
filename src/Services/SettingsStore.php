@@ -22,6 +22,7 @@ final class SettingsStore
     public const PROTOCOLS = ['icmp', 'tcp', 'udp'];
     public const FREQUENCIES = ['hourly', 'every_six_hours', 'daily', 'weekly'];
     public const SCHEDULE_VANTAGE_MODES = ['auto', 'all', 'selected'];
+    public const STORAGE_DRIVERS = ['auto', 'sqlite', 'json', 'mysql'];
 
     /** @var array<string, mixed>|null */
     private static ?array $memo = null;
@@ -49,9 +50,13 @@ final class SettingsStore
             'resolve_dns' => (bool) self::cfg($k.'.resolve_dns', true),
             'enrich_librenms' => (bool) self::cfg($k.'.enrich_librenms', true),
             'enrich_asn' => (bool) self::cfg($k.'.enrich_asn', true),
+            'storage_driver' => self::normalizeStorageDriver((string) self::cfg($k.'.storage_driver', 'auto')),
             'snapshot_db' => self::sanitizeDbPath((string) self::cfg($k.'.snapshot_db', '')),
             'snapshot_retention_days' => self::clampInt((int) self::cfg($k.'.snapshot_retention_days', 30), 1, 365),
-            'snapshot_max_per_device' => self::clampInt((int) self::cfg($k.'.snapshot_max_per_device', 100), 10, 1000),
+            'rollup_retention_days' => self::clampInt((int) self::cfg($k.'.rollup_retention_days', 365), 30, 1825),
+            'baseline_retention_days' => self::clampInt((int) self::cfg($k.'.baseline_retention_days', 0), 0, 730),
+            'storage_quota_mb' => self::clampInt((int) self::cfg($k.'.storage_quota_mb', 0), 0, 10240),
+            'snapshot_max_per_device' => self::clampInt((int) self::cfg($k.'.snapshot_max_per_device', 100), 10, 5000),
             'webhook_secret' => trim((string) self::cfg($k.'.webhook_secret', '')),
             'has_db_webhook_secret' => false,
             'has_db_settings' => false,
@@ -79,8 +84,20 @@ final class SettingsStore
         if (isset($stored['mtr_binary']) && is_string($stored['mtr_binary'])) {
             $defaults['mtr_binary'] = self::sanitizeBinary($stored['mtr_binary']);
         }
+        if (isset($stored['storage_driver']) && is_string($stored['storage_driver'])) {
+            $defaults['storage_driver'] = self::normalizeStorageDriver($stored['storage_driver']);
+        }
         if (isset($stored['snapshot_db']) && is_string($stored['snapshot_db'])) {
             $defaults['snapshot_db'] = self::sanitizeDbPath($stored['snapshot_db']);
+        }
+        if (isset($stored['rollup_retention_days']) && is_numeric($stored['rollup_retention_days'])) {
+            $defaults['rollup_retention_days'] = self::clampInt((int) $stored['rollup_retention_days'], 30, 1825);
+        }
+        if (isset($stored['baseline_retention_days']) && is_numeric($stored['baseline_retention_days'])) {
+            $defaults['baseline_retention_days'] = self::clampInt((int) $stored['baseline_retention_days'], 0, 730);
+        }
+        if (isset($stored['storage_quota_mb']) && is_numeric($stored['storage_quota_mb'])) {
+            $defaults['storage_quota_mb'] = self::clampInt((int) $stored['storage_quota_mb'], 0, 10240);
         }
         if (isset($stored['default_count']) && is_numeric($stored['default_count'])) {
             $defaults['default_count'] = self::clampInt((int) $stored['default_count'], 3, 50);
@@ -182,6 +199,7 @@ final class SettingsStore
 
             $next['device_tab'] = ! array_key_exists('device_tab', $input) || ! empty($input['device_tab']);
             $next['mtr_binary'] = self::sanitizeBinary((string) ($input['mtr_binary'] ?? '/usr/bin/mtr'));
+            $next['storage_driver'] = self::normalizeStorageDriver((string) ($input['storage_driver'] ?? 'auto'));
             $next['snapshot_db'] = self::sanitizeDbPath((string) ($input['snapshot_db'] ?? ''));
             $next['default_count'] = self::clampInt((int) ($input['default_count'] ?? 10), 3, 50);
             $next['default_protocol'] = self::normalizeProtocol((string) ($input['default_protocol'] ?? 'icmp'));
@@ -190,7 +208,10 @@ final class SettingsStore
             $next['timeout'] = self::clampInt((int) ($input['timeout'] ?? 30), 5, 120);
             $next['rate_limit_per_minute'] = self::clampInt((int) ($input['rate_limit_per_minute'] ?? 15), 1, 120);
             $next['snapshot_retention_days'] = self::clampInt((int) ($input['snapshot_retention_days'] ?? 30), 1, 365);
-            $next['snapshot_max_per_device'] = self::clampInt((int) ($input['snapshot_max_per_device'] ?? 100), 10, 1000);
+            $next['rollup_retention_days'] = self::clampInt((int) ($input['rollup_retention_days'] ?? 365), 30, 1825);
+            $next['baseline_retention_days'] = self::clampInt((int) ($input['baseline_retention_days'] ?? 0), 0, 730);
+            $next['storage_quota_mb'] = self::clampInt((int) ($input['storage_quota_mb'] ?? 0), 0, 10240);
+            $next['snapshot_max_per_device'] = self::clampInt((int) ($input['snapshot_max_per_device'] ?? 100), 10, 5000);
             $next['allow_custom_targets'] = ! empty($input['allow_custom_targets']);
             $next['resolve_dns'] = ! empty($input['resolve_dns']);
             $next['enrich_librenms'] = ! empty($input['enrich_librenms']);
@@ -264,6 +285,13 @@ final class SettingsStore
         $clean = strtolower(trim($mode));
 
         return in_array($clean, self::SCHEDULE_VANTAGE_MODES, true) ? $clean : 'auto';
+    }
+
+    public static function normalizeStorageDriver(string $driver): string
+    {
+        $clean = strtolower(trim($driver));
+
+        return in_array($clean, self::STORAGE_DRIVERS, true) ? $clean : 'auto';
     }
 
     /**

@@ -33,7 +33,7 @@ Native LibreNMS plugin for **on-demand and alert-triggered MTR path diagnostics*
 - **Scheduled / Automatic Captures:** Configure `Hourly`, `Every 6 Hours`, `Daily`, or `Weekly` captures directly in Settings using live LibreNMS **Device Group** and **Specific Device** dropdown pickers (`Auto`, `All Enabled Locations`, or `Selected Locations`), wired into LibreNMS's built-in Laravel scheduler — plus `php artisan mtr:capture` CLI support.
 - **Distributed Remote Pollers (`probe/mtr-probe.py`) & One-Click SSH Install:** Zero-dependency Python 3 agent with HMAC-SHA256 signing and 60s replay protection. Deploy via **One-Click Remote SSH Install** (auto-registers the poller, never stores SSH password) or the built-in offline/air-gapped **Install Guide**, with optional **LibreNMS Poller Group** auto-mapping.
 - **Alert-Triggered Snapshots & n8n / ServiceNow Webhook:** Stateless `POST /plugin/mtr/webhook/alert` returning enriched JSON + `text_summary` ready for ServiceNow Work Notes.
-- **Zero MySQL Migrations & Zero Extra PHP Extensions:** Uses SQLite WAL when `pdo_sqlite` is present and automatically falls back to an atomic `flock()`-protected JSON store (`storage/app/librenms-mtr/snapshots.json`) on standard MySQL-only LibreNMS servers.
+- **Flexible Storage (SQLite Default + Optional Enterprise MySQL/MariaDB):** Uses SQLite WAL (or automatic `flock()`-protected JSON fallback) out of the box for zero-config single-server installs, and offers an optional **MySQL / MariaDB** enterprise backend for multi-web-server HA with composite indexes, **Hourly & Daily Rollups (`mtr_rollups`)**, independent raw/rollup retention, obsolete baseline cleanup, configurable storage quotas, and `php artisan mtr:migrate-storage`. See [docs/STORAGE.md](docs/STORAGE.md) for backup & restore instructions.
 
 ---
 
@@ -68,7 +68,7 @@ Run as the `librenms` user from `/opt/librenms` (do **not** run `composer update
 ```bash
 cd /opt/librenms
 composer config --global repositories.librenms-mtr '{"type":"vcs","url":"https://github.com/paulierco/librenms-mtr.git","no-api":true}'
-./lnms plugin:add community/librenms-mtr 2.2.0
+./lnms plugin:add community/librenms-mtr 2.3.0
 ./lnms plugin:enable mtr
 php artisan config:clear && php artisan view:clear && php artisan route:clear
 ```

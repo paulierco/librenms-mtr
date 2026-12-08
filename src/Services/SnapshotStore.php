@@ -4,24 +4,30 @@ declare(strict_types=1);
 
 namespace LibreNMS\Plugins\Mtr\Services;
 
+use Illuminate\Support\Facades\DB;
 use PDO;
 use RuntimeException;
 use Throwable;
 
 /**
- * Zero-migration snapshot store for manual, alert-triggered, and baseline MTR captures.
- * Uses SQLite WAL when `pdo_sqlite` is installed, and automatically falls back to a
- * flock()-protected JSON file store (`storage/app/librenms-mtr/snapshots.json`) on
- * standard LibreNMS servers that only have `pdo_mysql` installed.
+ * Multi-backend snapshot store for manual, alert-triggered, scheduled, and baseline MTR captures.
+ * Supports:
+ *  - SQLite WAL (default for single-server LibreNMS installs when `pdo_sqlite` is loaded)
+ *  - JSON file fallback (`flock()`-protected, zero extra extensions)
+ *  - MySQL / MariaDB (optional enterprise backend sharing LibreNMS's database for multi-web-node HA,
+ *    indexed queries, hourly/daily aggregated rollups, baseline cleanup, and storage quotas)
  */
 final class SnapshotStore
 {
     private ?PDO $pdo = null;
+    private ?PDO $externalPdo = null;
     private string $dbPath;
     private string $driver;
+    private bool $schemaReady = false;
 
-    public function __construct(?string $dbPath = null, ?string $forceDriver = null)
+    public function __construct(?string $dbPath = null, ?string $forceDriver = null, ?PDO $externalPdo = null)
     {
+        $this->externalPdo = $externalPdo;
         $configured = $dbPath ?? (string) SettingsStore::get('snapshot_db', '');
         if ($configured === '') {
             $base = function_exists('storage_path')
@@ -31,10 +37,16 @@ final class SnapshotStore
         }
         $this->dbPath = $configured;
 
-        if ($forceDriver === 'json') {
+        $wanted = $forceDriver !== null
+            ? strtolower(trim($forceDriver))
+            : SettingsStore::normalizeStorageDriver((string) SettingsStore::get('storage_driver', 'auto'));
+
+        if ($wanted === 'json') {
             $this->driver = 'json';
-        } elseif ($forceDriver === 'sqlite') {
-            $this->driver = 'sqlite';
+        } elseif ($wanted === 'mysql') {
+            $this->driver = ($externalPdo !== null || self::hasMysqlConnection()) ? 'mysql' : (self::hasSqliteDriver() ? 'sqlite' : 'json');
+        } elseif ($wanted === 'sqlite') {
+            $this->driver = self::hasSqliteDriver() ? 'sqlite' : 'json';
         } else {
             $this->driver = self::hasSqliteDriver() ? 'sqlite' : 'json';
         }
@@ -45,24 +57,93 @@ final class SnapshotStore
         return class_exists(PDO::class) && in_array('sqlite', PDO::getAvailableDrivers(), true);
     }
 
+    public static function hasMysqlConnection(): bool
+    {
+        if (! class_exists(DB::class)) {
+            return false;
+        }
+        try {
+            $pdo = DB::connection()->getPdo();
+
+            return $pdo instanceof PDO && in_array(strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)), ['mysql', 'mariadb'], true);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     public function activeDriver(): string
     {
         return $this->driver;
     }
 
     /**
-     * Report active storage backend (SQLite WAL vs JSON file fallback), file path, size, and total snapshots.
+     * Build a compact indexed test profile key (e.g. `icmp:64B:tos0`, `tcp443:1472B:tos184`).
      *
-     * @return array{driver: string, path: string, size_bytes: int, size_human: string, count: int, pdo_sqlite_loaded: bool}
+     * @param array<string, mixed> $trace
+     */
+    public static function computeTestProfile(array $trace): string
+    {
+        $proto = strtolower((string) ($trace['protocol'] ?? 'icmp'));
+        $port = ($proto === 'tcp' && ! empty($trace['port'])) ? (string) ((int) $trace['port']) : '';
+        $size = ! empty($trace['packet_size']) ? ((int) $trace['packet_size']).'B' : '64B';
+        $tos = (int) ($trace['tos'] ?? 0);
+
+        return substr($proto.$port.':'.$size.':tos'.$tos, 0, 64);
+    }
+
+    /**
+     * Report active storage backend (MySQL/MariaDB, SQLite WAL, or JSON file fallback),
+     * path/database info, size, raw snapshot count, and rollup count.
+     *
+     * @return array{driver: string, path: string, size_bytes: int, size_human: string, count: int, rollup_count: int, pdo_sqlite_loaded: bool, mysql_available: bool}
      */
     public function storageInfo(): array
     {
+        $stats = $this->stats();
+        $rollupCount = 0;
+
+        if ($this->driver === 'mysql') {
+            $bytes = 0;
+            $dbName = 'librenms';
+            try {
+                $pdo = $this->connect();
+                $dbName = (string) ($pdo->query('SELECT DATABASE()')->fetchColumn() ?: 'librenms');
+                $stmt = $pdo->prepare(
+                    "SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0)
+                     FROM information_schema.TABLES
+                     WHERE TABLE_SCHEMA = :db AND TABLE_NAME IN ('mtr_snapshots', 'mtr_rollups')"
+                );
+                $stmt->execute([':db' => $dbName]);
+                $bytes = (int) $stmt->fetchColumn();
+                $rollupCount = (int) $pdo->query('SELECT COUNT(*) FROM mtr_rollups')->fetchColumn();
+            } catch (Throwable) {
+                // Non-fatal
+            }
+
+            return [
+                'driver' => 'mysql',
+                'path' => 'MySQL/MariaDB ('.$dbName.'.mtr_snapshots + mtr_rollups)',
+                'size_bytes' => $bytes,
+                'size_human' => self::formatBytes($bytes),
+                'count' => (int) ($stats['total'] ?? 0),
+                'rollup_count' => $rollupCount,
+                'pdo_sqlite_loaded' => self::hasSqliteDriver(),
+                'mysql_available' => true,
+            ];
+        }
+
         $path = $this->driver === 'json' ? $this->jsonFilePath() : $this->dbPath;
         $bytes = is_file($path) ? (int) (filesize($path) ?: 0) : 0;
-        if ($this->driver === 'sqlite' && is_file($path.'-wal')) {
-            $bytes += (int) (filesize($path.'-wal') ?: 0);
+        if ($this->driver === 'sqlite') {
+            if (is_file($path.'-wal')) {
+                $bytes += (int) (filesize($path.'-wal') ?: 0);
+            }
+            try {
+                $rollupCount = (int) $this->connect()->query('SELECT COUNT(*) FROM mtr_rollups')->fetchColumn();
+            } catch (Throwable) {
+                $rollupCount = 0;
+            }
         }
-        $stats = $this->stats();
 
         return [
             'driver' => $this->driver,
@@ -70,7 +151,9 @@ final class SnapshotStore
             'size_bytes' => $bytes,
             'size_human' => self::formatBytes($bytes),
             'count' => (int) ($stats['total'] ?? 0),
+            'rollup_count' => $rollupCount,
             'pdo_sqlite_loaded' => self::hasSqliteDriver(),
+            'mysql_available' => self::hasMysqlConnection(),
         ];
     }
 
@@ -111,6 +194,8 @@ final class SnapshotStore
             'vantage_name' => (string) ($trace['vantage_name'] ?? 'Local Poller'),
             'protocol' => (string) ($trace['protocol'] ?? 'icmp'),
             'port' => isset($trace['port']) ? (int) $trace['port'] : null,
+            'test_profile' => self::computeTestProfile($trace),
+            'path_hash' => (string) ($trace['path_hash'] ?? MtrRunner::computePathHash((array) ($trace['hops'] ?? []))),
             'count' => (int) ($trace['count'] ?? 10),
             'status' => (string) ($summary['status'] ?? 'healthy'),
             'end_to_end_loss' => (float) ($summary['end_to_end_loss'] ?? 0.0),
@@ -138,12 +223,12 @@ final class SnapshotStore
         $stmt = $pdo->prepare(
             'INSERT INTO mtr_snapshots (
                 device_id, device_hostname, target, vantage_id, vantage_name,
-                protocol, port, count, status, end_to_end_loss, avg_rtt, worst_rtt,
+                protocol, port, test_profile, path_hash, count, status, end_to_end_loss, avg_rtt, worst_rtt,
                 jitter, hop_count, internal_hops, isp_hops, anomaly_hop, anomaly_reason,
                 trigger_type, is_baseline, alert_rule, triggered_by, note, payload_json, created_at
             ) VALUES (
                 :device_id, :device_hostname, :target, :vantage_id, :vantage_name,
-                :protocol, :port, :count, :status, :loss, :avg_rtt, :worst_rtt,
+                :protocol, :port, :test_profile, :path_hash, :count, :status, :loss, :avg_rtt, :worst_rtt,
                 :jitter, :hop_count, :internal_hops, :isp_hops, :anomaly_hop, :anomaly_reason,
                 :trigger_type, :is_baseline, :alert_rule, :triggered_by, :note, :payload_json, :created_at
             )'
@@ -157,6 +242,8 @@ final class SnapshotStore
             ':vantage_name' => $record['vantage_name'],
             ':protocol' => $record['protocol'],
             ':port' => $record['port'],
+            ':test_profile' => $record['test_profile'],
+            ':path_hash' => $record['path_hash'],
             ':count' => $record['count'],
             ':status' => $record['status'],
             ':loss' => $record['end_to_end_loss'],
@@ -178,6 +265,7 @@ final class SnapshotStore
         ]);
 
         $id = (int) $pdo->lastInsertId();
+        $this->recordRollup($record);
         $this->prune($deviceId);
 
         return $id;
@@ -1106,7 +1194,303 @@ final class SnapshotStore
     }
 
     /**
-     * Prune expired non-baseline snapshots and enforce per-device cap.
+     * Upsert hourly and daily aggregated metrics into `mtr_rollups`.
+     *
+     * @param array<string, mixed> $record
+     */
+    private function recordRollup(array $record): void
+    {
+        if ($this->driver === 'json') {
+            return;
+        }
+        try {
+            $pdo = $this->connect();
+            $ts = strtotime((string) ($record['created_at'] ?? '')) ?: time();
+            $devId = $record['device_id'] ?? null;
+            $target = (string) ($record['target'] ?? '');
+            $vantageId = (string) ($record['vantage_id'] ?? 'local');
+            $scopeKey = ($devId !== null && $devId !== '') ? ('dev:'.((int) $devId)) : ('tgt:'.strtolower($target));
+            $isMaint = strtolower((string) ($record['trigger_type'] ?? '')) === 'maintenance';
+            $isHealthy = (! $isMaint && (string) ($record['status'] ?? 'healthy') === 'healthy') ? 1 : 0;
+            $sampleInc = $isMaint ? 0 : 1;
+            $maintInc = $isMaint ? 1 : 0;
+            $rtt = (float) ($record['avg_rtt'] ?? 0.0);
+            $loss = (float) ($record['end_to_end_loss'] ?? 0.0);
+            $status = $isMaint ? 'healthy' : (string) ($record['status'] ?? 'healthy');
+
+            $buckets = [
+                'hourly' => gmdate('Y-m-d H:00:00', $ts),
+                'daily' => gmdate('Y-m-d 00:00:00', $ts),
+            ];
+
+            foreach ($buckets as $granularity => $bucketStart) {
+                $sel = $pdo->prepare(
+                    'SELECT id, samples, healthy_samples, maintenance_samples, avg_rtt, min_rtt, max_rtt, avg_loss, max_loss, worst_status
+                     FROM mtr_rollups
+                     WHERE granularity = :g AND bucket_start = :b AND scope_key = :sk AND vantage_id = :v
+                     LIMIT 1'
+                );
+                $sel->execute([':g' => $granularity, ':b' => $bucketStart, ':sk' => $scopeKey, ':v' => $vantageId]);
+                $existing = $sel->fetch(PDO::FETCH_ASSOC);
+
+                if (is_array($existing)) {
+                    $oldN = (int) $existing['samples'];
+                    $newN = $oldN + $sampleInc;
+                    $newAvgRtt = $sampleInc > 0 ? round((($oldN * (float) $existing['avg_rtt']) + $rtt) / max(1, $newN), 2) : (float) $existing['avg_rtt'];
+                    $newMinRtt = $sampleInc > 0 ? ($oldN > 0 ? min((float) $existing['min_rtt'], $rtt) : $rtt) : (float) $existing['min_rtt'];
+                    $newMaxRtt = $sampleInc > 0 ? max((float) $existing['max_rtt'], $rtt) : (float) $existing['max_rtt'];
+                    $newAvgLoss = $sampleInc > 0 ? round((($oldN * (float) $existing['avg_loss']) + $loss) / max(1, $newN), 2) : (float) $existing['avg_loss'];
+                    $newMaxLoss = $sampleInc > 0 ? max((float) $existing['max_loss'], $loss) : (float) $existing['max_loss'];
+                    $newWorst = self::worseStatus((string) $existing['worst_status'], $status);
+
+                    $upd = $pdo->prepare(
+                        'UPDATE mtr_rollups SET
+                            samples = :samples, healthy_samples = :healthy, maintenance_samples = :maint,
+                            avg_rtt = :avg_rtt, min_rtt = :min_rtt, max_rtt = :max_rtt,
+                            avg_loss = :avg_loss, max_loss = :max_loss, worst_status = :worst
+                         WHERE id = :id'
+                    );
+                    $upd->execute([
+                        ':samples' => $newN,
+                        ':healthy' => ((int) $existing['healthy_samples']) + $isHealthy,
+                        ':maint' => ((int) $existing['maintenance_samples']) + $maintInc,
+                        ':avg_rtt' => $newAvgRtt,
+                        ':min_rtt' => $newMinRtt,
+                        ':max_rtt' => $newMaxRtt,
+                        ':avg_loss' => $newAvgLoss,
+                        ':max_loss' => $newMaxLoss,
+                        ':worst' => $newWorst,
+                        ':id' => (int) $existing['id'],
+                    ]);
+                } else {
+                    $ins = $pdo->prepare(
+                        'INSERT INTO mtr_rollups (
+                            granularity, bucket_start, scope_key, device_id, device_hostname, target,
+                            vantage_id, vantage_name, samples, healthy_samples, maintenance_samples,
+                            avg_rtt, min_rtt, max_rtt, avg_loss, max_loss, worst_status
+                         ) VALUES (
+                            :g, :b, :sk, :dev, :host, :tgt,
+                            :vid, :vname, :samples, :healthy, :maint,
+                            :avg_rtt, :min_rtt, :max_rtt, :avg_loss, :max_loss, :worst
+                         )'
+                    );
+                    $ins->execute([
+                        ':g' => $granularity,
+                        ':b' => $bucketStart,
+                        ':sk' => $scopeKey,
+                        ':dev' => $devId,
+                        ':host' => (string) ($record['device_hostname'] ?? $target),
+                        ':tgt' => $target,
+                        ':vid' => $vantageId,
+                        ':vname' => (string) ($record['vantage_name'] ?? $vantageId),
+                        ':samples' => $sampleInc,
+                        ':healthy' => $isHealthy,
+                        ':maint' => $maintInc,
+                        ':avg_rtt' => $sampleInc > 0 ? $rtt : 0.0,
+                        ':min_rtt' => $sampleInc > 0 ? $rtt : 0.0,
+                        ':max_rtt' => $sampleInc > 0 ? $rtt : 0.0,
+                        ':avg_loss' => $sampleInc > 0 ? $loss : 0.0,
+                        ':max_loss' => $sampleInc > 0 ? $loss : 0.0,
+                        ':worst' => $status,
+                    ]);
+                }
+            }
+        } catch (Throwable) {
+            // Non-fatal rollup failure should never break snapshot capture.
+        }
+    }
+
+    private static function worseStatus(string $a, string $b): string
+    {
+        $rank = static fn (string $s): int => match (strtolower($s)) {
+            'unreachable' => 4, 'degraded' => 3, 'warning' => 2, default => 1
+        };
+
+        return $rank($b) > $rank($a) ? $b : $a;
+    }
+
+    /**
+     * Query hourly or daily aggregated metrics from `mtr_rollups`.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listRollups(
+        string $granularity = 'daily',
+        int $days = 90,
+        ?int $deviceId = null,
+        ?string $vantageId = null,
+        ?string $target = null
+    ): array {
+        if ($this->driver === 'json') {
+            return [];
+        }
+        $gran = $granularity === 'hourly' ? 'hourly' : 'daily';
+        $cutoff = gmdate('Y-m-d H:i:s', time() - (max(1, min(1825, $days)) * 86400));
+        $where = ['granularity = :g', 'bucket_start >= :cutoff'];
+        $params = [':g' => $gran, ':cutoff' => $cutoff];
+        if ($deviceId !== null) {
+            $where[] = 'device_id = :dev';
+            $params[':dev'] = $deviceId;
+        }
+        if ($vantageId !== null && $vantageId !== '') {
+            $where[] = 'vantage_id = :vid';
+            $params[':vid'] = $vantageId;
+        }
+        if ($target !== null && $target !== '') {
+            $where[] = 'LOWER(target) = LOWER(:tgt)';
+            $params[':tgt'] = $target;
+        }
+
+        $stmt = $this->connect()->prepare(
+            'SELECT * FROM mtr_rollups WHERE '.implode(' AND ', $where).' ORDER BY bucket_start ASC'
+        );
+        $stmt->execute($params);
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
+    /**
+     * Rebuild all hourly & daily rollups from stored raw snapshots.
+     */
+    public function rebuildRollups(): int
+    {
+        if ($this->driver === 'json') {
+            return 0;
+        }
+        $pdo = $this->connect();
+        $pdo->exec('DELETE FROM mtr_rollups');
+        $stmt = $pdo->query(
+            'SELECT device_id, device_hostname, target, vantage_id, vantage_name, status,
+                    end_to_end_loss, avg_rtt, trigger_type, created_at
+             FROM mtr_snapshots ORDER BY id ASC'
+        );
+        $count = 0;
+        while (($row = $stmt->fetch(PDO::FETCH_ASSOC)) !== false) {
+            $this->recordRollup($row);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /**
+     * Export all snapshots (including full JSON payload) for storage backend migration.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function exportAllSnapshots(): array
+    {
+        if ($this->driver === 'json') {
+            $data = $this->jsonRead();
+            $rows = $data['rows'];
+            usort($rows, static fn (array $a, array $b): int => (int) ($a['id'] ?? 0) <=> (int) ($b['id'] ?? 0));
+
+            return $rows;
+        }
+
+        $stmt = $this->connect()->query('SELECT * FROM mtr_snapshots ORDER BY id ASC');
+        $out = [];
+        while (($row = $stmt->fetch(PDO::FETCH_ASSOC)) !== false) {
+            $row['payload'] = json_decode((string) ($row['payload_json'] ?? '{}'), true) ?: [];
+            $out[] = $row;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Import a single raw snapshot row into this store without triggering pruning (used by `mtr:migrate-storage`).
+     *
+     * @param array<string, mixed> $row
+     */
+    public function importSnapshot(array $row): int
+    {
+        $payload = is_array($row['payload'] ?? null)
+            ? $row['payload']
+            : (json_decode((string) ($row['payload_json'] ?? '{}'), true) ?: []);
+
+        $record = [
+            'device_id' => isset($row['device_id']) && $row['device_id'] !== '' ? (int) $row['device_id'] : null,
+            'device_hostname' => (string) ($row['device_hostname'] ?? ''),
+            'target' => (string) ($row['target'] ?? ''),
+            'vantage_id' => (string) ($row['vantage_id'] ?? 'local'),
+            'vantage_name' => (string) ($row['vantage_name'] ?? 'Local Poller'),
+            'protocol' => (string) ($row['protocol'] ?? 'icmp'),
+            'port' => isset($row['port']) && $row['port'] !== '' ? (int) $row['port'] : null,
+            'test_profile' => (string) ($row['test_profile'] ?? self::computeTestProfile($payload)),
+            'path_hash' => (string) ($row['path_hash'] ?? ($payload['path_hash'] ?? '')),
+            'count' => (int) ($row['count'] ?? 10),
+            'status' => (string) ($row['status'] ?? 'healthy'),
+            'end_to_end_loss' => (float) ($row['end_to_end_loss'] ?? 0.0),
+            'avg_rtt' => (float) ($row['avg_rtt'] ?? 0.0),
+            'worst_rtt' => (float) ($row['worst_rtt'] ?? 0.0),
+            'jitter' => (float) ($row['jitter'] ?? 0.0),
+            'hop_count' => (int) ($row['hop_count'] ?? 0),
+            'internal_hops' => (int) ($row['internal_hops'] ?? 0),
+            'isp_hops' => (int) ($row['isp_hops'] ?? 0),
+            'anomaly_hop' => isset($row['anomaly_hop']) && $row['anomaly_hop'] !== '' ? (int) $row['anomaly_hop'] : null,
+            'anomaly_reason' => (string) ($row['anomaly_reason'] ?? ''),
+            'trigger_type' => (string) ($row['trigger_type'] ?? 'manual'),
+            'is_baseline' => ! empty($row['is_baseline']) ? 1 : 0,
+            'alert_rule' => $row['alert_rule'] ?? null,
+            'triggered_by' => (string) ($row['triggered_by'] ?? 'migration'),
+            'note' => $row['note'] ?? null,
+            'created_at' => (string) ($row['created_at'] ?? gmdate('c')),
+        ];
+
+        if ($this->driver === 'json') {
+            return $this->jsonSave($record, $payload);
+        }
+
+        $pdo = $this->connect();
+        $stmt = $pdo->prepare(
+            'INSERT INTO mtr_snapshots (
+                device_id, device_hostname, target, vantage_id, vantage_name,
+                protocol, port, test_profile, path_hash, count, status, end_to_end_loss, avg_rtt, worst_rtt,
+                jitter, hop_count, internal_hops, isp_hops, anomaly_hop, anomaly_reason,
+                trigger_type, is_baseline, alert_rule, triggered_by, note, payload_json, created_at
+            ) VALUES (
+                :device_id, :device_hostname, :target, :vantage_id, :vantage_name,
+                :protocol, :port, :test_profile, :path_hash, :count, :status, :loss, :avg_rtt, :worst_rtt,
+                :jitter, :hop_count, :internal_hops, :isp_hops, :anomaly_hop, :anomaly_reason,
+                :trigger_type, :is_baseline, :alert_rule, :triggered_by, :note, :payload_json, :created_at
+            )'
+        );
+        $stmt->execute([
+            ':device_id' => $record['device_id'],
+            ':device_hostname' => $record['device_hostname'],
+            ':target' => $record['target'],
+            ':vantage_id' => $record['vantage_id'],
+            ':vantage_name' => $record['vantage_name'],
+            ':protocol' => $record['protocol'],
+            ':port' => $record['port'],
+            ':test_profile' => $record['test_profile'],
+            ':path_hash' => $record['path_hash'],
+            ':count' => $record['count'],
+            ':status' => $record['status'],
+            ':loss' => $record['end_to_end_loss'],
+            ':avg_rtt' => $record['avg_rtt'],
+            ':worst_rtt' => $record['worst_rtt'],
+            ':jitter' => $record['jitter'],
+            ':hop_count' => $record['hop_count'],
+            ':internal_hops' => $record['internal_hops'],
+            ':isp_hops' => $record['isp_hops'],
+            ':anomaly_hop' => $record['anomaly_hop'],
+            ':anomaly_reason' => $record['anomaly_reason'],
+            ':trigger_type' => $record['trigger_type'],
+            ':is_baseline' => $record['is_baseline'],
+            ':alert_rule' => $record['alert_rule'],
+            ':triggered_by' => $record['triggered_by'],
+            ':note' => $record['note'],
+            ':payload_json' => json_encode($payload, JSON_UNESCAPED_SLASHES) ?: '{}',
+            ':created_at' => $record['created_at'],
+        ]);
+
+        return (int) $pdo->lastInsertId();
+    }
+
+    /**
+     * Prune expired raw snapshots, expired rollups, obsolete baselines, per-device cap, and storage quotas.
      */
     public function prune(?int $deviceId = null): void
     {
@@ -1116,31 +1500,104 @@ final class SnapshotStore
 
         try {
             $pdo = $this->connect();
+
+            // 1. Raw snapshot retention
             $retentionDays = SettingsStore::clampInt((int) SettingsStore::get('snapshot_retention_days', 30), 1, 365);
             $cutoff = gmdate('c', time() - ($retentionDays * 86400));
-
             $stmt = $pdo->prepare('DELETE FROM mtr_snapshots WHERE is_baseline = 0 AND created_at < :cutoff');
             $stmt->execute([':cutoff' => $cutoff]);
 
+            // 2. Aggregated rollup retention (independent of raw retention)
+            $rollupDays = SettingsStore::clampInt((int) SettingsStore::get('rollup_retention_days', 365), 30, 1825);
+            $rollupCutoff = gmdate('Y-m-d H:i:s', time() - ($rollupDays * 86400));
+            $rStmt = $pdo->prepare('DELETE FROM mtr_rollups WHERE bucket_start < :cutoff');
+            $rStmt->execute([':cutoff' => $rollupCutoff]);
+
+            // 3. Automatic cleanup of obsolete baselines (always keeps newest baseline per scope+vantage)
+            $baseDays = SettingsStore::clampInt((int) SettingsStore::get('baseline_retention_days', 0), 0, 730);
+            if ($baseDays > 0) {
+                $this->pruneObsoleteBaselines($pdo, $baseDays);
+            }
+
+            // 4. Per-device raw cap (cross-DB O(log N) for both SQLite and MySQL/MariaDB)
             if ($deviceId !== null) {
-                $maxPerDevice = SettingsStore::clampInt((int) SettingsStore::get('snapshot_max_per_device', 100), 10, 1000);
-                $capStmt = $pdo->prepare(
-                    'DELETE FROM mtr_snapshots
+                $maxPerDevice = SettingsStore::clampInt((int) SettingsStore::get('snapshot_max_per_device', 100), 10, 5000);
+                $idStmt = $pdo->prepare(
+                    'SELECT id FROM mtr_snapshots
                      WHERE device_id = :dev AND is_baseline = 0
-                       AND id NOT IN (
-                           SELECT id FROM mtr_snapshots
-                           WHERE device_id = :dev2 AND is_baseline = 0
-                           ORDER BY id DESC LIMIT :lim
-                       )'
+                     ORDER BY id DESC LIMIT 1 OFFSET :off'
                 );
-                $capStmt->bindValue(':dev', $deviceId, PDO::PARAM_INT);
-                $capStmt->bindValue(':dev2', $deviceId, PDO::PARAM_INT);
-                $capStmt->bindValue(':lim', $maxPerDevice, PDO::PARAM_INT);
-                $capStmt->execute();
+                $idStmt->bindValue(':dev', $deviceId, PDO::PARAM_INT);
+                $idStmt->bindValue(':off', $maxPerDevice, PDO::PARAM_INT);
+                $idStmt->execute();
+                $cutoffId = $idStmt->fetchColumn();
+                if ($cutoffId !== false && is_numeric($cutoffId)) {
+                    $delStmt = $pdo->prepare('DELETE FROM mtr_snapshots WHERE device_id = :dev AND is_baseline = 0 AND id <= :cid');
+                    $delStmt->execute([':dev' => $deviceId, ':cid' => (int) $cutoffId]);
+                }
+            }
+
+            // 5. Configurable storage quota (MB) — trims oldest non-baseline raw snapshots in batches
+            $quotaMb = SettingsStore::clampInt((int) SettingsStore::get('storage_quota_mb', 0), 0, 10240);
+            if ($quotaMb > 0) {
+                $maxBytes = $quotaMb * 1048576;
+                $info = $this->storageInfo();
+                if ($info['size_bytes'] > $maxBytes) {
+                    $qStmt = $pdo->prepare(
+                        'SELECT id FROM mtr_snapshots WHERE is_baseline = 0 ORDER BY id ASC LIMIT 1 OFFSET 499'
+                    );
+                    $qStmt->execute();
+                    $trimId = $qStmt->fetchColumn();
+                    if ($trimId !== false && is_numeric($trimId)) {
+                        $delQ = $pdo->prepare('DELETE FROM mtr_snapshots WHERE is_baseline = 0 AND id <= :cid');
+                        $delQ->execute([':cid' => (int) $trimId]);
+                    }
+                }
             }
         } catch (Throwable) {
             // Non-fatal
         }
+    }
+
+    /**
+     * Delete baselines older than `$retentionDays` while always preserving the latest baseline per (scope, vantage).
+     */
+    public function pruneObsoleteBaselines(?PDO $pdo = null, int $retentionDays = 90): int
+    {
+        if ($this->driver === 'json' || $retentionDays <= 0) {
+            return 0;
+        }
+        $conn = $pdo ?? $this->connect();
+        $cutoff = gmdate('c', time() - ($retentionDays * 86400));
+
+        $rows = $conn->query(
+            'SELECT id, device_id, target, vantage_id, created_at
+             FROM mtr_snapshots WHERE is_baseline = 1 ORDER BY id DESC'
+        )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        $newestSeen = [];
+        $toDelete = [];
+        foreach ($rows as $r) {
+            $dev = $r['device_id'] ?? null;
+            $key = ($dev !== null && $dev !== '' ? 'dev:'.((int) $dev) : 'tgt:'.strtolower((string) ($r['target'] ?? ''))).'|'.((string) ($r['vantage_id'] ?? 'local'));
+            if (! isset($newestSeen[$key])) {
+                $newestSeen[$key] = true;
+                continue; // Always keep the newest baseline for each scope + vantage
+            }
+            if ((string) ($r['created_at'] ?? '') < $cutoff) {
+                $toDelete[] = (int) $r['id'];
+            }
+        }
+
+        if ($toDelete === []) {
+            return 0;
+        }
+
+        $placeholders = implode(',', array_fill(0, count($toDelete), '?'));
+        $del = $conn->prepare("DELETE FROM mtr_snapshots WHERE id IN ({$placeholders})");
+        $del->execute($toDelete);
+
+        return $del->rowCount();
     }
 
     private function jsonFilePath(): string
@@ -1290,6 +1747,20 @@ final class SnapshotStore
             return $this->pdo;
         }
 
+        if ($this->driver === 'mysql') {
+            $pdo = $this->externalPdo ?? DB::connection()->getPdo();
+            if (! $pdo instanceof PDO) {
+                throw new RuntimeException('MySQL/MariaDB PDO connection is unavailable.');
+            }
+            $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            if (! $this->schemaReady) {
+                $this->ensureMysqlSchema($pdo);
+                $this->schemaReady = true;
+            }
+
+            return $this->pdo = $pdo;
+        }
+
         if ($this->dbPath !== ':memory:') {
             $dir = dirname($this->dbPath);
             if (! is_dir($dir) && ! @mkdir($dir, 0775, true) && ! is_dir($dir)) {
@@ -1311,6 +1782,8 @@ final class SnapshotStore
                 vantage_name TEXT NOT NULL DEFAULT "Local Poller",
                 protocol TEXT NOT NULL DEFAULT "icmp",
                 port INTEGER NULL,
+                test_profile TEXT NOT NULL DEFAULT "icmp:64B:tos0",
+                path_hash TEXT NOT NULL DEFAULT "",
                 count INTEGER NOT NULL DEFAULT 10,
                 status TEXT NOT NULL DEFAULT "healthy",
                 end_to_end_loss REAL NOT NULL DEFAULT 0.0,
@@ -1331,9 +1804,118 @@ final class SnapshotStore
                 created_at TEXT NOT NULL
             )'
         );
+        // Safe additive column upgrade for pre-v2.3.0 SQLite databases
+        $cols = array_column($pdo->query('PRAGMA table_info(mtr_snapshots)')->fetchAll(PDO::FETCH_ASSOC) ?: [], 'name');
+        if (! in_array('test_profile', $cols, true)) {
+            $pdo->exec('ALTER TABLE mtr_snapshots ADD COLUMN test_profile TEXT NOT NULL DEFAULT "icmp:64B:tos0"');
+        }
+        if (! in_array('path_hash', $cols, true)) {
+            $pdo->exec('ALTER TABLE mtr_snapshots ADD COLUMN path_hash TEXT NOT NULL DEFAULT ""');
+        }
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_mtr_device_id ON mtr_snapshots (device_id, id DESC)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_mtr_dev_vantage_time ON mtr_snapshots (device_id, vantage_id, created_at)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_mtr_target_vantage_time ON mtr_snapshots (target, vantage_id, created_at)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_mtr_profile_time ON mtr_snapshots (test_profile, created_at)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_mtr_trigger ON mtr_snapshots (trigger_type, id DESC)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_mtr_created ON mtr_snapshots (created_at)');
+
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS mtr_rollups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                granularity TEXT NOT NULL,
+                bucket_start TEXT NOT NULL,
+                scope_key TEXT NOT NULL,
+                device_id INTEGER NULL,
+                device_hostname TEXT NOT NULL DEFAULT "",
+                target TEXT NOT NULL,
+                vantage_id TEXT NOT NULL DEFAULT "local",
+                vantage_name TEXT NOT NULL DEFAULT "Local Poller",
+                samples INTEGER NOT NULL DEFAULT 0,
+                healthy_samples INTEGER NOT NULL DEFAULT 0,
+                maintenance_samples INTEGER NOT NULL DEFAULT 0,
+                avg_rtt REAL NOT NULL DEFAULT 0.0,
+                min_rtt REAL NOT NULL DEFAULT 0.0,
+                max_rtt REAL NOT NULL DEFAULT 0.0,
+                avg_loss REAL NOT NULL DEFAULT 0.0,
+                max_loss REAL NOT NULL DEFAULT 0.0,
+                worst_status TEXT NOT NULL DEFAULT "healthy",
+                UNIQUE(granularity, bucket_start, scope_key, vantage_id)
+            )'
+        );
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_mtr_rollups_lookup ON mtr_rollups (granularity, bucket_start, device_id, vantage_id)');
 
         return $this->pdo = $pdo;
+    }
+
+    /**
+     * Create enterprise MySQL / MariaDB tables and composite indexes if they do not yet exist.
+     */
+    public function ensureMysqlSchema(?PDO $pdo = null): void
+    {
+        $conn = $pdo ?? $this->connect();
+        $conn->exec(
+            'CREATE TABLE IF NOT EXISTS mtr_snapshots (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                device_id INT UNSIGNED NULL,
+                device_hostname VARCHAR(191) NOT NULL DEFAULT "",
+                target VARCHAR(191) NOT NULL,
+                vantage_id VARCHAR(64) NOT NULL DEFAULT "local",
+                vantage_name VARCHAR(128) NOT NULL DEFAULT "Local Poller",
+                protocol VARCHAR(16) NOT NULL DEFAULT "icmp",
+                port INT UNSIGNED NULL,
+                test_profile VARCHAR(64) NOT NULL DEFAULT "icmp:64B:tos0",
+                path_hash VARCHAR(16) NOT NULL DEFAULT "",
+                `count` SMALLINT UNSIGNED NOT NULL DEFAULT 10,
+                status VARCHAR(24) NOT NULL DEFAULT "healthy",
+                end_to_end_loss DOUBLE NOT NULL DEFAULT 0.0,
+                avg_rtt DOUBLE NOT NULL DEFAULT 0.0,
+                worst_rtt DOUBLE NOT NULL DEFAULT 0.0,
+                jitter DOUBLE NOT NULL DEFAULT 0.0,
+                hop_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                internal_hops SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                isp_hops SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+                anomaly_hop SMALLINT UNSIGNED NULL,
+                anomaly_reason VARCHAR(255) NOT NULL DEFAULT "",
+                trigger_type VARCHAR(24) NOT NULL DEFAULT "manual",
+                is_baseline TINYINT(1) NOT NULL DEFAULT 0,
+                alert_rule VARCHAR(191) NULL,
+                triggered_by VARCHAR(64) NOT NULL DEFAULT "system",
+                note VARCHAR(255) NULL,
+                payload_json LONGTEXT NOT NULL,
+                created_at VARCHAR(32) NOT NULL,
+                INDEX idx_mtr_dev_time (device_id, created_at),
+                INDEX idx_mtr_dev_vantage_time (device_id, vantage_id, created_at),
+                INDEX idx_mtr_target_vantage_time (target, vantage_id, created_at),
+                INDEX idx_mtr_profile_time (test_profile, created_at),
+                INDEX idx_mtr_status_time (status, created_at),
+                INDEX idx_mtr_trigger_id (trigger_type, id),
+                INDEX idx_mtr_created (created_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+
+        $conn->exec(
+            'CREATE TABLE IF NOT EXISTS mtr_rollups (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                granularity VARCHAR(16) NOT NULL,
+                bucket_start VARCHAR(24) NOT NULL,
+                scope_key VARCHAR(191) NOT NULL,
+                device_id INT UNSIGNED NULL,
+                device_hostname VARCHAR(191) NOT NULL DEFAULT "",
+                target VARCHAR(191) NOT NULL,
+                vantage_id VARCHAR(64) NOT NULL DEFAULT "local",
+                vantage_name VARCHAR(128) NOT NULL DEFAULT "Local Poller",
+                samples INT UNSIGNED NOT NULL DEFAULT 0,
+                healthy_samples INT UNSIGNED NOT NULL DEFAULT 0,
+                maintenance_samples INT UNSIGNED NOT NULL DEFAULT 0,
+                avg_rtt DOUBLE NOT NULL DEFAULT 0.0,
+                min_rtt DOUBLE NOT NULL DEFAULT 0.0,
+                max_rtt DOUBLE NOT NULL DEFAULT 0.0,
+                avg_loss DOUBLE NOT NULL DEFAULT 0.0,
+                max_loss DOUBLE NOT NULL DEFAULT 0.0,
+                worst_status VARCHAR(24) NOT NULL DEFAULT "healthy",
+                UNIQUE KEY uq_mtr_rollup (granularity, bucket_start, scope_key, vantage_id),
+                INDEX idx_mtr_rollups_lookup (granularity, bucket_start, device_id, vantage_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
     }
 }

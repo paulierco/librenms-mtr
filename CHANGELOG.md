@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0 — Enterprise MySQL/MariaDB Storage Backend, Rollups, Quotas & Migration CLI
+- **Optional MySQL/MariaDB Enterprise Backend:** Added `storage_driver` (`Auto [SQLite WAL / JSON]` default, `MySQL / MariaDB`, `SQLite WAL`, `JSON`) reusing LibreNMS's database connection for multi-web-server HA consistency, with auto-created InnoDB tables (`mtr_snapshots` + `mtr_rollups`) and composite indexes by `(device_id, vantage_id, created_at)`, `(target, vantage_id, created_at)`, `(test_profile, created_at)`, and `(status, created_at)`.
+- **Hourly & Daily Aggregated Rollups (`mtr_rollups`):** Automatically aggregates hourly and daily metrics on save (both SQLite and MySQL) with independent **Rollup Retention (Days)** (`30–1825`, default `365`) separate from **Raw Retention (Days)** (`1–365`, default `30`).
+- **Obsolete Baseline Cleanup & Storage Quotas:** Added configurable **Baseline Cleanup (Days)** (auto-removes expired baselines while always keeping the newest baseline per device & location) and **Storage Quota (MB)** (trims oldest non-baseline raw snapshots when exceeded).
+- **Storage Migration CLI:** Added `php artisan mtr:migrate-storage --from=auto --to=mysql [--dry-run] [--switch-settings]` to migrate snapshots between JSON, SQLite, and MySQL/MariaDB and rebuild rollups.
+- **Backup & Restore Documentation:** Added [docs/STORAGE.md](docs/STORAGE.md) with backend comparison, capacity planning, and exact MySQL/SQLite/JSON backup & restore commands.
+
 ## 2.2.0 — Run Schedule Now, PHP 8.5 Cleanliness, Overview Loss % & Heatmap Fix
 - **Run Schedule Now Button:** Added a **▶ Run Now** button in Settings → **Scheduled / Automatic Captures** (`POST /plugin/mtr/settings/run-schedule`) to immediately trigger your saved Device Groups / Specific Devices / External Targets capture in the background without using CLI.
 - **No More False-Positive Hop #1 Latency Warnings:** Removed the noisy `0% loss, but +25ms latency jump` warning so 0%-loss WAN paths stay `HEALTHY` (unless an explicit custom `Warn RTT` threshold is configured); `WARNING` now triggers when end-to-end packet loss is `> 0%` (and `< 5%` degraded threshold).

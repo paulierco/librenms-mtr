@@ -115,38 +115,63 @@
 
         <div class="panel panel-default">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
-                <strong>Snapshot Storage &amp; Retention</strong>
+                <strong>Snapshot Storage, Rollups &amp; Retention</strong>
                 @if (! empty($storageInfo))
                     @php
-                        $isSqlite = ($storageInfo['driver'] ?? 'json') === 'sqlite';
+                        $drv = (string) ($storageInfo['driver'] ?? 'json');
+                        $drvBadge = $drv === 'mysql' ? 'label-primary' : ($drv === 'sqlite' ? 'label-success' : 'label-info');
+                        $drvLabel = $drv === 'mysql' ? 'MySQL / MariaDB Active' : ($drv === 'sqlite' ? 'SQLite WAL Active' : 'JSON File Fallback');
                     @endphp
                     <span style="font-size: 11px;">
-                        <span class="label {{ $isSqlite ? 'label-success' : 'label-info' }}">{{ $isSqlite ? 'SQLite WAL Active' : 'JSON File Fallback' }}</span>
-                        <span style="font-family: monospace; margin-left: 6px; opacity: 0.85;">{{ $storageInfo['size_human'] ?? '0 B' }} · {{ (int) ($storageInfo['count'] ?? 0) }} snapshots</span>
+                        <span class="label {{ $drvBadge }}">{{ $drvLabel }}</span>
+                        <span style="font-family: monospace; margin-left: 6px; opacity: 0.85;">{{ $storageInfo['size_human'] ?? '0 B' }} · {{ (int) ($storageInfo['count'] ?? 0) }} raw @if ((int) ($storageInfo['rollup_count'] ?? 0) > 0) · {{ (int) $storageInfo['rollup_count'] }} rollups @endif</span>
                     </span>
                 @endif
             </div>
             <div class="panel-body">
                 @if (! empty($storageInfo))
                     <div style="font-size: 11.5px; margin-bottom: 10px; padding: 7px 10px; border-radius: 4px; background: rgba(128,128,128,0.06); border: 1px solid rgba(128,128,128,0.2);">
-                        <strong>Active Storage File:</strong> <code>{{ $storageInfo['path'] ?? '' }}</code>
-                        @if (($storageInfo['driver'] ?? 'json') === 'json')
-                            <span style="opacity: 0.8; margin-left: 6px;">— Install <code>php-sqlite3</code> &amp; restart PHP-FPM to automatically enable indexed SQLite WAL storage for large fleets.</span>
+                        <strong>Active Backend:</strong> <code>{{ $storageInfo['path'] ?? '' }}</code>
+                        @if (($storageInfo['driver'] ?? 'json') !== 'mysql')
+                            <span style="opacity: 0.8; margin-left: 6px;">— For multi-web-server HA or large fleets, switch to <strong>MySQL / MariaDB</strong> and run <code>php artisan mtr:migrate-storage --to=mysql --switch-settings</code>.</span>
                         @endif
                     </div>
                 @endif
                 <div class="row">
-                    <div class="col-sm-6 form-group" style="margin-bottom: 0;">
-                        <label>SQLite Snapshot DB Path <small style="font-weight: normal; opacity: 0.75;">(leave blank for default <code>storage/app/librenms-mtr/snapshots.sqlite</code>)</small></label>
+                    <div class="col-sm-4 form-group">
+                        <label>Storage Backend</label>
+                        <select name="storage_driver" class="form-control input-sm">
+                            <option value="auto" {{ ($settings['storage_driver'] ?? 'auto') === 'auto' ? 'selected' : '' }}>Auto (SQLite WAL / JSON Fallback — Default)</option>
+                            <option value="mysql" {{ ($settings['storage_driver'] ?? 'auto') === 'mysql' ? 'selected' : '' }}>MySQL / MariaDB (Enterprise / Multi-Web HA)</option>
+                            <option value="sqlite" {{ ($settings['storage_driver'] ?? 'auto') === 'sqlite' ? 'selected' : '' }}>SQLite WAL (Single Server)</option>
+                            <option value="json" {{ ($settings['storage_driver'] ?? 'auto') === 'json' ? 'selected' : '' }}>JSON File (Testing / Small)</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-5 form-group">
+                        <label>SQLite / JSON File Path <small style="font-weight: normal; opacity: 0.75;">(ignored when using MySQL)</small></label>
                         <input type="text" name="snapshot_db" class="form-control input-sm" style="font-family: monospace;" placeholder="/opt/librenms/storage/app/librenms-mtr/snapshots.sqlite" value="{{ $settings['snapshot_db'] ?? '' }}">
                     </div>
+                    <div class="col-sm-3 form-group">
+                        <label>Max Snapshots / Device</label>
+                        <input type="number" name="snapshot_max_per_device" min="10" max="5000" class="form-control input-sm" value="{{ $settings['snapshot_max_per_device'] }}">
+                    </div>
+                </div>
+                <div class="row">
                     <div class="col-sm-3 form-group" style="margin-bottom: 0;">
-                        <label>Retention (Days)</label>
+                        <label>Raw Retention (Days)</label>
                         <input type="number" name="snapshot_retention_days" min="1" max="365" class="form-control input-sm" value="{{ $settings['snapshot_retention_days'] }}">
                     </div>
                     <div class="col-sm-3 form-group" style="margin-bottom: 0;">
-                        <label>Max Snapshots / Device</label>
-                        <input type="number" name="snapshot_max_per_device" min="10" max="1000" class="form-control input-sm" value="{{ $settings['snapshot_max_per_device'] }}">
+                        <label>Rollup Retention (Days)</label>
+                        <input type="number" name="rollup_retention_days" min="30" max="1825" class="form-control input-sm" title="Hourly & daily aggregated metrics retention (independent of raw retention)" value="{{ $settings['rollup_retention_days'] ?? 365 }}">
+                    </div>
+                    <div class="col-sm-3 form-group" style="margin-bottom: 0;">
+                        <label>Baseline Cleanup (Days)</label>
+                        <input type="number" name="baseline_retention_days" min="0" max="730" class="form-control input-sm" title="Auto-remove obsolete baselines older than N days (always keeps newest baseline per device & location; 0 = keep forever)" value="{{ $settings['baseline_retention_days'] ?? 0 }}">
+                    </div>
+                    <div class="col-sm-3 form-group" style="margin-bottom: 0;">
+                        <label>Storage Quota (MB)</label>
+                        <input type="number" name="storage_quota_mb" min="0" max="10240" class="form-control input-sm" title="Auto-trim oldest non-baseline raw snapshots if storage exceeds N MB (0 = unlimited)" value="{{ $settings['storage_quota_mb'] ?? 0 }}">
                     </div>
                 </div>
             </div>
