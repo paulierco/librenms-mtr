@@ -14,11 +14,13 @@ require_once __DIR__.'/../src/Services/HopExplorerService.php';
 require_once __DIR__.'/../src/Services/LibreNmsMetricsCorrelator.php';
 require_once __DIR__.'/../src/Services/AdaptiveBaselineEngine.php';
 require_once __DIR__.'/../src/Services/AdaptiveProbingPolicy.php';
+require_once __DIR__.'/../src/Services/GlobalHealthMapService.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
 use LibreNMS\Plugins\Mtr\Services\AdaptiveProbingPolicy;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
+use LibreNMS\Plugins\Mtr\Services\GlobalHealthMapService;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
 use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
@@ -891,5 +893,39 @@ $sanProfiles = SettingsStore::sanitizeTestProfiles([
 ok(count($sanProfiles) === 1 && $sanProfiles[0]['id'] === 'sap-prod' && $sanProfiles[0]['tos'] === 72 && $sanProfiles[0]['confirm_repeat'] === true, 'sanitizeTestProfiles preserves all profile fields including DSCP, thresholds, retention, maintenance, and retry policy');
 $foundVoice = SettingsStore::findTestProfile('Voice', ['test_profiles' => $defProfiles]);
 ok($foundVoice !== null && $foundVoice['protocol'] === 'udp' && $foundVoice['tos'] === 184, 'findTestProfile resolves Voice preset by name (UDP + EF DSCP 184)');
+
+// 38. Global Network Health Map (GlobalHealthMapService)
+$pFra = GlobalHealthMapService::project(50.11, 8.68);
+$pSin = GlobalHealthMapService::project(1.35, 103.82);
+ok($pFra['x'] > 500 && $pFra['x'] < 550 && $pSin['x'] > $pFra['x'] && $pSin['y'] > $pFra['y'], 'projects LibreNMS lat/lng coordinates accurately onto SVG world map');
+
+$mapLocs = [
+    1 => ['id' => 1, 'name' => 'Frankfurt', 'lat' => 50.11, 'lng' => 8.68],
+    2 => ['id' => 2, 'name' => 'Singapore', 'lat' => 1.35, 'lng' => 103.82],
+    3 => ['id' => 3, 'name' => 'New York', 'lat' => 40.71, 'lng' => -74.01],
+];
+$mapDevLocs = [401 => 2, 402 => 3];
+$mapVantages = [['id' => 'fra', 'name' => 'Frankfurt']];
+$mapSnaps = [
+    [
+        'id' => 1, 'device_id' => 401, 'device_hostname' => 'sin-wan-01', 'target' => '10.65.0.1',
+        'vantage_id' => 'fra', 'vantage_name' => 'Frankfurt', 'status' => 'degraded',
+        'end_to_end_loss' => 15.0, 'avg_rtt' => 172.0, 'created_at' => gmdate('c'),
+        'payload' => ['hops' => [['hop' => 2, 'host' => 'isp', 'ip' => '198.51.100.1', 'asn' => 'AS1299', 'owner_label' => 'ISP: AS1299 · Arelion', 'loss' => 15.0, 'avg' => 170.0, 'is_timeout' => false]]],
+    ],
+    [
+        'id' => 2, 'device_id' => 402, 'device_hostname' => 'nyc-wan-01', 'target' => '10.66.0.1',
+        'vantage_id' => 'fra', 'vantage_name' => 'Frankfurt', 'status' => 'healthy',
+        'end_to_end_loss' => 0.0, 'avg_rtt' => 86.0, 'created_at' => gmdate('c'),
+        'payload' => ['hops' => [['hop' => 2, 'host' => 'isp2', 'ip' => '203.0.113.1', 'asn' => 'AS3356', 'owner_label' => 'ISP: AS3356 · Lumen', 'loss' => 0.0, 'avg' => 85.0, 'is_timeout' => false]]],
+    ],
+];
+$mapData = GlobalHealthMapService::buildMapData($mapSnaps, $mapLocs, $mapDevLocs, $mapVantages);
+ok($mapData['summary']['mapped_sites'] === 3 && $mapData['summary']['degraded_sites'] === 1 && $mapData['summary']['affected_circuits'] === 1, 'builds mapped sites, degraded site count, and affected WAN circuits');
+ok(count($mapData['links']) === 2 && $mapData['links'][0]['drawable'] === true, 'constructs drawable inter-region WAN circuit arcs between mapped probe and branches');
+ok(isset($mapData['available_isps']['AS1299']) && isset($mapData['available_isps']['AS3356']), 'extracts available ISPs/ASNs for carrier filtering');
+
+$mapFiltered = GlobalHealthMapService::buildMapData($mapSnaps, $mapLocs, $mapDevLocs, $mapVantages, 'AS1299');
+ok(count($mapFiltered['links']) === 1 && $mapFiltered['links'][0]['target_name'] === 'Singapore', 'filters Global Health Map circuits by specific ISP/ASN');
 
 echo "\nAll {$passed} unit assertions passed.\n";

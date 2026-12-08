@@ -41,6 +41,9 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::get('/hops/show', [MtrOverviewController::class, 'hopDetail'])
         ->name('hops.show');
 
+    Route::get('/map', [MtrOverviewController::class, 'healthMap'])
+        ->name('map');
+
     Route::get('/sla', [MtrOverviewController::class, 'slaReport'])
         ->name('sla');
 

@@ -10,6 +10,7 @@ use Illuminate\Routing\Controller;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
+use LibreNMS\Plugins\Mtr\Services\GlobalHealthMapService;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
 use LibreNMS\Plugins\Mtr\Services\LibreNmsMetricsCorrelator;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
@@ -461,6 +462,39 @@ final class MtrOverviewController extends Controller
             'hop' => $hop,
             'correlatedMetrics' => $correlatedMetrics,
             'days' => $days,
+        ]);
+    }
+
+    public function healthMap(Request $request, MtrDataService $service): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $ispFilter = trim((string) $request->query('isp', '')) ?: null;
+        $window = (int) $request->query('window', 1440);
+        if (! in_array($window, [60, 180, 1440, 0], true)) {
+            $window = 1440;
+        }
+
+        $settings = SettingsStore::all();
+        $vantages = $service->availableVantages($settings, $request->user());
+        $detailed = $service->snapshotStore()->listLatestDetailedPerDevice(300, $window > 0 ? $window : null);
+        $coords = GlobalHealthMapService::loadLibreNmsCoordinates();
+
+        $mapData = GlobalHealthMapService::buildMapData(
+            $detailed,
+            $coords['locations'],
+            $coords['device_locations'],
+            $vantages,
+            $ispFilter
+        );
+
+        return view('mtr::overview.map', [
+            'mapData' => $mapData,
+            'vantages' => $vantages,
+            'window' => $window,
+            'ispFilter' => $ispFilter ?? '',
+            'defaultProtocol' => (string) $settings['default_protocol'],
+            'defaultCount' => (int) $settings['default_count'],
         ]);
     }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.4.0 — Global Network Health Map (LibreNMS Location Coordinates)
+- **Global Network Health Map (`/plugin/mtr/map`):** Integrates LibreNMS `locations` (`lat`, `lng`) coordinates with live MTR telemetry on an air-gapped inline SVG world map (zero external CDN/tile servers required).
+- **Inter-Region WAN Circuits & ISP Filtering:** Renders curved Bézier WAN arcs between probe locations and monitored branches colored by health (`Healthy` / `Degraded` / `Critical`) with latency & loss tooltips, regional incident halos, and an **ISP / Carrier ASN filter**.
+- **Interactive Location Inspector & Quick Test:** Clicking any probe or branch marker (or site row) displays site health & availability %, avg RTT/loss, active regional incidents, WAN monitoring history with deep links to each device's `MTR` tab, and pre-fills the **Source-to-Destination Quick MTR Test** bar.
+
 ## 3.3.0 — Named Test Profiles (Reusable Enterprise Monitoring Templates)
 - **7 Built-in Enterprise Presets (`SettingsStore::defaultTestProfiles`):** Pre-seeded reusable templates for **Standard WAN** (ICMP / BE), **Microsoft 365** (TCP 443 / BE), **SAP** (TCP 3200 / AF21), **Voice** (UDP 5060 / EF), **Video** (UDP 3478 / AF41), **VPN** (ICMP 1400B MTU / BE), and **OT** (restricted ICMP/TCP / CS4).
 - **Complete Profile Configuration:** Each profile supports **schedule**, **source probe**, **targets** (`group:<DeviceGroup>`, hostnames, or external IPs), **protocol & port**, **DSCP priority**, **packet size**, **cycles**, **custom alert thresholds**, **retention days**, **LibreNMS maintenance window exclusion**, and **repeat-confirmation / retry policy**.
