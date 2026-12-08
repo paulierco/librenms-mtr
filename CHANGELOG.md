@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.2.0 — Automatic Switch Interface & Device Health Card (LACP, STP, Memory, Flapping & Duplex)
+- **Expanded Native LibreNMS Telemetry (`LibreNmsMetricsCorrelator`):** Added **Memory utilization (`mempools`)**, **LACP active/total member count (`ports_stack`)**, **Speed / Duplex (`ifSpeed` + `ifDuplex`, flagging half-duplex mismatches)**, **STP topology changes (`stp`)**, and **Interface flapping detection** (`>= 3` status transitions in 24h) alongside utilization, CRC errors, output discards, sensor-limit-evaluated optical RX/TX power, CPU, uptime, active alerts, and recent events.
+- **Automatic Switch Health Card in Combined L2/L3 Path (`LanTopologyCorrelator` & Device `MTR` Tab):** Automatically attaches and renders the dark **Interface & Device Health Card** (Interface status, Utilization, CRC errors, Output discards, Optical RX power, CPU, Memory, LACP members, Speed/duplex, STP topology changes, and Uptime) for the primary or degraded LAN switch right inside the **L2/L3 Path** panel.
+
 ## 4.1.0 — Combined Layer 2 / Layer 3 LAN Topology Correlation (LLDP/CDP, FDB, ARP, VLAN & LACP)
 - **LAN Topology Correlation Engine (`LanTopologyCorrelator`):** Combines Layer 3 MTR paths with LibreNMS Layer 2 topology tables — **ARP (`ipv4_mac`)**, **FDB / MAC tables (`ports_fdb`)**, **VLANs (`vlans`)**, **LLDP / CDP neighbors (`links`)**, **LACP LAG membership (`ports_stack`)**, **interface error/discard deltas (`ports`)**, and **active alerts (`alerts`)** — to trace the full path from endpoint through Access Switch → Distribution Switch → LAN Core → Firewall → WAN Edge.
 - **Explicit Inferred vs. Observed Labeling:** Every Layer 2 node is explicitly tagged **`Inferred L2 (LLDP/CDP/FDB)`** with an LACP/STP/redundant-topology caveat, while MTR hops are tagged **`Observed L3 (MTR)`**, avoiding false certainty in redundant switching fabrics.

@@ -1206,4 +1206,42 @@ ok(
     'marks Layer 2 hops explicitly as inferred and Layer 3 MTR hops as observed without duplicating gateway'
 );
 
+// --- Extended Interface & Device Health Correlation (v4.2.0: LACP, STP, Memory, Flapping, Duplex) ---
+$switchDiag = LibreNmsMetricsCorrelator::diagnose([
+    'hostname' => 'ALE-CORE-01',
+    'mapping_confidence' => 'confirmed',
+    'interface' => [
+        'ifName' => '1/1/48',
+        'speed_human' => '10 Gbps',
+        'duplex' => 'Half',
+        'oper_status' => 'up',
+        'max_util_pct' => 94.0,
+        'in_util_pct' => 80.0,
+        'out_util_pct' => 94.0,
+        'crc_errors' => 1284,
+        'out_discards_delta' => 8420,
+        'in_discards_delta' => 0,
+        'in_errors_delta' => 0,
+        'out_errors_delta' => 0,
+    ],
+    'optical' => ['rx_dbm' => -18.4, 'tx_dbm' => -2.1, 'status' => 'low_optical_power'],
+    'cpu_pct' => 12.0,
+    'memory_pct' => 92.5,
+    'lacp' => ['active_members' => 1, 'total_members' => 2, 'label' => '1 / 2', 'degraded' => true],
+    'stp' => ['topology_changes' => 5, 'time_since_tc_sec' => 120, 'recent_tc' => true],
+    'interface_status_changes_24h' => 4,
+    'uptime_sec' => 864000,
+    'active_alerts' => [],
+]);
+$findingsText = implode(' | ', $switchDiag['findings']);
+ok(
+    $switchDiag['severity'] === 'critical'
+    && str_contains($findingsText, 'flapping')
+    && str_contains($findingsText, 'LACP')
+    && str_contains($findingsText, 'STP')
+    && str_contains($findingsText, 'Half Duplex')
+    && str_contains($findingsText, 'memory'),
+    'diagnoses interface flapping, degraded LACP bundle, STP topology changes, high memory, and half-duplex mismatch'
+);
+
 echo "\nAll {$passed} unit assertions passed.\n";

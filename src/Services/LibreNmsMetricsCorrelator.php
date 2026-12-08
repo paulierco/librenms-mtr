@@ -105,6 +105,19 @@ final class LibreNmsMetricsCorrelator
                     // Optional table
                 }
 
+                $duplexRaw = strtolower(trim((string) ($portRow->ifDuplex ?? '')));
+                $duplexHuman = match (true) {
+                    str_contains($duplexRaw, 'full') => 'Full',
+                    str_contains($duplexRaw, 'half') => 'Half',
+                    $duplexRaw !== '' && $duplexRaw !== 'unknown' => ucfirst($duplexRaw),
+                    default => '',
+                };
+                $speedHuman = self::formatSpeed((int) $speedBps);
+                $shortSpeed = str_replace([' Gbps', ' Mbps'], ['G', 'M'], $speedHuman);
+                $speedDuplex = $shortSpeed !== ''
+                    ? ($duplexHuman !== '' ? "{$shortSpeed} / {$duplexHuman}" : $shortSpeed)
+                    : $duplexHuman;
+
                 $interface = [
                     'port_id' => (int) $portRow->port_id,
                     'ifName' => (string) ($portRow->ifName ?? ''),
@@ -112,7 +125,9 @@ final class LibreNmsMetricsCorrelator
                     'oper_status' => (string) ($portRow->ifOperStatus ?? 'unknown'),
                     'admin_status' => (string) ($portRow->ifAdminStatus ?? 'unknown'),
                     'speed_bps' => (int) $speedBps,
-                    'speed_human' => self::formatSpeed((int) $speedBps),
+                    'speed_human' => $speedHuman,
+                    'duplex' => $duplexHuman,
+                    'speed_duplex_human' => $speedDuplex,
                     'in_util_pct' => $inUtil,
                     'out_util_pct' => $outUtil,
                     'max_util_pct' => max($inUtil, $outUtil),
@@ -124,11 +139,16 @@ final class LibreNmsMetricsCorrelator
                 ];
             }
 
-            // Optical RX / TX power (dBm sensors)
+            // Optical RX / TX power (dBm sensors evaluated against applicable LibreNMS sensor limits)
             $optical = self::queryOpticalSensors($deviceId, $interface['ifName'] ?? '');
 
-            // CPU utilization
+            // CPU & Memory utilization
             $cpuPct = self::queryCpuUtilization($deviceId);
+            $memoryPct = self::queryMemoryUtilization($deviceId);
+
+            // LACP LAG member status & STP topology changes
+            $lacp = self::queryLacpStatus($deviceId, $interface['port_id'] ?? null);
+            $stp = self::queryStpStatus($deviceId);
 
             // BGP neighbor status
             $bgp = self::queryBgpStatus($deviceId);
@@ -147,9 +167,13 @@ final class LibreNmsMetricsCorrelator
                 'interface' => $interface,
                 'optical' => $optical,
                 'cpu_pct' => $cpuPct,
+                'memory_pct' => $memoryPct,
+                'lacp' => $lacp,
+                'stp' => $stp,
                 'uptime_sec' => $uptimeSec,
                 'uptime_human' => self::formatUptime($uptimeSec),
                 'interface_status_changes_24h' => $ifChanges,
+                'flapping' => $ifChanges >= 3,
                 'bgp' => $bgp,
                 'active_alerts' => $alerts,
                 'recent_events' => $events,
@@ -252,8 +276,47 @@ final class LibreNmsMetricsCorrelator
             }
         }
         $ifChanges = (int) ($metrics['interface_status_changes_24h'] ?? 0);
-        if ($ifChanges >= 2) {
+        if ($ifChanges >= 3) {
+            $findings[] = sprintf('Interface flapping detected (%d status transitions in last 24h)', $ifChanges);
+            if ($cause === 'No local hardware or interface anomaly detected') {
+                $cause = 'Interface flapping / link instability';
+                $severity = 'warning';
+            }
+        } elseif ($ifChanges >= 2) {
             $findings[] = sprintf('%d interface status change(s) logged in the last 24h', $ifChanges);
+        }
+
+        // 4b. Memory saturation, LACP degraded members, STP topology changes & Half-duplex
+        $mem = isset($metrics['memory_pct']) && is_numeric($metrics['memory_pct']) ? (float) $metrics['memory_pct'] : null;
+        if ($mem !== null && $mem >= 90.0) {
+            $findings[] = sprintf('High device memory utilization (%.1f%%)', $mem);
+            if ($cause === 'No local hardware or interface anomaly detected') {
+                $cause = 'Device memory exhaustion';
+                $severity = 'warning';
+            }
+        }
+        $lacp = is_array($metrics['lacp'] ?? null) ? $metrics['lacp'] : null;
+        if ($lacp !== null && ! empty($lacp['degraded'])) {
+            $findings[] = sprintf('Degraded LACP bundle (%s active members)', (string) ($lacp['label'] ?? 'degraded'));
+            if ($severity !== 'critical') {
+                $cause = 'LACP bundle member down';
+                $severity = 'warning';
+            }
+        }
+        $stp = is_array($metrics['stp'] ?? null) ? $metrics['stp'] : null;
+        if ($stp !== null && ! empty($stp['recent_tc'])) {
+            $findings[] = sprintf('Recent STP topology change detected (%d total TCs, last %ds ago)', (int) ($stp['topology_changes'] ?? 0), (int) ($stp['time_since_tc_sec'] ?? 0));
+            if ($cause === 'No local hardware or interface anomaly detected') {
+                $cause = 'STP topology reconvergence';
+                $severity = 'warning';
+            }
+        }
+        if ($iface !== null && strtolower((string) ($iface['duplex'] ?? '')) === 'half') {
+            $findings[] = sprintf('Interface %s operating at Half Duplex (potential duplex mismatch)', $ifLabel);
+            if ($severity !== 'critical') {
+                $cause = 'Duplex mismatch (Half Duplex)';
+                $severity = 'warning';
+            }
         }
 
         // 5. BGP neighbor instability
@@ -397,6 +460,92 @@ final class LibreNmsMetricsCorrelator
                 ->avg('processor_usage');
 
             return is_numeric($avg) ? round((float) $avg, 1) : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private static function queryMemoryUtilization(int $deviceId): ?float
+    {
+        try {
+            $avg = DB::table('mempools')
+                ->where('device_id', $deviceId)
+                ->avg('mempool_perc');
+
+            return is_numeric($avg) ? round((float) $avg, 1) : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** @return array{active_members: int, total_members: int, label: string, degraded: bool}|null */
+    private static function queryLacpStatus(int $deviceId, ?int $portId): ?array
+    {
+        if ($portId === null || $portId <= 0) {
+            return null;
+        }
+        try {
+            // Check if portId is itself a LAG (port_id_high) or a member of a LAG (port_id_low)
+            $lagId = $portId;
+            $parent = DB::table('ports_stack')
+                ->where('device_id', $deviceId)
+                ->where('port_id_low', $portId)
+                ->where('ifStackStatus', 'active')
+                ->first(['port_id_high']);
+            if ($parent !== null && (int) ($parent->port_id_high ?? 0) > 0) {
+                $lagId = (int) $parent->port_id_high;
+            }
+
+            $memberIds = DB::table('ports_stack')
+                ->where('device_id', $deviceId)
+                ->where('port_id_high', $lagId)
+                ->where('ifStackStatus', 'active')
+                ->pluck('port_id_low')
+                ->map(static fn ($id): int => (int) $id)
+                ->filter(static fn (int $id): bool => $id > 0)
+                ->unique()
+                ->values()
+                ->all();
+
+            if ($memberIds === []) {
+                return null;
+            }
+
+            $upCount = DB::table('ports')
+                ->whereIn('port_id', $memberIds)
+                ->where('ifOperStatus', 'up')
+                ->count();
+            $total = count($memberIds);
+
+            return [
+                'active_members' => (int) $upCount,
+                'total_members' => $total,
+                'label' => "{$upCount} / {$total}",
+                'degraded' => $upCount < $total,
+            ];
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** @return array{topology_changes: int, time_since_tc_sec: int, recent_tc: bool}|null */
+    private static function queryStpStatus(int $deviceId): ?array
+    {
+        try {
+            $row = DB::table('stp')
+                ->where('device_id', $deviceId)
+                ->first(['topChanges', 'timeSinceTopologyChange']);
+            if ($row === null) {
+                return null;
+            }
+            $tcs = (int) ($row->topChanges ?? 0);
+            $since = (int) ($row->timeSinceTopologyChange ?? 0);
+
+            return [
+                'topology_changes' => $tcs,
+                'time_since_tc_sec' => $since,
+                'recent_tc' => $tcs > 0 && $since > 0 && $since <= 3600,
+            ];
         } catch (Throwable) {
             return null;
         }

@@ -1577,6 +1577,56 @@
                 const verdictColor = p.fault_layer === 'L2' || p.fault_layer === 'L3' ? '#ff7b72' : '#3fb950';
                 html += '<div style="border-top:1px solid #2b313a;margin-top:8px;padding-top:10px;font-size:13px;font-weight:600;color:' + verdictColor + ';">' + esc(p.suspected_problem || '') + '</div>';
                 html += '<div style="font-size:11px;color:#8b949e;margin-top:6px;"><i class="fa fa-info-circle"></i> ' + esc(p.inference_note || '') + '</div>';
+
+                if (p.device_health_card) {
+                    const hc = p.device_health_card;
+                    const ifc = hc.interface || {};
+                    const diag = hc.diagnosis || {};
+                    const isDeg = diag.severity === 'critical' || diag.severity === 'warning';
+                    const rowHtml = (label, val, color) => '<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid rgba(48,54,61,0.45);font-size:13px;"><span style="color:#8b949e;">' + esc(label) + '</span><span style="font-weight:600;color:' + color + ';">' + esc(val) + '</span></div>';
+                    html += '<div style="margin-top:14px;background:#1b2028;border:1px solid #30363d;border-radius:10px;padding:14px 16px;">';
+                    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">';
+                    html += '<div><div style="font-size:15px;font-weight:700;color:#e6edf3;"><i class="fa fa-sitemap" style="margin-right:6px;"></i>' + esc(hc.hostname || 'Switch') + '</div>';
+                    html += '<div style="font-size:12px;color:#8b949e;">' + esc((ifc.ifName ? 'Interface ' + ifc.ifName : 'Device telemetry') + (ifc.speed_human ? ' · ' + ifc.speed_human : '')) + '</div></div>';
+                    html += '<span style="font-size:11px;font-weight:600;padding:3px 10px;border-radius:12px;background:' + (isDeg ? 'rgba(248,81,73,0.22);color:#ff7b72;' : 'rgba(63,185,80,0.22);color:#3fb950;') + '">' + (isDeg ? 'Degraded' : 'Healthy') + '</span>';
+                    html += '</div>';
+                    if (ifc.oper_status) {
+                        const up = String(ifc.oper_status).toLowerCase() === 'up';
+                        html += rowHtml('Interface status', String(ifc.oper_status).toUpperCase(), up ? '#3fb950' : '#f85149');
+                    }
+                    if (typeof ifc.max_util_pct === 'number') {
+                        html += rowHtml('Utilization', ifc.max_util_pct + '%', ifc.max_util_pct >= 85 ? '#f0883e' : '#3fb950');
+                    }
+                    if (typeof ifc.crc_errors === 'number') {
+                        html += rowHtml('CRC errors', ifc.crc_errors > 0 ? '+' + ifc.crc_errors.toLocaleString() : '0', ifc.crc_errors > 0 ? '#f85149' : '#3fb950');
+                    }
+                    if (typeof ifc.out_discards_delta === 'number') {
+                        html += rowHtml('Output discards', ifc.out_discards_delta > 0 ? '+' + ifc.out_discards_delta.toLocaleString() : '0', ifc.out_discards_delta > 0 ? '#f85149' : '#3fb950');
+                    }
+                    if (hc.optical && hc.optical.rx_dbm !== null && hc.optical.rx_dbm !== undefined) {
+                        html += rowHtml('Optical RX power', hc.optical.rx_dbm + ' dBm', hc.optical.status === 'low_optical_power' ? '#f0883e' : '#3fb950');
+                    }
+                    if (hc.cpu_pct !== null && hc.cpu_pct !== undefined) {
+                        html += rowHtml('CPU utilization', hc.cpu_pct + '%', hc.cpu_pct >= 85 ? '#f85149' : '#3fb950');
+                    }
+                    if (hc.memory_pct !== null && hc.memory_pct !== undefined) {
+                        html += rowHtml('Memory utilization', hc.memory_pct + '%', hc.memory_pct >= 90 ? '#f85149' : '#3fb950');
+                    }
+                    if (hc.lacp && hc.lacp.label) {
+                        html += rowHtml('LACP members', hc.lacp.label, hc.lacp.degraded ? '#f85149' : '#3fb950');
+                    }
+                    if (ifc.speed_duplex_human) {
+                        html += rowHtml('Speed / duplex', ifc.speed_duplex_human, String(ifc.duplex).toLowerCase() === 'half' ? '#f0883e' : '#3fb950');
+                    }
+                    if (hc.stp) {
+                        html += rowHtml('STP topology changes', String(hc.stp.topology_changes) + (hc.stp.recent_tc ? ' (recent)' : ''), hc.stp.recent_tc ? '#f0883e' : '#3fb950');
+                    }
+                    if (hc.uptime_human) {
+                        html += rowHtml('Device uptime', hc.uptime_human, '#c9d1d9');
+                    }
+                    html += '<div style="font-size:11px;color:#8b949e;margin-top:8px;">Optical thresholds are evaluated from applicable LibreNMS sensor limits · ' + esc(diag.narrative || '') + '</div>';
+                    html += '</div>';
+                }
                 l2Res.innerHTML = html;
             } catch (e) {
                 l2Res.innerHTML = '<div style="color:#f85149;">L2/L3 correlation request failed.</div>';

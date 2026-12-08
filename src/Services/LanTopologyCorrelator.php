@@ -289,7 +289,39 @@ final class LanTopologyCorrelator
             // Return best-effort L3 path if DB query fails
         }
 
-        return self::buildCombinedPath($trace, $context);
+        $combined = self::buildCombinedPath($trace, $context);
+
+        // Automatically attach LibreNMS interface & device health card for the highest-priority
+        // degraded or primary associated LAN switch / L3 LibreNMS hop.
+        $focusNode = null;
+        foreach ((array) ($combined['nodes'] ?? []) as $n) {
+            if (empty($n['device_id']) || ($n['layer'] ?? '') === 'endpoint') {
+                continue;
+            }
+            if (($n['status'] ?? 'healthy') === 'degraded') {
+                $focusNode = $n;
+                break;
+            }
+            if ($focusNode === null && ($n['layer'] ?? '') === 'L2') {
+                $focusNode = $n;
+            }
+        }
+        if ($focusNode === null) {
+            foreach ((array) ($combined['nodes'] ?? []) as $n) {
+                if (! empty($n['device_id']) && ($n['layer'] ?? '') === 'L3') {
+                    $focusNode = $n;
+                    break;
+                }
+            }
+        }
+        if ($focusNode !== null && ! empty($focusNode['device_id'])) {
+            $health = LibreNmsMetricsCorrelator::correlateForDevice((int) $focusNode['device_id'], null, $focusNode);
+            if ($health !== null) {
+                $combined['device_health_card'] = $health;
+            }
+        }
+
+        return $combined;
     }
 
     /**
