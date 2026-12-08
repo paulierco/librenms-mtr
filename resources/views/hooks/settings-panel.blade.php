@@ -367,6 +367,47 @@
                         <div id="mtr-sched-vantage-chips" class="mtr-chip-box"></div>
                     </div>
                 </div>
+                <div style="margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(128,128,128,0.2);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
+                        <label class="checkbox-inline" style="font-weight: 600; margin: 0;">
+                            <input type="checkbox" name="adaptive_probing_enabled" value="1" {{ ! empty($settings['adaptive_probing_enabled']) ? 'checked' : '' }}>
+                            Enable Adaptive Probing Frequency &amp; Incident-Capture Policy
+                        </label>
+                        <small style="opacity: 0.78;">Lightweight checks when healthy; automatically escalates frequency &amp; evidence depth on anomalies (capped to protect routers).</small>
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-2 form-group" style="margin-bottom: 6px;">
+                            <label>Healthy (min)</label>
+                            <input type="number" name="adaptive_healthy_interval" min="5" max="1440" class="form-control input-sm" value="{{ $settings['adaptive_healthy_interval'] ?? 60 }}">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 6px;">
+                            <label>Critical WAN (min)</label>
+                            <input type="number" name="adaptive_critical_interval" min="1" max="240" class="form-control input-sm" value="{{ $settings['adaptive_critical_interval'] ?? 15 }}">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 6px;">
+                            <label>Warning (min)</label>
+                            <input type="number" name="adaptive_warning_interval" min="1" max="60" class="form-control input-sm" value="{{ $settings['adaptive_warning_interval'] ?? 5 }}">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 6px;">
+                            <label>Degraded (min)</label>
+                            <input type="number" name="adaptive_degraded_interval" min="1" max="15" class="form-control input-sm" value="{{ $settings['adaptive_degraded_interval'] ?? 1 }}">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 6px;">
+                            <label>Recovery (min)</label>
+                            <input type="number" name="adaptive_recovery_interval" min="1" max="60" class="form-control input-sm" value="{{ $settings['adaptive_recovery_interval'] ?? 5 }}">
+                        </div>
+                        <div class="col-sm-2 form-group" style="margin-bottom: 6px;">
+                            <label>Burst Cap (min)</label>
+                            <input type="number" name="adaptive_degraded_burst_minutes" min="3" max="60" class="form-control input-sm" title="Max minutes at 1-min degraded burst before backing off to warning interval" value="{{ $settings['adaptive_degraded_burst_minutes'] ?? 15 }}">
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-12 form-group" style="margin-bottom: 0;">
+                            <label>Critical WAN Device Groups <small style="font-weight:normal;opacity:0.75;">(comma-separated group names using the Critical WAN interval)</small></label>
+                            <input type="text" name="adaptive_critical_groups" class="form-control input-sm" placeholder="e.g. WAN, Core-Routers" value="{{ $settings['adaptive_critical_groups'] ?? '' }}">
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
 

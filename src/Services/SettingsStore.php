@@ -85,6 +85,14 @@ final class SettingsStore
             'schedule_max_devices' => self::clampInt((int) self::cfg($k.'.schedule_max_devices', 25), 1, 200),
             'schedule_vantage_mode' => self::normalizeScheduleVantageMode((string) self::cfg($k.'.schedule_vantage_mode', 'auto')),
             'schedule_vantages' => trim((string) self::cfg($k.'.schedule_vantages', '')),
+            'adaptive_probing_enabled' => (bool) self::cfg($k.'.adaptive_probing_enabled', false),
+            'adaptive_healthy_interval' => self::clampInt((int) self::cfg($k.'.adaptive_healthy_interval', 60), 5, 1440),
+            'adaptive_critical_interval' => self::clampInt((int) self::cfg($k.'.adaptive_critical_interval', 15), 1, 240),
+            'adaptive_warning_interval' => self::clampInt((int) self::cfg($k.'.adaptive_warning_interval', 5), 1, 60),
+            'adaptive_degraded_interval' => self::clampInt((int) self::cfg($k.'.adaptive_degraded_interval', 1), 1, 15),
+            'adaptive_recovery_interval' => self::clampInt((int) self::cfg($k.'.adaptive_recovery_interval', 5), 1, 60),
+            'adaptive_degraded_burst_minutes' => self::clampInt((int) self::cfg($k.'.adaptive_degraded_burst_minutes', 15), 3, 60),
+            'adaptive_critical_groups' => trim((string) self::cfg($k.'.adaptive_critical_groups', '')),
             'device_vantages' => [],
             'external_targets' => self::sanitizeExternalTargets((array) self::cfg($k.'.external_targets', [])),
             'group_thresholds' => self::sanitizeGroupThresholds((array) self::cfg($k.'.group_thresholds', [])),
@@ -172,7 +180,7 @@ final class SettingsStore
         if (isset($stored['snapshot_max_per_device']) && is_numeric($stored['snapshot_max_per_device'])) {
             $defaults['snapshot_max_per_device'] = self::clampInt((int) $stored['snapshot_max_per_device'], 10, 1000);
         }
-        foreach (['device_tab', 'allow_custom_targets', 'require_https_probes', 'require_probe_secret', 'enforce_secret_expiry', 'resolve_dns', 'enrich_librenms', 'enrich_asn', 'schedule_enabled', 'schedule_as_baseline'] as $boolKey) {
+        foreach (['device_tab', 'allow_custom_targets', 'require_https_probes', 'require_probe_secret', 'enforce_secret_expiry', 'resolve_dns', 'enrich_librenms', 'enrich_asn', 'schedule_enabled', 'schedule_as_baseline', 'adaptive_probing_enabled'] as $boolKey) {
             if (array_key_exists($boolKey, $stored)) {
                 $defaults[$boolKey] = (bool) $stored[$boolKey];
             }
@@ -197,6 +205,27 @@ final class SettingsStore
         }
         if (isset($stored['schedule_vantages']) && is_string($stored['schedule_vantages'])) {
             $defaults['schedule_vantages'] = trim($stored['schedule_vantages']);
+        }
+        if (isset($stored['adaptive_healthy_interval']) && is_numeric($stored['adaptive_healthy_interval'])) {
+            $defaults['adaptive_healthy_interval'] = self::clampInt((int) $stored['adaptive_healthy_interval'], 5, 1440);
+        }
+        if (isset($stored['adaptive_critical_interval']) && is_numeric($stored['adaptive_critical_interval'])) {
+            $defaults['adaptive_critical_interval'] = self::clampInt((int) $stored['adaptive_critical_interval'], 1, 240);
+        }
+        if (isset($stored['adaptive_warning_interval']) && is_numeric($stored['adaptive_warning_interval'])) {
+            $defaults['adaptive_warning_interval'] = self::clampInt((int) $stored['adaptive_warning_interval'], 1, 60);
+        }
+        if (isset($stored['adaptive_degraded_interval']) && is_numeric($stored['adaptive_degraded_interval'])) {
+            $defaults['adaptive_degraded_interval'] = self::clampInt((int) $stored['adaptive_degraded_interval'], 1, 15);
+        }
+        if (isset($stored['adaptive_recovery_interval']) && is_numeric($stored['adaptive_recovery_interval'])) {
+            $defaults['adaptive_recovery_interval'] = self::clampInt((int) $stored['adaptive_recovery_interval'], 1, 60);
+        }
+        if (isset($stored['adaptive_degraded_burst_minutes']) && is_numeric($stored['adaptive_degraded_burst_minutes'])) {
+            $defaults['adaptive_degraded_burst_minutes'] = self::clampInt((int) $stored['adaptive_degraded_burst_minutes'], 3, 60);
+        }
+        if (isset($stored['adaptive_critical_groups']) && is_string($stored['adaptive_critical_groups'])) {
+            $defaults['adaptive_critical_groups'] = trim($stored['adaptive_critical_groups']);
         }
         if (isset($stored['device_vantages']) && is_array($stored['device_vantages'])) {
             $defaults['device_vantages'] = $stored['device_vantages'];
@@ -288,6 +317,14 @@ final class SettingsStore
             $next['schedule_max_devices'] = self::clampInt((int) ($input['schedule_max_devices'] ?? 25), 1, 200);
             $next['schedule_vantage_mode'] = self::normalizeScheduleVantageMode((string) ($input['schedule_vantage_mode'] ?? 'auto'));
             $next['schedule_vantages'] = substr(trim((string) ($input['schedule_vantages'] ?? '')), 0, 500);
+            $next['adaptive_probing_enabled'] = ! empty($input['adaptive_probing_enabled']);
+            $next['adaptive_healthy_interval'] = self::clampInt((int) ($input['adaptive_healthy_interval'] ?? 60), 5, 1440);
+            $next['adaptive_critical_interval'] = self::clampInt((int) ($input['adaptive_critical_interval'] ?? 15), 1, 240);
+            $next['adaptive_warning_interval'] = self::clampInt((int) ($input['adaptive_warning_interval'] ?? 5), 1, 60);
+            $next['adaptive_degraded_interval'] = self::clampInt((int) ($input['adaptive_degraded_interval'] ?? 1), 1, 15);
+            $next['adaptive_recovery_interval'] = self::clampInt((int) ($input['adaptive_recovery_interval'] ?? 5), 1, 60);
+            $next['adaptive_degraded_burst_minutes'] = self::clampInt((int) ($input['adaptive_degraded_burst_minutes'] ?? 15), 3, 60);
+            $next['adaptive_critical_groups'] = substr(trim((string) ($input['adaptive_critical_groups'] ?? '')), 0, 500);
 
             if (! empty($input['clear_webhook_secret'])) {
                 unset($next['webhook_secret_encrypted']);

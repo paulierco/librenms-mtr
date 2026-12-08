@@ -13,9 +13,11 @@ require_once __DIR__.'/../src/Services/FleetIncidentCorrelator.php';
 require_once __DIR__.'/../src/Services/HopExplorerService.php';
 require_once __DIR__.'/../src/Services/LibreNmsMetricsCorrelator.php';
 require_once __DIR__.'/../src/Services/AdaptiveBaselineEngine.php';
+require_once __DIR__.'/../src/Services/AdaptiveProbingPolicy.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
+use LibreNMS\Plugins\Mtr\Services\AdaptiveProbingPolicy;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
@@ -831,5 +833,53 @@ ok(in_array('unexpected_asn_change', $anomTypes, true), 'detects unexpected ASN 
 
 $series = AdaptiveBaselineEngine::buildAdaptiveSeries($abHist);
 ok(count($series) === 10 && $series[9]['is_anomaly'] === true && $series[9]['expected_rtt'] < 30.0, 'buildAdaptiveSeries flags 84ms spike as anomaly while keeping rolling median expected RTT unpoisoned');
+
+// 36. Adaptive Probing Frequency & Incident-Capture Policy (AdaptiveProbingPolicy)
+$nowTs = strtotime('2026-12-08T10:00:00Z');
+$hNonCrit = AdaptiveProbingPolicy::evaluatePathState([
+    ['status' => 'healthy', 'created_at' => gmdate('c', $nowTs - 600)],
+], false, [], $nowTs);
+ok($hNonCrit['state'] === 'healthy' && $hNonCrit['interval_minutes'] === 60 && $hNonCrit['due_now'] === false, 'healthy non-critical path uses 60m interval and skips when last run was 10m ago');
+
+$hCritDue = AdaptiveProbingPolicy::evaluatePathState([
+    ['status' => 'healthy', 'created_at' => gmdate('c', $nowTs - 960)],
+], true, [], $nowTs);
+ok($hCritDue['state'] === 'healthy_critical' && $hCritDue['interval_minutes'] === 15 && $hCritDue['due_now'] === true, 'healthy critical WAN path uses 15m interval and is due after 16m');
+
+$warnEval = AdaptiveProbingPolicy::evaluatePathState([
+    ['status' => 'warning', 'created_at' => gmdate('c', $nowTs - 310)],
+], false, [], $nowTs);
+ok($warnEval['state'] === 'warning' && $warnEval['interval_minutes'] === 5 && $warnEval['due_now'] === true, 'warning path escalates to 5m interval');
+
+$degBurst = AdaptiveProbingPolicy::evaluatePathState([
+    ['status' => 'degraded', 'created_at' => gmdate('c', $nowTs - 70)],
+    ['status' => 'degraded', 'created_at' => gmdate('c', $nowTs - 300)],
+], false, [], $nowTs);
+ok($degBurst['state'] === 'degraded' && $degBurst['interval_minutes'] === 1 && $degBurst['burst_capped'] === false && $degBurst['due_now'] === true, 'confirmed degradation probes every 1m during burst window');
+
+$degCapped = AdaptiveProbingPolicy::evaluatePathState([
+    ['status' => 'degraded', 'created_at' => gmdate('c', $nowTs - 120)],
+    ['status' => 'degraded', 'created_at' => gmdate('c', $nowTs - 1200)],
+], false, ['adaptive_degraded_burst_minutes' => 15], $nowTs);
+ok($degCapped['state'] === 'degraded' && $degCapped['burst_capped'] === true && $degCapped['interval_minutes'] === 5, 'caps 1m degraded burst after 15m and backs off to 5m to protect router CPU');
+
+$recEval = AdaptiveProbingPolicy::evaluatePathState([
+    ['status' => 'healthy', 'created_at' => gmdate('c', $nowTs - 320)],
+    ['status' => 'healthy', 'created_at' => gmdate('c', $nowTs - 620)],
+    ['status' => 'degraded', 'created_at' => gmdate('c', $nowTs - 920)],
+], false, [], $nowTs);
+ok($recEval['state'] === 'recovery' && $recEval['interval_minutes'] === 5 && $recEval['due_now'] === true, 'stays in 5m recovery state until 3 consecutive healthy samples');
+
+$stableAgain = AdaptiveProbingPolicy::evaluatePathState([
+    ['status' => 'healthy', 'created_at' => gmdate('c', $nowTs - 600)],
+    ['status' => 'healthy', 'created_at' => gmdate('c', $nowTs - 900)],
+    ['status' => 'healthy', 'created_at' => gmdate('c', $nowTs - 1200)],
+    ['status' => 'degraded', 'created_at' => gmdate('c', $nowTs - 1500)],
+], false, [], $nowTs);
+ok($stableAgain['state'] === 'healthy' && $stableAgain['interval_minutes'] === 60 && $stableAgain['due_now'] === false, 'returns to original 60m interval after 3 consecutive healthy recovery samples');
+
+$lightPol = AdaptiveProbingPolicy::selectIncidentCaptureOptions('healthy', ['count' => 10]);
+$deepPol = AdaptiveProbingPolicy::selectIncidentCaptureOptions('degraded', ['count' => 10]);
+ok($lightPol['count'] === 5 && $lightPol['use_all_vantages'] === false && $deepPol['count'] === 20 && $deepPol['confirm_repeat'] === true && $deepPol['use_all_vantages'] === true, 'incident-capture policy selects lightweight 5-pkt checks when healthy and deep 20-pkt multi-vantage confirmation when degraded');
 
 echo "\nAll {$passed} unit assertions passed.\n";

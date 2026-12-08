@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.0 — Adaptive Probing Frequency & Incident-Capture Policy
+- **Adaptive Probing State Machine (`AdaptiveProbingPolicy`):** Dynamically scales per-path monitoring intervals based on live condition — **60 min** (Healthy, non-critical), **15 min** (Healthy, Critical WAN Device Groups), **5 min** (Warning), **1 min** (Confirmed degradation, burst-capped at 15 min by default to protect router CoPP), **5 min** (Recovery until 3 consecutive healthy samples), then back to the original interval.
+- **Incident-Capture Policy:** Automatically uses lightweight 5-packet checks on healthy paths, standard 10-packet traces on warning/recovery paths, and deep 20-packet multi-vantage repeat-confirmation traces on confirmed degraded paths.
+- **Scheduler & CLI (`--adaptive`):** Added `--adaptive` to `php artisan mtr:capture` and automatic 1-minute scheduler ticks in `MtrServiceProvider` when **Adaptive Probing Frequency** is enabled in Settings (skips targets not yet due).
+
 ## 3.1.0 — Adaptive Statistical Baselines & Anomaly Detection
 - **Multi-Dimensional Statistical Baselines (`AdaptiveBaselineEngine`):** Automatically computes statistical baselines for every combination of **target**, **probe**, **protocol**, **TCP/UDP port**, **IP version**, **DSCP class**, **packet size**, and **time of day** (diurnal ±1h UTC window when ≥4 samples exist).
 - **Statistical Anomaly Detection (Zero ML/LLM Overhead):** Calculates **rolling median**, **Median Absolute Deviation (MAD)**, **historical P95 & P99**, and flags **time-of-day latency deviations**, **sustained latency increases** (≥3 consecutive elevated runs), **persistent packet loss** (≥3 consecutive lossy runs), **sudden route-length changes** (±3 hops), and **unexpected ASN / transit changes**.

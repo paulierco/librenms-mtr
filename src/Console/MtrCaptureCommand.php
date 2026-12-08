@@ -8,6 +8,7 @@ use App\Models\Device;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
+use LibreNMS\Plugins\Mtr\Services\AdaptiveProbingPolicy;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use Throwable;
@@ -33,6 +34,7 @@ final class MtrCaptureCommand extends Command
         {--external : Also capture configured External / SaaS targets}
         {--baseline : Pin captured snapshots as baselines}
         {--limit=50 : Maximum number of devices to probe in one run}
+        {--adaptive : Use Adaptive Probing Frequency & Incident-Capture Policy (skips targets not yet due)}
         {--from-settings : Run using the Scheduled Capture settings configured in the LibreNMS UI}';
 
     protected $description = 'Run scheduled or batch MTR path captures for LibreNMS devices or device groups';
@@ -96,20 +98,43 @@ final class MtrCaptureCommand extends Command
         $schedMode = (string) ($settings['schedule_vantage_mode'] ?? 'auto');
         $schedSelected = array_values(array_filter(array_map('trim', explode(',', (string) ($settings['schedule_vantages'] ?? '')))));
 
+        $adaptive = (bool) $this->option('adaptive');
+        $criticalDeviceSet = $adaptive ? AdaptiveProbingPolicy::resolveCriticalDeviceIdSet($settings) : [];
+        $skippedCount = 0;
+
         $this->info(sprintf(
-            'Running MTR capture for %d device(s) [protocol=%s, count=%d, baseline=%s]...',
+            'Running MTR capture for %d device(s) [protocol=%s, count=%d, baseline=%s, adaptive=%s]...',
             count($devices),
             strtoupper($protocol),
             $count,
-            $asBaseline ? 'yes' : 'no'
+            $asBaseline ? 'yes' : 'no',
+            $adaptive ? 'yes' : 'no'
         ));
 
         $okCount = 0;
         $failCount = 0;
 
         foreach ($devices as $device) {
+            $effCount = $count;
+            $confirmRepeat = false;
+            $adaptiveAllVantages = false;
+
+            if ($adaptive) {
+                $recent = $service->snapshotStore()->listForDevice((int) $device->device_id, 10);
+                $isCrit = isset($criticalDeviceSet[(int) $device->device_id]);
+                $eval = AdaptiveProbingPolicy::evaluatePathState($recent, $isCrit, $settings);
+                if (! $eval['due_now']) {
+                    $skippedCount++;
+                    continue;
+                }
+                $policy = AdaptiveProbingPolicy::selectIncidentCaptureOptions($eval['state'], ['count' => $count]);
+                $effCount = $policy['count'];
+                $confirmRepeat = $policy['confirm_repeat'];
+                $adaptiveAllVantages = $policy['use_all_vantages'];
+            }
+
             $runVantages = $vantagesOpt;
-            if ($allVantages || ($fromSettings && $runVantages === [] && $schedMode === 'all')) {
+            if ($allVantages || $adaptiveAllVantages || ($fromSettings && $runVantages === [] && $schedMode === 'all')) {
                 $runVantages = $service->allEnabledVantageIds($settings);
             } elseif ($fromSettings && $runVantages === [] && $schedMode === 'selected' && $schedSelected !== []) {
                 $runVantages = $schedSelected;
@@ -125,12 +150,13 @@ final class MtrCaptureCommand extends Command
                     $runVantages,
                     [
                         'protocol' => $protocol,
-                        'count' => $count,
+                        'count' => $effCount,
+                        'confirm_repeat' => $confirmRepeat,
                         'port' => (int) $settings['default_tcp_port'],
                         'resolve_dns' => (bool) $settings['resolve_dns'],
                     ],
                     'scheduler',
-                    $asBaseline ? 'baseline' : 'manual',
+                    $asBaseline ? 'baseline' : 'scheduled',
                     null,
                     true
                 );
@@ -161,8 +187,25 @@ final class MtrCaptureCommand extends Command
         }
 
         foreach ($externalTargets as $ext) {
+            $effCount = $count;
+            $confirmRepeat = false;
+            $adaptiveAllVantages = false;
+
+            if ($adaptive) {
+                $recent = $service->snapshotStore()->listForTarget((string) $ext['target'], 10);
+                $eval = AdaptiveProbingPolicy::evaluatePathState($recent, true, $settings);
+                if (! $eval['due_now']) {
+                    $skippedCount++;
+                    continue;
+                }
+                $policy = AdaptiveProbingPolicy::selectIncidentCaptureOptions($eval['state'], ['count' => $count]);
+                $effCount = $policy['count'];
+                $confirmRepeat = $policy['confirm_repeat'];
+                $adaptiveAllVantages = $policy['use_all_vantages'];
+            }
+
             $runVantages = $vantagesOpt;
-            if ($allVantages || ($fromSettings && $runVantages === [] && $schedMode === 'all')) {
+            if ($allVantages || $adaptiveAllVantages || ($fromSettings && $runVantages === [] && $schedMode === 'all')) {
                 $runVantages = $service->allEnabledVantageIds($settings);
             } elseif ($fromSettings && $runVantages === [] && $schedMode === 'selected' && $schedSelected !== []) {
                 $runVantages = $schedSelected;
@@ -177,14 +220,15 @@ final class MtrCaptureCommand extends Command
                     [
                         'protocol' => (string) ($ext['protocol'] ?? $protocol),
                         'port' => (int) ($ext['port'] ?? $settings['default_tcp_port']),
-                        'count' => $count,
+                        'count' => $effCount,
+                        'confirm_repeat' => $confirmRepeat,
                         'resolve_dns' => (bool) $settings['resolve_dns'],
                         'note' => 'external:'.$ext['id'],
                     ],
                     'scheduler',
                     true,
                     (string) $ext['name'],
-                    $asBaseline ? 'baseline' : 'manual'
+                    $asBaseline ? 'baseline' : 'scheduled'
                 );
                 foreach ((array) ($extRes['results'] ?? []) as $res) {
                     if (empty($res['ok'])) {
@@ -211,7 +255,7 @@ final class MtrCaptureCommand extends Command
             }
         }
 
-        $this->info("Completed: {$okCount} succeeded, {$failCount} failed.");
+        $this->info("Completed: {$okCount} succeeded, {$failCount} failed".($skippedCount > 0 ? ", {$skippedCount} skipped (not due yet)" : '').'.');
 
         return $failCount > 0 && $okCount === 0 ? self::FAILURE : self::SUCCESS;
     }

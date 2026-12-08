@@ -81,6 +81,15 @@ final class MtrServiceProvider extends ServiceProvider
                 return;
             }
 
+            if (! empty($settings['adaptive_probing_enabled'])) {
+                $schedule->command('mtr:capture --from-settings --adaptive')
+                    ->everyMinute()
+                    ->withoutOverlapping()
+                    ->runInBackground();
+
+                return;
+            }
+
             $event = $schedule->command('mtr:capture --from-settings')
                 ->withoutOverlapping()
                 ->runInBackground();
