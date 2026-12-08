@@ -7,10 +7,12 @@ require_once __DIR__.'/../src/Services/MtrRunner.php';
 require_once __DIR__.'/../src/Services/HopEnricher.php';
 require_once __DIR__.'/../src/Services/SnapshotStore.php';
 require_once __DIR__.'/../src/Services/MtrDataService.php';
+require_once __DIR__.'/../src/Services/MtrJobQueue.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
+use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
 use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
@@ -393,5 +395,39 @@ $migDest->save(999, 'base-test', $oldBase, 'baseline', 'admin');
 $migDest->save(999, 'base-test', $newBase, 'baseline', 'admin');
 $removedBases = $migDest->pruneObsoleteBaselines(null, 60);
 ok($removedBases === 1 && count($migDest->listForDevice(999)) === 1, 'cleans up obsolete baselines while preserving newest baseline per scope+vantage');
+
+// 28. Async Job Queue: Priority, Deduplication, Per-Probe Concurrency, Outage Storm Backpressure, Retries & Cancellation
+$jq = new MtrJobQueue(':memory:', 'sqlite');
+$jLow = $jq->enqueue(10, 'sw-low', '10.0.0.10', 'local', ['protocol' => 'icmp'], 'scheduled', 'scheduler', null, 'low');
+$jCrit = $jq->enqueue(11, 'rtr-crit', '10.0.0.11', 'local', ['protocol' => 'icmp'], 'alert', 'webhook', 'WAN Down', 'critical', 'parent:1');
+ok($jLow['ok'] && $jCrit['ok'], 'enqueues jobs with priority levels');
+
+// Deduplication of identical queued job
+$jDup = $jq->enqueue(11, 'rtr-crit', '10.0.0.11', 'local', ['protocol' => 'icmp'], 'alert', 'webhook', 'WAN Down', 'critical', 'parent:1');
+ok($jDup['deduplicated'] === true && (int) $jDup['job']['id'] === (int) $jCrit['job']['id'], 'deduplicates identical queued MTR requests');
+
+// Priority claiming: critical job must be claimed before low priority
+$claimed1 = $jq->claimNext(1);
+ok($claimed1 !== null && (int) $claimed1['id'] === (int) $jCrit['job']['id'] && $claimed1['status'] === 'running', 'claims highest-priority (critical) job first');
+
+// Per-probe concurrency limit (limit=1): local is busy, so poller2 job is claimed instead of waiting local job
+$jPoller2 = $jq->enqueue(12, 'sw-p2', '10.0.0.12', 'poller2', ['protocol' => 'icmp'], 'manual', 'admin', null, 'high');
+$claimed2 = $jq->claimNext(1);
+ok($claimed2 !== null && $claimed2['vantage_id'] === 'poller2', 'enforces max concurrent jobs per probe and schedules idle probe');
+
+// Outage storm backpressure (default storm limit = 3): 4th alert in same storm_group is suppressed
+$jq->enqueue(21, 'sw-21', '10.0.1.21', 'local', [], 'alert', 'webhook', 'Down', 'critical', 'loc:55');
+$jq->enqueue(22, 'sw-22', '10.0.1.22', 'local', [], 'alert', 'webhook', 'Down', 'critical', 'loc:55');
+$jq->enqueue(23, 'sw-23', '10.0.1.23', 'local', [], 'alert', 'webhook', 'Down', 'critical', 'loc:55');
+$jStorm4 = $jq->enqueue(24, 'sw-24', '10.0.1.24', 'local', [], 'alert', 'webhook', 'Down', 'critical', 'loc:55');
+ok($jStorm4['suppressed'] === true && $jStorm4['job']['status'] === 'suppressed', 'suppresses excess alert probes in shared location/upstream outage storm');
+
+// Automatic retry on transient failure & job cancellation
+$willRetry = $jq->failOrRetry((int) $claimed2['id'], 'transient timeout');
+$afterRetry = $jq->find((int) $claimed2['id']);
+ok($willRetry === true && $afterRetry['status'] === 'queued', 're-queues failed job with backoff up to max_retries');
+
+$cancelled = $jq->cancel((int) $jLow['job']['id']);
+ok($cancelled === true && $jq->find((int) $jLow['job']['id'])['status'] === 'cancelled', 'cancels queued/running jobs cleanly');
 
 echo "\nAll {$passed} unit assertions passed.\n";

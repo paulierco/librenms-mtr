@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
+use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use RuntimeException;
@@ -21,7 +22,7 @@ use RuntimeException;
  */
 final class MtrWebhookController extends Controller
 {
-    public function captureAlert(Request $request, MtrDataService $service): JsonResponse
+    public function captureAlert(Request $request, MtrDataService $service, MtrJobQueue $queue): JsonResponse
     {
         abort_unless(MtrServiceProvider::isEnabled(), 404);
 
@@ -62,7 +63,29 @@ final class MtrWebhookController extends Controller
             'port' => (int) $request->input('port', SettingsStore::get('default_tcp_port', 443)),
         ];
 
+        $useAsync = $request->boolean('async', false) || SettingsStore::get('queue_mode', 'sync') === 'async';
+
         try {
+            if ($useAsync) {
+                $resolvedTarget = $target !== '' ? $target : ($device !== null ? $service->resolveDeviceTarget($device) : '');
+                if ($resolvedTarget === '') {
+                    return response()->json(['ok' => false, 'error' => 'Provide device_id, hostname, or target.'], 422);
+                }
+                $enqueued = $queue->enqueue(
+                    $device !== null ? (int) $device->device_id : null,
+                    $device !== null ? (string) $device->hostname : $resolvedTarget,
+                    $resolvedTarget,
+                    $vantage,
+                    $options,
+                    'alert',
+                    'webhook',
+                    $alertRule,
+                    'critical'
+                );
+
+                return response()->json($enqueued, 202);
+            }
+
             if ($device !== null) {
                 $trace = $service->runForDevice($device, $target !== '' ? $target : null, $options, 'webhook', 'alert', $alertRule, true);
             } elseif ($target !== '') {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\Route;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrDeviceController;
+use LibreNMS\Plugins\Mtr\Http\Controllers\MtrJobController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrOverviewController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrSettingsController;
 use LibreNMS\Plugins\Mtr\Http\Controllers\MtrTargetController;
@@ -45,6 +46,23 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
 
     Route::post('/run', [MtrOverviewController::class, 'runAdHoc'])
         ->name('run');
+
+    // Async Job Queue & Concurrency Monitor
+    Route::get('/jobs', [MtrJobController::class, 'index'])
+        ->name('jobs');
+    Route::post('/jobs/enqueue', [MtrJobController::class, 'enqueue'])
+        ->name('jobs.enqueue');
+    Route::post('/jobs/clear', [MtrJobController::class, 'clearFinished'])
+        ->name('jobs.clear');
+    Route::get('/jobs/{jobId}', [MtrJobController::class, 'show'])
+        ->whereNumber('jobId')
+        ->name('jobs.show');
+    Route::post('/jobs/{jobId}/cancel', [MtrJobController::class, 'cancel'])
+        ->whereNumber('jobId')
+        ->name('jobs.cancel');
+    Route::post('/jobs/{jobId}/retry', [MtrJobController::class, 'retry'])
+        ->whereNumber('jobId')
+        ->name('jobs.retry');
 
     // External / SaaS Target detail workspace
     Route::get('/target', [MtrTargetController::class, 'show'])

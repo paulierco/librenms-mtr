@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.0 — Asynchronous Job Queue, Concurrency Control & Outage Storm Backpressure
+- **Asynchronous Job Queue (`MtrJobQueue`):** Optional background execution (`queue_mode = async`) supporting both a zero-Redis **Database Queue** (`mtr_jobs` on MySQL/SQLite/JSON) and optional **Redis Queue** (`RunMtrJob` on `mtr-critical`, `mtr-default`, `mtr-low`).
+- **Concurrency, Priority & Deduplication:** Enforces **Max Concurrent Jobs per Probe**, priority ordering (`critical` > `high` > `normal` > `low`), automatic deduplication of identical active requests (`dedupe_key`), exponential-backoff automatic retries, and job cancellation.
+- **Shared-Location / Upstream Outage Storm Backpressure:** Resolves upstream parent router (`device_relationships`) or shared LibreNMS `location_id` for alert-triggered jobs; caps representative probes per failure domain (`outage_storm_limit`, default `3` per 5m) and suppresses excess storm alerts cleanly.
+- **Worker Daemon & Queue Monitor UI:** Added `php artisan mtr:worker` + `deploy/librenms-mtr-worker.service` systemd unit, `/plugin/mtr/jobs` live **Job Queue & Concurrency Monitor** (Cancel / Retry / Clear Finished + per-probe slot load), `202 Accepted` async webhook mode, and [docs/QUEUE.md](docs/QUEUE.md).
+
 ## 2.3.0 — Enterprise MySQL/MariaDB Storage Backend, Rollups, Quotas & Migration CLI
 - **Optional MySQL/MariaDB Enterprise Backend:** Added `storage_driver` (`Auto [SQLite WAL / JSON]` default, `MySQL / MariaDB`, `SQLite WAL`, `JSON`) reusing LibreNMS's database connection for multi-web-server HA consistency, with auto-created InnoDB tables (`mtr_snapshots` + `mtr_rollups`) and composite indexes by `(device_id, vantage_id, created_at)`, `(target, vantage_id, created_at)`, `(test_profile, created_at)`, and `(status, created_at)`.
 - **Hourly & Daily Aggregated Rollups (`mtr_rollups`):** Automatically aggregates hourly and daily metrics on save (both SQLite and MySQL) with independent **Rollup Retention (Days)** (`30–1825`, default `365`) separate from **Raw Retention (Days)** (`1–365`, default `30`).

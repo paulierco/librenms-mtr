@@ -13,6 +13,7 @@ use LibreNMS\Interfaces\Plugins\Hooks\SettingsHook;
 use LibreNMS\Interfaces\Plugins\PluginManagerInterface;
 use LibreNMS\Plugins\Mtr\Console\MtrCaptureCommand;
 use LibreNMS\Plugins\Mtr\Console\MtrMigrateStorageCommand;
+use LibreNMS\Plugins\Mtr\Console\MtrWorkerCommand;
 use LibreNMS\Plugins\Mtr\Hooks\MtrDeviceOverviewHook;
 use LibreNMS\Plugins\Mtr\Hooks\MtrMenu;
 use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsHook;
@@ -42,6 +43,7 @@ final class MtrServiceProvider extends ServiceProvider
             $this->commands([
                 MtrCaptureCommand::class,
                 MtrMigrateStorageCommand::class,
+                MtrWorkerCommand::class,
             ]);
         }
 

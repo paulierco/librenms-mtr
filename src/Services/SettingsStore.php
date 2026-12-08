@@ -23,6 +23,8 @@ final class SettingsStore
     public const FREQUENCIES = ['hourly', 'every_six_hours', 'daily', 'weekly'];
     public const SCHEDULE_VANTAGE_MODES = ['auto', 'all', 'selected'];
     public const STORAGE_DRIVERS = ['auto', 'sqlite', 'json', 'mysql'];
+    public const QUEUE_MODES = ['sync', 'async'];
+    public const QUEUE_DRIVERS = ['database', 'redis'];
 
     /** @var array<string, mixed>|null */
     private static ?array $memo = null;
@@ -57,6 +59,12 @@ final class SettingsStore
             'baseline_retention_days' => self::clampInt((int) self::cfg($k.'.baseline_retention_days', 0), 0, 730),
             'storage_quota_mb' => self::clampInt((int) self::cfg($k.'.storage_quota_mb', 0), 0, 10240),
             'snapshot_max_per_device' => self::clampInt((int) self::cfg($k.'.snapshot_max_per_device', 100), 10, 5000),
+            'queue_mode' => self::normalizeQueueMode((string) self::cfg($k.'.queue_mode', 'sync')),
+            'queue_driver' => self::normalizeQueueDriver((string) self::cfg($k.'.queue_driver', 'database')),
+            'max_concurrent_per_probe' => self::clampInt((int) self::cfg($k.'.max_concurrent_per_probe', 4), 1, 32),
+            'max_queue_depth' => self::clampInt((int) self::cfg($k.'.max_queue_depth', 200), 10, 5000),
+            'outage_storm_limit' => self::clampInt((int) self::cfg($k.'.outage_storm_limit', 3), 1, 20),
+            'job_max_retries' => self::clampInt((int) self::cfg($k.'.job_max_retries', 2), 0, 5),
             'webhook_secret' => trim((string) self::cfg($k.'.webhook_secret', '')),
             'has_db_webhook_secret' => false,
             'has_db_settings' => false,
@@ -98,6 +106,24 @@ final class SettingsStore
         }
         if (isset($stored['storage_quota_mb']) && is_numeric($stored['storage_quota_mb'])) {
             $defaults['storage_quota_mb'] = self::clampInt((int) $stored['storage_quota_mb'], 0, 10240);
+        }
+        if (isset($stored['queue_mode']) && is_string($stored['queue_mode'])) {
+            $defaults['queue_mode'] = self::normalizeQueueMode($stored['queue_mode']);
+        }
+        if (isset($stored['queue_driver']) && is_string($stored['queue_driver'])) {
+            $defaults['queue_driver'] = self::normalizeQueueDriver($stored['queue_driver']);
+        }
+        if (isset($stored['max_concurrent_per_probe']) && is_numeric($stored['max_concurrent_per_probe'])) {
+            $defaults['max_concurrent_per_probe'] = self::clampInt((int) $stored['max_concurrent_per_probe'], 1, 32);
+        }
+        if (isset($stored['max_queue_depth']) && is_numeric($stored['max_queue_depth'])) {
+            $defaults['max_queue_depth'] = self::clampInt((int) $stored['max_queue_depth'], 10, 5000);
+        }
+        if (isset($stored['outage_storm_limit']) && is_numeric($stored['outage_storm_limit'])) {
+            $defaults['outage_storm_limit'] = self::clampInt((int) $stored['outage_storm_limit'], 1, 20);
+        }
+        if (isset($stored['job_max_retries']) && is_numeric($stored['job_max_retries'])) {
+            $defaults['job_max_retries'] = self::clampInt((int) $stored['job_max_retries'], 0, 5);
         }
         if (isset($stored['default_count']) && is_numeric($stored['default_count'])) {
             $defaults['default_count'] = self::clampInt((int) $stored['default_count'], 3, 50);
@@ -212,6 +238,12 @@ final class SettingsStore
             $next['baseline_retention_days'] = self::clampInt((int) ($input['baseline_retention_days'] ?? 0), 0, 730);
             $next['storage_quota_mb'] = self::clampInt((int) ($input['storage_quota_mb'] ?? 0), 0, 10240);
             $next['snapshot_max_per_device'] = self::clampInt((int) ($input['snapshot_max_per_device'] ?? 100), 10, 5000);
+            $next['queue_mode'] = self::normalizeQueueMode((string) ($input['queue_mode'] ?? 'sync'));
+            $next['queue_driver'] = self::normalizeQueueDriver((string) ($input['queue_driver'] ?? 'database'));
+            $next['max_concurrent_per_probe'] = self::clampInt((int) ($input['max_concurrent_per_probe'] ?? 4), 1, 32);
+            $next['max_queue_depth'] = self::clampInt((int) ($input['max_queue_depth'] ?? 200), 10, 5000);
+            $next['outage_storm_limit'] = self::clampInt((int) ($input['outage_storm_limit'] ?? 3), 1, 20);
+            $next['job_max_retries'] = self::clampInt((int) ($input['job_max_retries'] ?? 2), 0, 5);
             $next['allow_custom_targets'] = ! empty($input['allow_custom_targets']);
             $next['resolve_dns'] = ! empty($input['resolve_dns']);
             $next['enrich_librenms'] = ! empty($input['enrich_librenms']);
@@ -292,6 +324,20 @@ final class SettingsStore
         $clean = strtolower(trim($driver));
 
         return in_array($clean, self::STORAGE_DRIVERS, true) ? $clean : 'auto';
+    }
+
+    public static function normalizeQueueMode(string $mode): string
+    {
+        $clean = strtolower(trim($mode));
+
+        return in_array($clean, self::QUEUE_MODES, true) ? $clean : 'sync';
+    }
+
+    public static function normalizeQueueDriver(string $driver): string
+    {
+        $clean = strtolower(trim($driver));
+
+        return in_array($clean, self::QUEUE_DRIVERS, true) ? $clean : 'database';
     }
 
     /**

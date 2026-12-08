@@ -1,0 +1,16 @@
+[Unit]
+Description=LibreNMS-MTR Asynchronous Background Job Worker
+After=network-online.target mariadb.service mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=librenms
+Group=librenms
+WorkingDirectory=/opt/librenms
+ExecStart=/usr/bin/php /opt/librenms/artisan mtr:worker --sleep=1 --max-jobs=500
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

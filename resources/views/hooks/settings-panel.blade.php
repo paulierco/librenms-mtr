@@ -179,6 +179,48 @@
 
         <div class="panel panel-default">
             <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
+                <strong>Asynchronous Job Queue &amp; Concurrency Control</strong>
+                <a href="{{ route('mtr_plugin.jobs') }}" class="btn btn-xs btn-default"><i class="fa fa-tasks"></i> Open Job Queue Monitor</a>
+            </div>
+            <div class="panel-body">
+                <p class="help-block" style="margin-top: 0;">Move alert storms and scheduled captures out of PHP web requests into a background worker pool (<code>php artisan mtr:worker</code> or optional Redis queue) with per-probe concurrency caps, priority queues, deduplication, and shared-location outage storm backpressure.</p>
+                <div class="row">
+                    <div class="col-sm-3 form-group" style="margin-bottom: 0;">
+                        <label>Execution Mode</label>
+                        <select name="queue_mode" class="form-control input-sm">
+                            <option value="sync" {{ ($settings['queue_mode'] ?? 'sync') === 'sync' ? 'selected' : '' }}>Sync (Inline — Default)</option>
+                            <option value="async" {{ ($settings['queue_mode'] ?? 'sync') === 'async' ? 'selected' : '' }}>Async Worker Pool (Enterprise)</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-3 form-group" style="margin-bottom: 0;">
+                        <label>Queue Backend</label>
+                        <select name="queue_driver" class="form-control input-sm">
+                            <option value="database" {{ ($settings['queue_driver'] ?? 'database') === 'database' ? 'selected' : '' }}>Database (mtr_jobs — Default)</option>
+                            <option value="redis" {{ ($settings['queue_driver'] ?? 'database') === 'redis' ? 'selected' : '' }}>Redis (Laravel Queue)</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-2 form-group" style="margin-bottom: 0;">
+                        <label>Max / Probe</label>
+                        <input type="number" name="max_concurrent_per_probe" min="1" max="32" class="form-control input-sm" title="Max concurrent MTR jobs per poller/probe" value="{{ $settings['max_concurrent_per_probe'] ?? 4 }}">
+                    </div>
+                    <div class="col-sm-2 form-group" style="margin-bottom: 0;">
+                        <label>Storm Cap / Site</label>
+                        <input type="number" name="outage_storm_limit" min="1" max="20" class="form-control input-sm" title="Max representative alert probes per shared location / upstream router within 5 minutes" value="{{ $settings['outage_storm_limit'] ?? 3 }}">
+                    </div>
+                    <div class="col-sm-1 form-group" style="margin-bottom: 0;">
+                        <label>Queue Cap</label>
+                        <input type="number" name="max_queue_depth" min="10" max="5000" class="form-control input-sm" value="{{ $settings['max_queue_depth'] ?? 200 }}">
+                    </div>
+                    <div class="col-sm-1 form-group" style="margin-bottom: 0;">
+                        <label>Retries</label>
+                        <input type="number" name="job_max_retries" min="0" max="5" class="form-control input-sm" value="{{ $settings['job_max_retries'] ?? 2 }}">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel panel-default">
+            <div class="panel-heading" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;">
                 <strong>Scheduled / Automatic Captures (LibreNMS Scheduler &amp; CLI)</strong>
                 <div style="display: flex; align-items: center; gap: 8px;">
                     <span id="mtr-run-sched-status" style="font-size: 11px;"></span>

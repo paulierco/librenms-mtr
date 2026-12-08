@@ -20,6 +20,7 @@
         <div style="display: flex; gap: 6px; flex-wrap: wrap;">
             <a href="{{ route('mtr_plugin.mesh') }}" class="btn btn-default btn-sm"><i class="fa fa-th-large"></i> Poller Mesh</a>
             <a href="{{ route('mtr_plugin.sla') }}" class="btn btn-default btn-sm"><i class="fa fa-bar-chart"></i> SLA Report</a>
+            <a href="{{ route('mtr_plugin.jobs') }}" class="btn btn-default btn-sm"><i class="fa fa-tasks"></i> Job Queue</a>
             @if ($isAdmin)
                 <a href="{{ route('mtr_plugin.settings') }}" class="btn btn-default btn-sm"><i class="fa fa-cog"></i> Settings</a>
             @endif
