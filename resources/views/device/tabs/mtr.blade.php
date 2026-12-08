@@ -303,10 +303,11 @@
         </div>
         <div class="mtr-chart-card">
             <div class="mtr-chart-head">
-                <strong><i class="fa fa-area-chart"></i> Historical RTT &amp; Packet Loss Trend</strong>
-                <small style="opacity: 0.7;">Click a point to load snapshot</small>
+                <strong><i class="fa fa-area-chart"></i> Adaptive Latency Baseline &amp; Packet Loss Trend</strong>
+                <small style="opacity: 0.7;">Observed RTT vs. Rolling Median + MAD Band</small>
             </div>
             <div id="mtr-history-chart"></div>
+            <div id="mtr-adaptive-anomalies" style="margin-top: 6px; font-size: 11.5px; display: none;"></div>
         </div>
     </div>
 
@@ -580,10 +581,41 @@
             return;
         }
 
-        const W = 520, H = 175, padL = 44, padR = 16, padT = 16, padB = 26;
+        const W = 520, H = 185, padL = 44, padR = 16, padT = 16, padB = 34;
         const plotW = W - padL - padR;
         const plotH = H - padT - padB;
-        const maxRtt = Math.max(...pts.map(p => Math.max(Number(p.worst_rtt || 0), Number(p.avg_rtt || 0))), 10) * 1.15;
+
+        // Compute rolling median & MAD adaptive expected band client-side across pts
+        const medianOf = (arr) => {
+            if (!arr.length) return 0;
+            const s = arr.slice().sort((a, b) => a - b);
+            const m = Math.floor(s.length / 2);
+            return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+        };
+        const rollWin = [];
+        const adaptive = pts.map(p => {
+            const obs = Number(p.avg_rtt || 0);
+            const loss = Number(p.end_to_end_loss || 0);
+            let exp = obs, bLow = Math.max(0, obs * 0.8), bHigh = Math.max(obs + 8, obs * 1.3);
+            if (rollWin.length) {
+                exp = medianOf(rollWin);
+                const mad = medianOf(rollWin.map(v => Math.abs(v - exp)));
+                const sigma = Math.max(1, 1.4826 * mad);
+                bLow = Math.max(0, exp - Math.max(3, 2.5 * sigma));
+                bHigh = Math.max(exp + Math.max(8, 3 * sigma), exp * 1.3);
+            }
+            const isAnom = (rollWin.length >= 3 && obs > bHigh) || loss >= 1;
+            if (loss <= 0 && obs > 0 && (rollWin.length < 3 || obs <= bHigh * 1.5)) {
+                rollWin.push(obs);
+                if (rollWin.length > 10) rollWin.shift();
+            }
+            return { exp, bLow, bHigh, isAnom };
+        });
+
+        const maxRtt = Math.max(
+            ...pts.map((p, i) => Math.max(Number(p.worst_rtt || 0), Number(p.avg_rtt || 0), adaptive[i].bHigh)),
+            10
+        ) * 1.12;
 
         const xAt = (i) => pts.length === 1 ? (padL + plotW / 2) : (padL + (i / (pts.length - 1)) * plotW);
         const yAt = (ms) => padT + plotH * (1 - Math.min(1, Number(ms || 0) / maxRtt));
@@ -608,16 +640,16 @@
         });
 
         if (pts.length >= 2) {
-            // Smoke area between Avg RTT and Worst RTT
-            let poly = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.worst_rtt || p.avg_rtt).toFixed(1)).join(' ');
-            poly += ' ' + pts.slice().reverse().map((p, ri) => xAt(pts.length - 1 - ri).toFixed(1) + ',' + yAt(p.avg_rtt).toFixed(1)).join(' ');
-            svg += '<polygon points="' + poly + '" fill="rgba(51,122,183,0.16)" />';
+            // Shaded Adaptive Baseline Expected Band (MAD / P95 normal envelope)
+            let bandPoly = adaptive.map((a, i) => xAt(i).toFixed(1) + ',' + yAt(a.bHigh).toFixed(1)).join(' ');
+            bandPoly += ' ' + adaptive.slice().reverse().map((a, ri) => xAt(pts.length - 1 - ri).toFixed(1) + ',' + yAt(a.bLow).toFixed(1)).join(' ');
+            svg += '<polygon points="' + bandPoly + '" fill="rgba(92,184,92,0.14)" />';
 
-            // Worst RTT dashed line
-            const wrstPts = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.worst_rtt || p.avg_rtt).toFixed(1)).join(' ');
-            svg += '<polyline fill="none" stroke="rgba(51,122,183,0.45)" stroke-width="1.2" stroke-dasharray="4,3" points="' + wrstPts + '" />';
+            // Expected RTT (Rolling Median) green line
+            const expPts = adaptive.map((a, i) => xAt(i).toFixed(1) + ',' + yAt(a.exp).toFixed(1)).join(' ');
+            svg += '<polyline fill="none" stroke="#5cb85c" stroke-width="1.6" stroke-dasharray="4,2" points="' + expPts + '" />';
 
-            // Avg RTT solid line
+            // Observed Avg RTT solid blue line
             const avgPts = pts.map((p, i) => xAt(i).toFixed(1) + ',' + yAt(p.avg_rtt).toFixed(1)).join(' ');
             svg += '<polyline fill="none" stroke="#337ab7" stroke-width="2" points="' + avgPts + '" />';
         }
@@ -626,19 +658,39 @@
         pts.forEach((p, i) => {
             const x = xAt(i), y = yAt(p.avg_rtt);
             const active = currentSnapshotId && Number(currentSnapshotId) === Number(p.id);
-            const col = Number(p.end_to_end_loss || 0) > 0 ? '#d9534f' : (Number(p.is_baseline) === 1 ? '#5cb85c' : '#337ab7');
+            const col = Number(p.end_to_end_loss || 0) > 0 ? '#d9534f' : (adaptive[i].isAnom ? '#f0ad4e' : (Number(p.is_baseline) === 1 ? '#5cb85c' : '#337ab7'));
             svg += '<circle class="mtr-hist-pt" data-snap-id="' + esc(p.id) + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (active ? '5.5' : '3.8') + '" fill="' + col + '" stroke="' + (active ? '#fff' : 'none') + '" stroke-width="1.5" style="cursor:pointer;">' +
-                '<title>#' + esc(p.id) + ' (' + esc(String(p.created_at || '').slice(0, 16)) + ') — Avg: ' + Number(p.avg_rtt || 0).toFixed(1) + 'ms | Worst: ' + Number(p.worst_rtt || 0).toFixed(1) + 'ms | Loss: ' + Number(p.end_to_end_loss || 0).toFixed(1) + '%</title></circle>';
+                '<title>#' + esc(p.id) + ' (' + esc(String(p.created_at || '').slice(0, 16)) + ') — Observed: ' + Number(p.avg_rtt || 0).toFixed(1) + 'ms | Expected: ' + adaptive[i].exp.toFixed(1) + 'ms (band ' + adaptive[i].bLow.toFixed(1) + '–' + adaptive[i].bHigh.toFixed(1) + 'ms) | Loss: ' + Number(p.end_to_end_loss || 0).toFixed(1) + '%</title></circle>';
         });
 
-        // X axis first & last timestamps
-        svg += '<text x="' + padL + '" y="' + (H - 6) + '" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(pts[0].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+        // X axis first & last timestamps + legend
+        svg += '<text x="' + padL + '" y="' + (H - 18) + '" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(pts[0].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
         if (pts.length > 1) {
-            svg += '<text x="' + (W - padR) + '" y="' + (H - 6) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(pts[pts.length - 1].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
+            svg += '<text x="' + (W - padR) + '" y="' + (H - 18) + '" text-anchor="end" font-size="10" fill="currentColor" opacity="0.65" font-family="monospace">' + esc(String(pts[pts.length - 1].created_at || '').slice(5, 16).replace('T', ' ')) + '</text>';
         }
+        svg += '<circle cx="' + (padL + 4) + '" cy="' + (H - 5) + '" r="3" fill="#337ab7" /><text x="' + (padL + 11) + '" y="' + (H - 2) + '" font-size="9.5" fill="currentColor" opacity="0.75">Observed RTT</text>';
+        svg += '<circle cx="' + (padL + 98) + '" cy="' + (H - 5) + '" r="3" fill="#5cb85c" /><text x="' + (padL + 105) + '" y="' + (H - 2) + '" font-size="9.5" fill="currentColor" opacity="0.75">Expected RTT (Rolling Median + MAD Band)</text>';
         svg += '</svg>';
 
-        wrap.innerHTML = svg + (pts.length < 2 ? '<div style="font-size:11px;opacity:0.65;text-align:center;margin-top:2px;">Run more traces or enable Scheduled Captures to build the historical trend.</div>' : '');
+        wrap.innerHTML = svg + (pts.length < 2 ? '<div style="font-size:11px;opacity:0.65;text-align:center;margin-top:2px;">Run more traces or enable Scheduled Captures to build the adaptive baseline.</div>' : '');
+
+        // Render adaptive baseline anomalies for current trace if detected
+        const anomWrap = document.getElementById('mtr-adaptive-anomalies');
+        if (anomWrap) {
+            const ab = currentTrace && currentTrace.adaptive_baseline ? currentTrace.adaptive_baseline : null;
+            if (ab && Array.isArray(ab.anomalies) && ab.anomalies.length > 0) {
+                anomWrap.style.display = 'block';
+                anomWrap.innerHTML = ab.anomalies.map(a =>
+                    '<div style="padding:4px 8px;margin-top:4px;border-radius:4px;border-left:3px solid ' + (a.severity === 'critical' ? '#d9534f' : '#f0ad4e') + ';background:rgba(240,173,78,0.10);">' +
+                    '<strong>' + esc(a.title || 'Anomaly') + ':</strong> ' + esc(a.detail || '') + '</div>'
+                ).join('');
+            } else if (ab && ab.expected_rtt_ms !== null && ab.expected_rtt_ms !== undefined) {
+                anomWrap.style.display = 'block';
+                anomWrap.innerHTML = '<div style="opacity:0.75;">Adaptive baseline (' + esc(ab.samples || 0) + ' samples' + (ab.time_of_day_active ? ', time-of-day' : '') + '): Expected <strong>' + Number(ab.expected_rtt_ms).toFixed(1) + ' ms</strong> · MAD ' + Number(ab.mad_ms || 0).toFixed(1) + ' ms · P95 ' + Number(ab.p95_rtt_ms || 0).toFixed(1) + ' ms · P99 ' + Number(ab.p99_rtt_ms || 0).toFixed(1) + ' ms</div>';
+            } else {
+                anomWrap.style.display = 'none';
+            }
+        }
         wrap.querySelectorAll('.mtr-hist-pt[data-snap-id]').forEach(el => {
             el.addEventListener('click', async () => {
                 const res = await fetch(snapshotsUrl + '/' + el.dataset.snapId, { headers: { 'Accept': 'application/json' } });

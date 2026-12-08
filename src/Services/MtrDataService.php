@@ -92,7 +92,14 @@ final class MtrDataService
         }
         $thresholds = SettingsStore::resolveThresholds((int) $device->device_id, $resolvedTarget);
         $vantageId = (string) ($options['vantage'] ?? 'local');
-        $histBaseline = $this->snapshots->historicalBaselineStats((int) $device->device_id, $resolvedTarget, $vantageId);
+        $profile = [
+            'protocol' => $options['protocol'] ?? SettingsStore::get('default_protocol', 'icmp'),
+            'port' => $options['port'] ?? SettingsStore::get('default_tcp_port', 443),
+            'ip_version' => $options['ip_version'] ?? 'auto',
+            'tos' => $options['tos'] ?? 0,
+            'packet_size' => $options['packet_size'] ?? null,
+        ];
+        $histBaseline = $this->snapshots->historicalBaselineStats((int) $device->device_id, $resolvedTarget, $vantageId, 30, $profile);
         $options = array_merge($thresholds, ['historical_baseline' => $histBaseline, 'user' => $triggeredBy], $options);
 
         try {
@@ -113,6 +120,7 @@ final class MtrDataService
         $trace['hops'] = $enriched['hops'];
         $trace['internal_count'] = $enriched['internal_count'];
         $trace['isp_count'] = $enriched['isp_count'];
+        $trace['adaptive_baseline'] = AdaptiveBaselineEngine::detectAnomalies($trace, $histBaseline);
 
         ProbeSecurityPolicy::recordAudit([
             'user' => $triggeredBy,
@@ -298,7 +306,14 @@ final class MtrDataService
     {
         $thresholds = SettingsStore::resolveThresholds(null, $target);
         $vantageId = (string) ($options['vantage'] ?? 'local');
-        $histBaseline = $this->snapshots->historicalBaselineStats(null, $target, $vantageId);
+        $profile = [
+            'protocol' => $options['protocol'] ?? SettingsStore::get('default_protocol', 'icmp'),
+            'port' => $options['port'] ?? SettingsStore::get('default_tcp_port', 443),
+            'ip_version' => $options['ip_version'] ?? 'auto',
+            'tos' => $options['tos'] ?? 0,
+            'packet_size' => $options['packet_size'] ?? null,
+        ];
+        $histBaseline = $this->snapshots->historicalBaselineStats(null, $target, $vantageId, 30, $profile);
         $options = array_merge($thresholds, ['historical_baseline' => $histBaseline, 'user' => $triggeredBy], $options);
         try {
             $trace = $this->runner->run($target, $options);
@@ -318,6 +333,7 @@ final class MtrDataService
         $trace['hops'] = $enriched['hops'];
         $trace['internal_count'] = $enriched['internal_count'];
         $trace['isp_count'] = $enriched['isp_count'];
+        $trace['adaptive_baseline'] = AdaptiveBaselineEngine::detectAnomalies($trace, $histBaseline);
 
         ProbeSecurityPolicy::recordAudit([
             'user' => $triggeredBy,

@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.0 — Adaptive Statistical Baselines & Anomaly Detection
+- **Multi-Dimensional Statistical Baselines (`AdaptiveBaselineEngine`):** Automatically computes statistical baselines for every combination of **target**, **probe**, **protocol**, **TCP/UDP port**, **IP version**, **DSCP class**, **packet size**, and **time of day** (diurnal ±1h UTC window when ≥4 samples exist).
+- **Statistical Anomaly Detection (Zero ML/LLM Overhead):** Calculates **rolling median**, **Median Absolute Deviation (MAD)**, **historical P95 & P99**, and flags **time-of-day latency deviations**, **sustained latency increases** (≥3 consecutive elevated runs), **persistent packet loss** (≥3 consecutive lossy runs), **sudden route-length changes** (±3 hops), and **unexpected ASN / transit changes**.
+- **Adaptive Latency Baseline Chart (`Device MTR` Tab):** Upgraded the historical trend chart to plot **Observed RTT (blue)** against **Expected RTT (green rolling median)** with a shaded **MAD/P95 normal envelope** and anomaly callout pills.
+
 ## 3.0.0 — Native LibreNMS Interface & Device Telemetry Correlation
 - **Automatic Telemetry Correlation (`LibreNmsMetricsCorrelator`):** When an MTR hop matching a LibreNMS device exhibits degradation (or when inspected in **Hop Explorer**), automatically retrieves native LibreNMS metrics: **interface utilization (%)**, **interface speed**, **inbound/outbound errors**, **discards**, **CRC/FCS errors**, **optical RX/TX power (dBm)**, **CPU utilization**, **device uptime**, **24h interface status changes**, **BGP neighbor status**, **active alerts**, and **recent eventlog entries**.
 - **Confirmed vs. Inferred Interface Mapping (`HopEnricher`):** Checks `ipv4_addresses` / `ipv6_addresses` → `ports` first to establish a **Confirmed IP → Interface Mapping** (`port_id`, `ifName`), and explicitly labels fallback device-IP matches as **Inferred Interface Mapping** for diagnostic accuracy.

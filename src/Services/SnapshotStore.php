@@ -620,77 +620,46 @@ final class SnapshotStore
     }
 
     /**
-     * Compute dynamic historical RTT baseline & per-hop delta baselines from recent healthy traces
-     * so latency anomaly detection adapts to each link (e.g. 2 ms LAN vs 170 ms FRA->SIN).
+     * Compute adaptive statistical baseline (rolling median, MAD, P95/P99, time-of-day,
+     * route length, known ASNs, and per-hop deltas) for a specific target + probe + protocol profile.
      *
-     * @return array{samples: int, baseline_rtt_ms: float|null, baseline_rtt_stdev: float|null, dynamic_warn_rtt_ms: float|null, hop_deltas: array<int, float>}
+     * @param array<string, mixed> $profile Optional protocol/port/ip_version/tos/packet_size filter
+     * @return array<string, mixed>
      */
-    public function historicalBaselineStats(?int $deviceId, string $target, string $vantageId = 'local', int $sampleLimit = 30): array
-    {
+    public function historicalBaselineStats(
+        ?int $deviceId,
+        string $target,
+        string $vantageId = 'local',
+        int $sampleLimit = 30,
+        array $profile = [],
+        ?int $hourUtc = null
+    ): array {
         $rows = ($deviceId !== null && $deviceId > 0)
-            ? $this->listForDevice($deviceId, $sampleLimit * 2)
-            : $this->listForTarget($target, $sampleLimit * 2);
+            ? $this->listForDevice($deviceId, $sampleLimit * 3)
+            : $this->listForTarget($target, $sampleLimit * 3);
 
-        $rtts = [];
-        $hopDeltaSamples = [];
+        $detailed = [];
         foreach ($rows as $r) {
             if ((string) ($r['vantage_id'] ?? 'local') !== $vantageId) {
                 continue;
             }
-            if ((float) ($r['end_to_end_loss'] ?? 0.0) > 0.0 || (float) ($r['avg_rtt'] ?? 0.0) <= 0.0) {
-                continue;
-            }
-            $rtts[] = (float) $r['avg_rtt'];
-            if (count($rtts) <= 10) {
-                $full = $this->find((int) ($r['id'] ?? 0));
-                if ($full !== null && is_array($full['payload']['hops'] ?? null)) {
-                    foreach ($full['payload']['hops'] as $h) {
-                        $hn = (int) ($h['hop'] ?? 0);
-                        if ($hn > 0 && empty($h['is_timeout'])) {
-                            $hopDeltaSamples[$hn][] = (float) ($h['delta_ms'] ?? 0.0);
-                        }
-                    }
+            $id = (int) ($r['id'] ?? 0);
+            if ($id > 0 && count($detailed) < 15) {
+                $full = $this->find($id);
+                if ($full !== null) {
+                    $detailed[] = $full;
+                    continue;
                 }
             }
-            if (count($rtts) >= $sampleLimit) {
+            $detailed[] = $r;
+            if (count($detailed) >= $sampleLimit * 2) {
                 break;
             }
         }
 
-        $n = count($rtts);
-        if ($n < 5) {
-            return [
-                'samples' => $n,
-                'baseline_rtt_ms' => null,
-                'baseline_rtt_stdev' => null,
-                'dynamic_warn_rtt_ms' => null,
-                'hop_deltas' => [],
-            ];
-        }
+        $effectiveProfile = array_merge($profile, ['target' => $target, 'vantage_id' => $vantageId]);
 
-        sort($rtts);
-        $median = $rtts[(int) floor($n / 2)];
-        $mean = array_sum($rtts) / $n;
-        $var = 0.0;
-        foreach ($rtts as $v) {
-            $var += ($v - $mean) ** 2;
-        }
-        $stdev = sqrt($var / $n);
-        $dynWarn = round(max($median + max(15.0, 3.0 * $stdev), $median * 1.35), 1);
-
-        $hopBaselines = [];
-        foreach ($hopDeltaSamples as $hn => $vals) {
-            sort($vals);
-            $hopBaselines[$hn] = round($vals[(int) floor(count($vals) / 2)], 1);
-        }
-
-        return [
-            'samples' => $n,
-            'baseline_rtt_ms' => round($median, 1),
-            'baseline_rtt_stdev' => round($stdev, 2),
-            'dynamic_warn_rtt_ms' => $dynWarn,
-            'hop_deltas' => $hopBaselines,
-        ];
+        return AdaptiveBaselineEngine::computeBaseline($detailed, $effectiveProfile, $hourUtc);
     }
 
     /**
@@ -854,6 +823,11 @@ final class SnapshotStore
         }
         unset($ev);
 
+        $adaptiveRows = array_values(array_filter(
+            $summaryRows,
+            static fn (array $r): bool => $activeVantageId === null || $activeVantageId === '' || (string) ($r['vantage_id'] ?? 'local') === $activeVantageId
+        ));
+
         return [
             'vantage_traces' => $vantageTraces,
             'heatmap_runs' => $heatmapRuns,
@@ -861,6 +835,7 @@ final class SnapshotStore
             'path_change_events' => array_reverse($pathChangeEvents),
             'ecmp_hops' => $ecmpHops,
             'multi_vantage_correlation' => MtrRunner::correlateMultiVantage($vantageTraces),
+            'adaptive_series' => AdaptiveBaselineEngine::buildAdaptiveSeries($adaptiveRows),
         ];
     }
 

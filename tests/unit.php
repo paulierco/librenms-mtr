@@ -12,8 +12,10 @@ require_once __DIR__.'/../src/Services/ProbeSecurityPolicy.php';
 require_once __DIR__.'/../src/Services/FleetIncidentCorrelator.php';
 require_once __DIR__.'/../src/Services/HopExplorerService.php';
 require_once __DIR__.'/../src/Services/LibreNmsMetricsCorrelator.php';
+require_once __DIR__.'/../src/Services/AdaptiveBaselineEngine.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
+use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
 use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
@@ -777,5 +779,57 @@ $optCrcDiag = LibreNmsMetricsCorrelator::diagnose([
 ok($optCrcDiag['severity'] === 'critical' && str_contains($optCrcDiag['narrative'], 'inferred interface mapping') && count($optCrcDiag['findings']) >= 5, 'correlates CRC errors, low optical RX, recent reboot, BGP down, and active alerts with inferred mapping');
 
 ok(LibreNmsMetricsCorrelator::formatSpeed(10_000_000_000) === '10 Gbps' && LibreNmsMetricsCorrelator::formatUptime(90060) === '1d 1h 1m', 'formats interface speed and device uptime cleanly');
+
+// 35. Adaptive Statistical Baselines & Anomaly Detection (AdaptiveBaselineEngine)
+$pk1 = AdaptiveBaselineEngine::buildProfileKey(['target' => '1.1.1.1', 'vantage_id' => 'poller2', 'protocol' => 'tcp', 'port' => 443, 'ip_version' => '4', 'tos' => 184, 'packet_size' => 1472]);
+$pk2 = AdaptiveBaselineEngine::buildProfileKey(['target' => '1.1.1.1', 'vantage_id' => 'poller2', 'protocol' => 'tcp', 'port' => 443, 'ip_version' => '4', 'tos' => 0, 'packet_size' => 64]);
+ok($pk1 !== $pk2 && str_contains($pk1, 'dscp:184') && str_contains($pk1, 'sz:1472'), 'buildProfileKey distinguishes target, probe, protocol, port, IP version, DSCP, and packet size');
+
+$abHist = [];
+for ($i = 0; $i < 8; $i++) {
+    $abHist[] = [
+        'vantage_id' => 'poller2',
+        'protocol' => 'icmp',
+        'avg_rtt' => 25.0 + ($i % 3),
+        'end_to_end_loss' => 0.0,
+        'created_at' => sprintf('2026-12-%02dT14:00:00+00:00', 1 + $i),
+        'payload' => [
+            'protocol' => 'icmp', 'ip_version' => '4', 'tos' => 0, 'packet_size' => 64,
+            'hops' => [
+                ['hop' => 1, 'host' => 'gw', 'ip' => '10.0.0.1', 'delta_ms' => 1.0, 'is_timeout' => false],
+                ['hop' => 2, 'host' => 'isp', 'ip' => '198.51.100.1', 'asn' => 'AS1299', 'owner_label' => 'ISP: AS1299', 'delta_ms' => 24.0, 'is_timeout' => false],
+                ['hop' => 3, 'host' => 'dst', 'ip' => '1.1.1.1', 'delta_ms' => 1.0, 'is_timeout' => false],
+            ],
+        ],
+    ];
+}
+// Add 2 recent elevated & lossy samples so a 3rd triggers sustained latency + persistent loss
+$abHist[] = ['vantage_id' => 'poller2', 'protocol' => 'icmp', 'avg_rtt' => 82.0, 'end_to_end_loss' => 5.0, 'created_at' => '2026-12-08T14:10:00+00:00', 'payload' => ['protocol' => 'icmp', 'ip_version' => '4', 'tos' => 0, 'packet_size' => 64, 'hops' => []]];
+$abHist[] = ['vantage_id' => 'poller2', 'protocol' => 'icmp', 'avg_rtt' => 84.0, 'end_to_end_loss' => 6.0, 'created_at' => '2026-12-08T14:15:00+00:00', 'payload' => ['protocol' => 'icmp', 'ip_version' => '4', 'tos' => 0, 'packet_size' => 64, 'hops' => []]];
+
+$abBase = AdaptiveBaselineEngine::computeBaseline($abHist, ['target' => '1.1.1.1', 'vantage_id' => 'poller2', 'protocol' => 'icmp', 'ip_version' => '4', 'tos' => 0, 'packet_size' => 64], 14);
+ok($abBase['time_of_day_active'] === true && $abBase['baseline_rtt_ms'] >= 25.0 && $abBase['baseline_rtt_ms'] <= 27.0 && $abBase['mad_ms'] !== null && $abBase['p95_rtt_ms'] !== null && $abBase['p99_rtt_ms'] !== null, 'computeBaseline calculates rolling median, MAD, P95, P99, and time-of-day baseline');
+
+$anomTrace = [
+    'summary' => ['avg_rtt' => 85.0, 'end_to_end_loss' => 8.0],
+    'hops' => [
+        ['hop' => 1, 'host' => 'gw', 'ip' => '10.0.0.1'],
+        ['hop' => 2, 'host' => 'new-isp', 'ip' => '203.0.113.1', 'asn' => 'AS3356', 'owner_label' => 'ISP: AS3356 · Lumen'],
+        ['hop' => 3, 'host' => 'h3', 'ip' => '203.0.113.2'],
+        ['hop' => 4, 'host' => 'h4', 'ip' => '203.0.113.3'],
+        ['hop' => 5, 'host' => 'h5', 'ip' => '203.0.113.4'],
+        ['hop' => 6, 'host' => 'dst', 'ip' => '1.1.1.1'],
+    ],
+];
+$abReport = AdaptiveBaselineEngine::detectAnomalies($anomTrace, $abBase);
+$anomTypes = array_map(static fn (array $a): string => $a['type'], $abReport['anomalies']);
+ok(in_array('time_of_day_deviation', $anomTypes, true), 'detects time-of-day latency deviation');
+ok(in_array('sustained_latency_increase', $anomTypes, true), 'detects sustained latency increase across 3+ consecutive runs');
+ok(in_array('persistent_packet_loss', $anomTypes, true), 'detects persistent packet loss across 3+ consecutive runs');
+ok(in_array('route_length_change', $anomTypes, true), 'detects sudden route-length change (+3 hops)');
+ok(in_array('unexpected_asn_change', $anomTypes, true), 'detects unexpected ASN change (AS3356 not in baseline)');
+
+$series = AdaptiveBaselineEngine::buildAdaptiveSeries($abHist);
+ok(count($series) === 10 && $series[9]['is_anomaly'] === true && $series[9]['expected_rtt'] < 30.0, 'buildAdaptiveSeries flags 84ms spike as anomaly while keeping rolling median expected RTT unpoisoned');
 
 echo "\nAll {$passed} unit assertions passed.\n";
