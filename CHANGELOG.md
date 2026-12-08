@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.9.0 — Global Hop Explorer & Layer 3 Dependency Graph
+- **Global Hop Explorer (`Plugins → MTR — Hop Explorer`, `/plugin/mtr/hops`):** Searchable global index of every IP address observed across MTR captures, with filters by IP/hostname/ASN/LibreNMS device/interface, kind (`Degraded`, `LibreNMS`, `Internal`, `ISP`), lookback window (`24h / 7d / 30d / All`), and sorting by paths traversing, degraded paths, loss, RTT, or route-change frequency.
+- **Dedicated Hop Detail Page (`/plugin/mtr/hops/show?ip=...`):** Shows first & last seen timestamps, paths traversing the hop, degraded paths count, affected LibreNMS locations, associated LibreNMS device & interface, ASN/ISP ownership, recently affected/traversing paths (`Loss / Latency / Healthy` badges), an interactive **Layer 3 Neighbor Dependency Graph (SVG)** (clickable upstream `N-1` → hop → downstream `N+1` neighbors), a **Historical Performance (RTT + Loss) SVG chart**, and **Route Change Frequency & Events**.
+- **Deep Links Across Plugin:** Added `MtrHopExplorerMenu` to LibreNMS's Plugins menu, a **Hop Explorer** button in Fleet Overview, and clickable hop IP links in the Incidents / RCA page.
+
 ## 2.8.0 — Automatic Multi-Device Root Cause Analysis (Fleet Incident Correlation)
 - **Fleet Incident Correlation Engine (`FleetIncidentCorrelator`):** Automatically correlates degraded, warning, and unreachable MTR snapshots across the entire fleet to identify common hops, common ASNs / transit providers, and the **first shared degraded network segment** — grouping multiple alerts/devices into consolidated incidents with calibrated confidence scores.
 - **Single-Probe Isolation Detection:** Cross-checks degraded traces against healthy traces from other probes to distinguish an **Isolated Probe Issue** from a corroborated shared WAN/ISP or core network fault.

@@ -10,10 +10,12 @@ require_once __DIR__.'/../src/Services/MtrDataService.php';
 require_once __DIR__.'/../src/Services/MtrJobQueue.php';
 require_once __DIR__.'/../src/Services/ProbeSecurityPolicy.php';
 require_once __DIR__.'/../src/Services/FleetIncidentCorrelator.php';
+require_once __DIR__.'/../src/Services/HopExplorerService.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
 use LibreNMS\Plugins\Mtr\Services\HopEnricher;
+use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\MtrJobQueue;
 use LibreNMS\Plugins\Mtr\Services\MtrRunner;
@@ -669,5 +671,53 @@ $freshTrace['hops'] = [['hop' => 1, 'host' => 'gw', 'ip' => '10.0.0.99', 'loss' 
 $dynStore->save(502, 'fresh-gw', $freshTrace, 'manual', 'tester');
 $detailedList = $dynStore->listLatestDetailedPerDevice(50, 60);
 ok(count($detailedList) >= 1 && is_array($detailedList[0]['payload']['hops'] ?? null), 'listLatestDetailedPerDevice hydrates snapshot hops for fleet RCA');
+
+// 33. Global Hop Explorer (Layer 3 dependency graph, neighbors, first/last seen, route-change frequency)
+$hopSnaps = [
+    [
+        'id' => 1, 'device_id' => 301, 'device_hostname' => 'RO-WAN-01', 'target' => '10.200.1.1',
+        'vantage_id' => 'fra', 'vantage_name' => 'Frankfurt', 'status' => 'degraded',
+        'end_to_end_loss' => 10.0, 'avg_rtt' => 28.0, 'created_at' => '2026-12-08T08:00:00+00:00',
+        'payload' => ['hops' => [
+            ['hop' => 1, 'host' => 'fra-gw', 'ip' => '10.1.0.1', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 1.0, 'is_timeout' => false],
+            ['hop' => 2, 'host' => 'FRA-CORE-RTR-01', 'ip' => '10.100.0.1', 'kind' => 'librenms', 'librenms_device_id' => 99, 'librenms_hostname' => 'FRA-CORE-RTR-01', 'librenms_interface' => 'xe-0/0/1', 'owner_label' => 'LibreNMS: FRA-CORE-RTR-01', 'loss' => 10.0, 'avg' => 24.0, 'is_timeout' => false],
+            ['hop' => 3, 'host' => 'RO-WAN-01', 'ip' => '10.200.1.1', 'kind' => 'internal', 'loss' => 10.0, 'avg' => 28.0, 'is_timeout' => false],
+        ]],
+    ],
+    [
+        'id' => 2, 'device_id' => 302, 'device_hostname' => 'PL-WAN-02', 'target' => '10.200.2.2',
+        'vantage_id' => 'fra', 'vantage_name' => 'Frankfurt', 'status' => 'healthy',
+        'end_to_end_loss' => 0.0, 'avg_rtt' => 25.4, 'created_at' => '2026-12-08T08:30:00+00:00',
+        'payload' => ['hops' => [
+            ['hop' => 1, 'host' => 'fra-gw', 'ip' => '10.1.0.1', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 1.0, 'is_timeout' => false],
+            ['hop' => 2, 'host' => 'FRA-CORE-RTR-01', 'ip' => '10.100.0.1', 'kind' => 'librenms', 'librenms_device_id' => 99, 'librenms_hostname' => 'FRA-CORE-RTR-01', 'librenms_interface' => 'xe-0/0/1', 'owner_label' => 'LibreNMS: FRA-CORE-RTR-01', 'loss' => 0.0, 'avg' => 25.4, 'is_timeout' => false],
+            ['hop' => 3, 'host' => 'PL-WAN-02', 'ip' => '10.200.2.2', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 25.4, 'is_timeout' => false],
+        ]],
+    ],
+    // Route change: RO-WAN-01 later bypasses 10.100.0.1 via backup core 10.100.0.2
+    [
+        'id' => 3, 'device_id' => 301, 'device_hostname' => 'RO-WAN-01', 'target' => '10.200.1.1',
+        'vantage_id' => 'fra', 'vantage_name' => 'Frankfurt', 'status' => 'healthy',
+        'end_to_end_loss' => 0.0, 'avg_rtt' => 22.0, 'created_at' => '2026-12-08T09:00:00+00:00',
+        'payload' => ['hops' => [
+            ['hop' => 1, 'host' => 'fra-gw', 'ip' => '10.1.0.1', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 1.0, 'is_timeout' => false],
+            ['hop' => 2, 'host' => 'FRA-CORE-RTR-02', 'ip' => '10.100.0.2', 'kind' => 'librenms', 'loss' => 0.0, 'avg' => 18.0, 'is_timeout' => false],
+            ['hop' => 3, 'host' => 'RO-WAN-01', 'ip' => '10.200.1.1', 'kind' => 'internal', 'loss' => 0.0, 'avg' => 22.0, 'is_timeout' => false],
+        ]],
+    ],
+];
+$hopLocs = [301 => 'Romania', 302 => 'Poland'];
+$hopIndex = HopExplorerService::buildIndex($hopSnaps, $hopLocs, '10.100.0.1', 'all', 'paths_desc');
+ok($hopIndex['summary']['total_unique_hops'] === 5 && count($hopIndex['hops']) === 1, 'HopExplorerService indexes unique hops and filters by IP search');
+
+$hopDetail = HopExplorerService::inspectHop('10.100.0.1', $hopSnaps, $hopLocs);
+ok($hopDetail !== null && $hopDetail['paths_count'] === 2 && $hopDetail['degraded_paths_count'] === 1, 'inspectHop computes traversing paths and degraded path count');
+ok($hopDetail['affected_locations_count'] === 2 && $hopDetail['librenms_hostname'] === 'FRA-CORE-RTR-01' && $hopDetail['librenms_interface'] === 'xe-0/0/1', 'inspectHop tracks affected locations and LibreNMS device/interface');
+ok($hopDetail['first_seen'] === '2026-12-08T08:00:00+00:00' && $hopDetail['last_seen'] === '2026-12-08T08:30:00+00:00', 'inspectHop records accurate first_seen and last_seen timestamps');
+ok(count($hopDetail['upstream_hops']) === 1 && $hopDetail['upstream_hops'][0]['ip'] === '10.1.0.1' && count($hopDetail['downstream_hops']) === 2, 'inspectHop builds upstream and downstream L3 neighbor lists');
+ok($hopDetail['route_changes_count'] === 1 && str_contains($hopDetail['route_changes'][0]['change'], 'dropped'), 'inspectHop tracks route-change frequency when a path drops the hop');
+
+$recentDetailed = $dynStore->listDetailedRecent(50, 7);
+ok(count($recentDetailed) >= 1 && is_array($recentDetailed[0]['payload']['hops'] ?? null), 'listDetailedRecent hydrates recent snapshot hops for Hop Explorer');
 
 echo "\nAll {$passed} unit assertions passed.\n";

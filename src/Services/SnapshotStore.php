@@ -507,6 +507,38 @@ final class SnapshotStore
     }
 
     /**
+     * Return recent snapshots WITH hydrated `payload` (hops + summary) for Global Hop Explorer
+     * and historical Layer 3 dependency analysis.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listDetailedRecent(int $limit = 400, ?int $days = null): array
+    {
+        $recent = $this->listRecent($limit, null, null);
+        $cutoff = ($days !== null && $days > 0) ? (time() - ($days * 86400)) : null;
+        $detailed = [];
+
+        foreach ($recent as $row) {
+            if ($cutoff !== null) {
+                $ts = strtotime((string) ($row['created_at'] ?? ''));
+                if ($ts !== false && $ts < $cutoff) {
+                    continue;
+                }
+            }
+            $id = (int) ($row['id'] ?? 0);
+            if ($id <= 0) {
+                continue;
+            }
+            $full = $this->find($id);
+            if ($full !== null) {
+                $detailed[] = $full;
+            }
+        }
+
+        return $detailed;
+    }
+
+    /**
      * Return the latest snapshot per vantage for a single device (for the Multi-Vantage Summary Strip).
      *
      * @return array<int, array<string, mixed>>

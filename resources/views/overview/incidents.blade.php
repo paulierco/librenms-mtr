@@ -200,7 +200,13 @@
                                         @foreach ((array) ($inc['common_hops'] ?? []) as $ch)
                                             <tr>
                                                 <td>#{{ (int) ($ch['hop_index'] ?? 0) }}</td>
-                                                <td style="font-family: monospace;">{{ $ch['ip'] ?: $ch['host'] }}</td>
+                                                <td style="font-family: monospace;">
+                                                    @if (! empty($ch['ip']) && filter_var($ch['ip'], FILTER_VALIDATE_IP) !== false)
+                                                        <a href="{{ route('mtr_plugin.hops.show', ['ip' => $ch['ip']]) }}">{{ $ch['ip'] }}</a>
+                                                    @else
+                                                        {{ $ch['ip'] ?: $ch['host'] }}
+                                                    @endif
+                                                </td>
                                                 <td>{{ $ch['owner_label'] !== '' ? $ch['owner_label'] : ($ch['asn'] ?: '—') }}</td>
                                                 <td>{{ (int) ($ch['count'] ?? 0) }}</td>
                                                 <td style="color: {{ (float) ($ch['avg_loss'] ?? 0) > 0 ? '#d9534f' : '#5cb85c' }};">{{ number_format((float) ($ch['avg_loss'] ?? 0), 1) }}%</td>

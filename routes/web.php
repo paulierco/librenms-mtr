@@ -35,6 +35,12 @@ Route::middleware(['web', 'auth'])->prefix('plugin/mtr')->name('mtr_plugin.')->g
     Route::get('/incidents/data', [MtrOverviewController::class, 'incidentsData'])
         ->name('incidents.data');
 
+    Route::get('/hops', [MtrOverviewController::class, 'hopExplorer'])
+        ->name('hops');
+
+    Route::get('/hops/show', [MtrOverviewController::class, 'hopDetail'])
+        ->name('hops.show');
+
     Route::get('/sla', [MtrOverviewController::class, 'slaReport'])
         ->name('sla');
 

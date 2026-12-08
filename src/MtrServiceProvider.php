@@ -15,6 +15,7 @@ use LibreNMS\Plugins\Mtr\Console\MtrCaptureCommand;
 use LibreNMS\Plugins\Mtr\Console\MtrMigrateStorageCommand;
 use LibreNMS\Plugins\Mtr\Console\MtrWorkerCommand;
 use LibreNMS\Plugins\Mtr\Hooks\MtrDeviceOverviewHook;
+use LibreNMS\Plugins\Mtr\Hooks\MtrHopExplorerMenu;
 use LibreNMS\Plugins\Mtr\Hooks\MtrMenu;
 use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsHook;
 use LibreNMS\Plugins\Mtr\Hooks\MtrSettingsMenu;
@@ -55,6 +56,7 @@ final class MtrServiceProvider extends ServiceProvider
 
         if (class_exists(\App\Plugins\Hooks\MenuEntryHook::class) && interface_exists(MenuEntryHook::class)) {
             $plugins->publishHook(self::NAME, MenuEntryHook::class, MtrMenu::class);
+            $plugins->publishHook(self::NAME, MenuEntryHook::class, MtrHopExplorerMenu::class);
             $plugins->publishHook(self::NAME, MenuEntryHook::class, MtrSettingsMenu::class);
         }
 

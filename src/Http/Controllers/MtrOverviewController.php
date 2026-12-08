@@ -10,6 +10,7 @@ use Illuminate\Routing\Controller;
 use Illuminate\View\View;
 use LibreNMS\Plugins\Mtr\MtrServiceProvider;
 use LibreNMS\Plugins\Mtr\Services\FleetIncidentCorrelator;
+use LibreNMS\Plugins\Mtr\Services\HopExplorerService;
 use LibreNMS\Plugins\Mtr\Services\MtrDataService;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
@@ -387,6 +388,69 @@ final class MtrOverviewController extends Controller
         $locations = FleetIncidentCorrelator::resolveDeviceLocations($deviceIds);
 
         return FleetIncidentCorrelator::correlate($detailed, $locations);
+    }
+
+    public function hopExplorer(Request $request, MtrDataService $service): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $days = (int) $request->query('days', 7);
+        if (! in_array($days, [1, 7, 30, 0], true)) {
+            $days = 7;
+        }
+        $search = trim((string) $request->query('q', ''));
+        $kind = trim((string) $request->query('kind', 'all'));
+        $sort = trim((string) $request->query('sort', 'paths_desc'));
+
+        $detailed = $service->snapshotStore()->listDetailedRecent(500, $days > 0 ? $days : null);
+        $deviceIds = [];
+        foreach ($detailed as $snap) {
+            if (! empty($snap['device_id']) && is_numeric($snap['device_id'])) {
+                $deviceIds[] = (int) $snap['device_id'];
+            }
+        }
+        $locations = FleetIncidentCorrelator::resolveDeviceLocations($deviceIds);
+        $index = HopExplorerService::buildIndex($detailed, $locations, $search, $kind, $sort);
+
+        return view('mtr::overview.hops', [
+            'summary' => $index['summary'],
+            'hops' => $index['hops'],
+            'days' => $days,
+            'search' => $search,
+            'kind' => $kind,
+            'sort' => $sort,
+        ]);
+    }
+
+    public function hopDetail(Request $request, MtrDataService $service): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $ip = trim((string) $request->query('ip', ''));
+        if ($ip === '' || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+            abort(404, 'Invalid hop IP address.');
+        }
+
+        $days = (int) $request->query('days', 30);
+        if (! in_array($days, [1, 7, 30, 0], true)) {
+            $days = 30;
+        }
+
+        $detailed = $service->snapshotStore()->listDetailedRecent(600, $days > 0 ? $days : null);
+        $deviceIds = [];
+        foreach ($detailed as $snap) {
+            if (! empty($snap['device_id']) && is_numeric($snap['device_id'])) {
+                $deviceIds[] = (int) $snap['device_id'];
+            }
+        }
+        $locations = FleetIncidentCorrelator::resolveDeviceLocations($deviceIds);
+        $hop = HopExplorerService::inspectHop($ip, $detailed, $locations);
+
+        return view('mtr::overview.hop-show', [
+            'ip' => $ip,
+            'hop' => $hop,
+            'days' => $days,
+        ]);
     }
 
     public function runMeshPair(Request $request, MtrDataService $service): JsonResponse
