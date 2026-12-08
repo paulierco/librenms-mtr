@@ -18,6 +18,7 @@ require_once __DIR__.'/../src/Services/GlobalHealthMapService.php';
 require_once __DIR__.'/../src/Services/BidirectionalMtrService.php';
 require_once __DIR__.'/../src/Services/RouteFingerprintAnalyzer.php';
 require_once __DIR__.'/../src/Services/MtuDiscoveryService.php';
+require_once __DIR__.'/../src/Services/SyntheticMonitorService.php';
 require_once __DIR__.'/../src/Services/RemoteProbeInstaller.php';
 
 use LibreNMS\Plugins\Mtr\Services\AdaptiveBaselineEngine;
@@ -37,6 +38,7 @@ use LibreNMS\Plugins\Mtr\Services\RemoteProbeInstaller;
 use LibreNMS\Plugins\Mtr\Services\RouteFingerprintAnalyzer;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
+use LibreNMS\Plugins\Mtr\Services\SyntheticMonitorService;
 
 $passed = 0;
 
@@ -1031,5 +1033,38 @@ $probeMtuCmp = MtuDiscoveryService::compareAcrossProbes([
     ['vantage_id' => 'poller-vpn', 'suspected_path_mtu' => 1380],
 ]);
 ok($probeMtuCmp['mismatch'] === true && $probeMtuCmp['diff_bytes'] === 120, 'detects Path MTU mismatch across probes (1500B vs 1380B)');
+
+// 42. Application-Level Synthetic Monitoring / Network Experience (SyntheticMonitorService)
+$m365AppSlow = SyntheticMonitorService::diagnoseExperience([
+    'dns' => ['ok' => true, 'resolution_ms' => 18.0],
+    'icmp' => ['available' => true, 'avg_rtt_ms' => 24.0, 'loss_pct' => 0.0],
+    'tcp' => ['connected' => true, 'connect_ms' => 27.0],
+    'tls' => ['ok' => true, 'handshake_ms' => 45.0, 'cert_days_remaining' => 90, 'cert_expired' => false],
+    'http' => ['ok' => true, 'http_code' => 200, 'total_ms' => 1850.0],
+]);
+ok($m365AppSlow['fault_domain'] === 'application' && str_contains($m365AppSlow['diagnosis'], 'application or service response'), 'distinguishes healthy network from slow 1850ms HTTP application response');
+
+$dnsFail = SyntheticMonitorService::diagnoseExperience([
+    'dns' => ['ok' => false, 'resolution_ms' => 500.0],
+    'icmp' => ['available' => false, 'avg_rtt_ms' => 0.0, 'loss_pct' => 100.0],
+]);
+ok($dnsFail['fault_domain'] === 'dns', 'isolates DNS resolution failure before blaming network');
+
+$tlsExp = SyntheticMonitorService::diagnoseExperience([
+    'dns' => ['ok' => true, 'resolution_ms' => 12.0],
+    'icmp' => ['available' => true, 'avg_rtt_ms' => 15.0, 'loss_pct' => 0.0],
+    'tcp' => ['connected' => true, 'connect_ms' => 18.0],
+    'tls' => ['ok' => true, 'handshake_ms' => 35.0, 'cert_days_remaining' => -2, 'cert_expired' => true],
+    'http' => ['ok' => true, 'http_code' => 200, 'total_ms' => 120.0],
+]);
+ok($tlsExp['fault_domain'] === 'tls', 'flags expired TLS certificate as TLS fault domain');
+
+$iperfGuarded = false;
+try {
+    SyntheticMonitorService::runIperf3('10.0.0.1', 5201, 5, false);
+} catch (RuntimeException) {
+    $iperfGuarded = true;
+}
+ok($iperfGuarded, 'enforces strict opt-in confirmation before running iPerf3 throughput tests');
 
 echo "\nAll {$passed} unit assertions passed.\n";

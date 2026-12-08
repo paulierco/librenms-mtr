@@ -19,6 +19,7 @@ use LibreNMS\Plugins\Mtr\Services\MtuDiscoveryService;
 use LibreNMS\Plugins\Mtr\Services\ProbeSecurityPolicy;
 use LibreNMS\Plugins\Mtr\Services\SettingsStore;
 use LibreNMS\Plugins\Mtr\Services\SnapshotStore;
+use LibreNMS\Plugins\Mtr\Services\SyntheticMonitorService;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -565,6 +566,64 @@ final class MtrOverviewController extends Controller
             $res = MtuDiscoveryService::discover($target, $vantage, [
                 'ip_version' => $ipVersion,
                 'user' => $user,
+            ]);
+
+            return response()->json($res, ! empty($res['ok']) ? 200 : 422);
+        } catch (RuntimeException $e) {
+            return response()->json(['ok' => false, 'error' => $e->getMessage()], 422);
+        }
+    }
+
+    public function synthetic(Request $request): View
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $settings = SettingsStore::all();
+        $externalTargets = array_values(array_filter(
+            (array) ($settings['external_targets'] ?? []),
+            static fn (mixed $e): bool => is_array($e) && ! empty($e['enabled'])
+        ));
+
+        return view('mtr::overview.synthetic', [
+            'externalTargets' => $externalTargets,
+            'isAdmin' => SettingsStore::isAdminUser($request->user()),
+        ]);
+    }
+
+    public function runSynthetic(Request $request, MtrDataService $service): JsonResponse
+    {
+        abort_unless(MtrServiceProvider::isEnabled(), 404);
+
+        $user = (string) ($request->user()?->username ?? 'user');
+        $isAdmin = SettingsStore::isAdminUser($request->user());
+        $testType = strtolower(trim((string) $request->input('test_type', 'full_experience')));
+        $target = trim((string) $request->input('target', ''));
+
+        if ($testType === 'iperf3' && ! $isAdmin) {
+            return response()->json(['ok' => false, 'error' => 'Controlled iPerf3 throughput tests are restricted to LibreNMS administrators.'], 403);
+        }
+
+        $settings = SettingsStore::all();
+        if (empty($settings['allow_custom_targets']) && ! $isAdmin) {
+            $configured = [];
+            foreach ((array) ($settings['external_targets'] ?? []) as $ext) {
+                if (is_array($ext) && ! empty($ext['enabled']) && ! empty($ext['target'])) {
+                    $configured[strtolower(trim((string) $ext['target']))] = true;
+                }
+            }
+            if (! isset($configured[strtolower($target)])) {
+                return response()->json(['ok' => false, 'error' => 'Custom targets are disabled for non-admin users. Select a configured External Target.'], 403);
+            }
+        }
+
+        try {
+            $service->assertRateLimit($user, false, 'synthetic', $target);
+            $res = SyntheticMonitorService::run($testType, $target, [
+                'port' => (int) $request->input('port', $testType === 'ntp' ? 123 : ($testType === 'udp_echo' ? 862 : ($testType === 'iperf3' ? 5201 : 443))),
+                'scheme' => (string) $request->input('scheme', 'https'),
+                'path' => (string) $request->input('path', '/'),
+                'duration' => (int) $request->input('duration', 5),
+                'opt_in_confirmed' => $request->boolean('opt_in_confirmed', false),
             ]);
 
             return response()->json($res, ! empty($res['ok']) ? 200 : 422);

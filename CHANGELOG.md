@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.8.0 — Application-Level Synthetic Monitoring (Network Experience)
+- **Network Experience & Synthetic Monitoring Engine (`SyntheticMonitorService`):** Complements MTR with layer-by-layer synthetic tests — **Full Web Experience Waterfall** (DNS + ICMP RTT/Loss + TCP + TLS/Cert + HTTP), **ICMP Ping**, **DNS Resolution**, **TCP Connect**, **TLS Handshake & Certificate Expiry**, **HTTP/HTTPS**, **NTP** (stratum, offset, RTT), **UDP Echo / TWAMP** (loss & delay variation), and strictly opt-in, admin-gated, duration-capped **iPerf3** throughput tests.
+- **Automated Fault-Domain Isolation (`diagnoseExperience`):** Cleanly separates **DNS**, **Network/TCP**, **TLS/Certificate**, and **Application / Server Response** issues (e.g., healthy 24 ms RTT / 0% loss with 1,850 ms HTTP response → *"Network connectivity appears healthy. The degradation is more likely related to the application or service response."*).
+- **Network Experience Workspace (`/plugin/mtr/synthetic`):** Accessible from **Fleet Overview → Network Experience**, featuring one-click buttons for configured SaaS/External Targets and a dark waterfall summary card.
+
 ## 3.7.0 — Automated Path MTU Discovery (PMTUD) & Tunnel Overhead Diagnostics
 - **DF-Bit Binary-Search Path MTU Discovery (`MtuDiscoveryService` & `probe/mtr-probe.py /mtu`):** Automatically discovers the largest confirmed unfragmented ICMP payload and suspected Path MTU (accounting for IPv4 `+28B` and IPv6 `+48B` header overhead), with pre- and post-test 56B control checks and repeat confirmation so transient loss is never mistaken for an MTU ceiling.
 - **PMTUD Black-Hole & ICMP Frag-Needed Detection:** Parses ICMP Fragmentation Needed / Packet Too Big responses (capturing reported next-hop MTU) and flags **PMTUD Black Holes** when larger packets silently time out while small control probes succeed.
