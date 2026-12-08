@@ -90,14 +90,15 @@ final class ResponsibilityDetector
             if (! is_array($n) || ($n['layer'] ?? '') === 'endpoint') {
                 continue;
             }
-            $stageKey = self::classifyNodeStage($n, $cfg);
+            $prov = self::classifyNodeStageWithProvenance($n, $cfg);
+            $stageKey = $prov['stage'];
             if ($stageKey === null || ! isset($stages[$stageKey])) {
                 continue;
             }
             // 2.4: Missing node status must default to `unknown`, never `healthy`
             $nStatus = strtolower(trim((string) ($n['status'] ?? 'unknown'))) ?: 'unknown';
             $detail = self::formatStageDetail($n, $nStatus);
-            $stages[$stageKey] = self::mergeStage($stages[$stageKey], $nStatus, $detail);
+            $stages[$stageKey] = self::mergeStage($stages[$stageKey], $nStatus, $detail, $prov['source'], $prov['confidence']);
         }
 
         // 2. Also evaluate raw MTR hops if L3 nodes weren't populated via L2 correlator
@@ -264,6 +265,8 @@ final class ResponsibilityDetector
             'stages' => array_values($stages),
             'lan_assessment' => $lanAssessment,
             'recommended_team' => $recTeam,
+            'classification_source' => $firstFaultStage['classification_source'] ?? 'mtr_destination',
+            'classification_confidence' => $firstFaultStage['classification_confidence'] ?? ($evidenceSufficient ? 'high' : 'low'),
             'escalation_required' => $evidenceSufficient,
             'evidence_sufficient' => $evidenceSufficient,
             'severity' => $sev,
@@ -272,19 +275,11 @@ final class ResponsibilityDetector
     }
 
     /**
-     * 7-tier ownership classification priority:
-     *   1. Explicit administrator-defined device ownership (`device_ownership`)
-     *   2. LibreNMS device group (`lan_groups`, `firewall_groups`, `wan_groups`)
-     *   3. Nautobot / device role (`access`, `distribution`, `core`, `firewall`, `wan`)
-     *   4. Configured interface ownership (`wan_handoff_interfaces`)
-     *   5. IP prefix classification (`prefix_classification` / `lan_cidrs` / `wan_cidrs`)
-     *   6. Hostname pattern (fallback only)
-     *   7. null (Unknown — never blindly defaulting unidentified L3 nodes to `wan_edge`)
-     *
      * @param array<string, mixed> $node
      * @param array<string, mixed> $cfg
+     * @return array{stage: ?string, source: string, confidence: string}
      */
-    private static function classifyNodeStage(array $node, array $cfg): ?string
+    private static function classifyNodeStageWithProvenance(array $node, array $cfg): array
     {
         $validStages = ['access', 'distribution', 'core', 'firewall', 'wan_edge'];
 
@@ -293,44 +288,48 @@ final class ResponsibilityDetector
         $devId = isset($node['device_id']) && is_numeric($node['device_id']) ? (string) $node['device_id'] : '';
         $titleRaw = trim((string) ($node['title'] ?? ''));
         if ($devId !== '' && isset($ownership[$devId]) && in_array($ownership[$devId], $validStages, true)) {
-            return (string) $ownership[$devId];
+            return ['stage' => (string) $ownership[$devId], 'source' => 'explicit_device_ownership', 'confidence' => 'high'];
         }
         if ($titleRaw !== '' && isset($ownership[$titleRaw]) && in_array($ownership[$titleRaw], $validStages, true)) {
-            return (string) $ownership[$titleRaw];
+            return ['stage' => (string) $ownership[$titleRaw], 'source' => 'explicit_device_ownership', 'confidence' => 'high'];
         }
 
         // 2. LibreNMS device group membership
         $devGroups = array_map(static fn ($g): string => strtolower(trim((string) $g)), (array) ($node['device_groups'] ?? []));
         if ($devGroups !== []) {
             if (self::intersectsGroups($devGroups, (array) ($cfg['firewall_groups'] ?? []))) {
-                return 'firewall';
+                return ['stage' => 'firewall', 'source' => 'librenms_device_group', 'confidence' => 'high'];
             }
             if (self::intersectsGroups($devGroups, (array) ($cfg['wan_groups'] ?? []))) {
-                return 'wan_edge';
+                return ['stage' => 'wan_edge', 'source' => 'librenms_device_group', 'confidence' => 'high'];
             }
             if (self::intersectsGroups($devGroups, (array) ($cfg['lan_groups'] ?? []))) {
                 $role = strtolower((string) ($node['role'] ?? ''));
 
-                return in_array($role, ['access', 'distribution', 'core'], true) ? $role : 'core';
+                return [
+                    'stage' => in_array($role, ['access', 'distribution', 'core'], true) ? $role : 'core',
+                    'source' => 'librenms_device_group',
+                    'confidence' => 'high',
+                ];
             }
         }
 
         // 3. Nautobot / device role
         $role = strtolower((string) ($node['nautobot_role'] ?? ($node['role'] ?? '')));
         if (in_array($role, ['access', 'distribution', 'core'], true)) {
-            return $role;
+            return ['stage' => $role, 'source' => ! empty($node['nautobot_role']) ? 'nautobot_role' : 'device_role', 'confidence' => 'high'];
         }
         if ($role === 'firewall') {
-            return 'firewall';
+            return ['stage' => 'firewall', 'source' => ! empty($node['nautobot_role']) ? 'nautobot_role' : 'device_role', 'confidence' => 'high'];
         }
         if ($role === 'wan' || $role === 'wan_edge') {
-            return 'wan_edge';
+            return ['stage' => 'wan_edge', 'source' => ! empty($node['nautobot_role']) ? 'nautobot_role' : 'device_role', 'confidence' => 'high'];
         }
 
         // 4. Configured handoff interface ownership
         $iface = strtolower((string) ($node['uplink_interface'] ?? ($node['interface'] ?? '')));
         if ($iface !== '' && self::matchesAnyPattern($iface, (array) ($cfg['wan_handoff_interfaces'] ?? []))) {
-            return 'wan_edge';
+            return ['stage' => 'wan_edge', 'source' => 'handoff_interface', 'confidence' => 'medium'];
         }
 
         // 5. IP prefix classification (Nautobot/custom prefix_classification or configured CIDRs)
@@ -338,33 +337,42 @@ final class ResponsibilityDetector
         $ip = (string) ($node['ip'] ?? '');
         if ($pfxLabel !== '') {
             if (str_contains($pfxLabel, 'wan') || str_contains($pfxLabel, 'transit')) {
-                return 'wan_edge';
+                return ['stage' => 'wan_edge', 'source' => 'ip_prefix_classification', 'confidence' => 'medium'];
             }
             if (str_contains($pfxLabel, 'lan') || str_contains($pfxLabel, 'ot') || str_contains($pfxLabel, 'datacenter') || str_contains($pfxLabel, 'management')) {
-                return 'core';
+                return ['stage' => 'core', 'source' => 'ip_prefix_classification', 'confidence' => 'medium'];
             }
         }
         if (self::ipInCidrs($ip, (array) ($cfg['wan_cidrs'] ?? []))) {
-            return 'wan_edge';
+            return ['stage' => 'wan_edge', 'source' => 'ip_prefix_classification', 'confidence' => 'medium'];
         }
         if (self::ipInCidrs($ip, (array) ($cfg['lan_cidrs'] ?? []))) {
-            return 'core';
+            return ['stage' => 'core', 'source' => 'ip_prefix_classification', 'confidence' => 'medium'];
         }
 
         // 6. Hostname pattern (fallback only)
         $text = strtolower($titleRaw.' '.(string) ($node['subtitle'] ?? ''));
         if (self::matchesAnyPattern($text, (array) ($cfg['firewall_host_patterns'] ?? []))) {
-            return 'firewall';
+            return ['stage' => 'firewall', 'source' => 'hostname_pattern', 'confidence' => 'low'];
         }
         if (self::matchesAnyPattern($text, (array) ($cfg['wan_host_patterns'] ?? []))) {
-            return 'wan_edge';
+            return ['stage' => 'wan_edge', 'source' => 'hostname_pattern', 'confidence' => 'low'];
         }
         if (self::matchesAnyPattern($text, (array) ($cfg['lan_host_patterns'] ?? []))) {
-            return 'core';
+            return ['stage' => 'core', 'source' => 'hostname_pattern', 'confidence' => 'low'];
         }
 
-        // 7. Unknown (never blindly assign unidentified L3 nodes to wan_edge)
-        return null;
+        // 7. Unknown
+        return ['stage' => null, 'source' => 'unknown', 'confidence' => 'none'];
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $cfg
+     */
+    private static function classifyNodeStage(array $node, array $cfg): ?string
+    {
+        return self::classifyNodeStageWithProvenance($node, $cfg)['stage'];
     }
 
     /**
@@ -424,12 +432,18 @@ final class ResponsibilityDetector
      * @param array{key: string, label: string, status: string, detail: string, team: string} $current
      * @return array{key: string, label: string, status: string, detail: string, team: string}
      */
-    private static function mergeStage(array $current, string $newStatus, string $newDetail): array
+    private static function mergeStage(array $current, string $newStatus, string $newDetail, ?string $source = null, ?string $confidence = null): array
     {
         $rank = ['unknown' => 0, 'not_observed' => 0, 'not_applicable' => 0, 'healthy' => 1, 'warning' => 2, 'degraded' => 3];
         if (($rank[$newStatus] ?? 0) >= ($rank[$current['status']] ?? 0)) {
             $current['status'] = $newStatus;
             $current['detail'] = $newDetail;
+            if ($source !== null) {
+                $current['classification_source'] = $source;
+            }
+            if ($confidence !== null) {
+                $current['classification_confidence'] = $confidence;
+            }
         }
 
         return $current;

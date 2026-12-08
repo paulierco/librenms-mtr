@@ -38,7 +38,7 @@ final class LibreNmsMetricsCorrelator
         try {
             $device = DB::table('devices')
                 ->where('device_id', $deviceId)
-                ->first(['device_id', 'hostname', 'uptime', 'status', 'os', 'sysName']);
+                ->first(['device_id', 'hostname', 'uptime', 'status', 'os', 'sysName', 'last_polled']);
             if ($device === null) {
                 return null;
             }
@@ -181,6 +181,7 @@ final class LibreNmsMetricsCorrelator
                 'active_alerts' => $alerts,
                 'recent_events' => $events,
                 'telemetry_status' => $telemetry->toArray(),
+                'source_measurement_at' => ! empty($device->last_polled) ? (string) $device->last_polled : null,
                 'collected_at' => gmdate('c'),
             ];
 

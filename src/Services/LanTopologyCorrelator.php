@@ -171,10 +171,10 @@ final class LanTopologyCorrelator
 
             $allDeviceIds = array_keys($visited);
             if ($allDeviceIds !== []) {
-                // 4. Devices metadata
+                // 4. Devices metadata (including location_id and last_polled source measurement timestamp)
                 $devRows = DB::table('devices')
                     ->whereIn('device_id', $allDeviceIds)
-                    ->get(['device_id', 'hostname', 'sysName', 'os', 'hardware', 'type']);
+                    ->get(['device_id', 'hostname', 'sysName', 'os', 'hardware', 'type', 'location_id', 'last_polled']);
                 foreach ($devRows as $d) {
                     $context['devices'][(int) $d->device_id] = [
                         'device_id' => (int) $d->device_id,
@@ -183,7 +183,27 @@ final class LanTopologyCorrelator
                         'os' => (string) ($d->os ?? ''),
                         'hardware' => (string) ($d->hardware ?? ''),
                         'type' => (string) ($d->type ?? 'network'),
+                        'location_id' => isset($d->location_id) && is_numeric($d->location_id) ? (int) $d->location_id : null,
+                        'last_polled' => (string) ($d->last_polled ?? ''),
+                        'device_groups' => [],
                     ];
+                }
+
+                // 4b. Populate LibreNMS device groups so ResponsibilityDetector tier-2 group ownership works end-to-end
+                try {
+                    $dgRows = DB::table('device_group_device as dgd')
+                        ->join('device_groups as dg', 'dg.id', '=', 'dgd.device_group_id')
+                        ->whereIn('dgd.device_id', $allDeviceIds)
+                        ->get(['dgd.device_id', 'dg.name']);
+                    foreach ($dgRows as $dg) {
+                        $did = (int) $dg->device_id;
+                        $gname = trim((string) ($dg->name ?? ''));
+                        if ($gname !== '' && isset($context['devices'][$did])) {
+                            $context['devices'][$did]['device_groups'][] = $gname;
+                        }
+                    }
+                } catch (Throwable $e) {
+                    $telemetry->recordFailure('device_groups', 'LibreNMS device group memberships could not be retrieved', $e);
                 }
 
                 // 5. Relevant ports (FDB + ARP + LLDP/CDP endpoints)
@@ -463,9 +483,17 @@ final class LanTopologyCorrelator
         $arpGatewayDeviceId = $selectedArp !== null ? (int) ($selectedArp['device_id'] ?? 0) : 0;
         $arpVlanHint = $selectedArp !== null && isset($selectedArp['vlan_id']) ? (int) $selectedArp['vlan_id'] : 0;
 
-        // Locate access switch from FDB strictly bound to the selected endpoint MAC (never cross-contaminate MACs)
-        // Prefer: (1) non-uplink port (physical & LACP-aware), (2) non-LAG physical access port, (3) matching ARP VLAN hint
-        $accessEntry = null;
+        // 2.6: Locate access switch from FDB strictly bound to the selected endpoint MAC,
+        // prioritizing: (1) VLAN consistency (+150), (2) non-uplink port (+100), (3) site/location consistency (+80),
+        // (4) non-LAG physical port (+20). Explicitly detect ambiguity when multiple switches tie at top score.
+        $expectedLocationId = null;
+        if ($arpGatewayDeviceId > 0 && isset($devices[$arpGatewayDeviceId]['location_id'])) {
+            $expectedLocationId = $devices[$arpGatewayDeviceId]['location_id'];
+        } elseif (isset($trace['device_id']) && isset($devices[(int) $trace['device_id']]['location_id'])) {
+            $expectedLocationId = $devices[(int) $trace['device_id']]['location_id'];
+        }
+
+        $scoredCandidates = [];
         $bestFdbScore = -1;
         foreach ($fdb as $f) {
             $fMac = self::normalizeMac((string) ($f['mac_address'] ?? ''));
@@ -473,26 +501,54 @@ final class LanTopologyCorrelator
                 continue;
             }
             $pid = (int) ($f['port_id'] ?? 0);
+            $fDevId = (int) ($f['device_id'] ?? 0);
             $isUplink = $pid > 0 && isset($uplinkPortIds[$pid]);
             $isLag = $pid > 0 && (isset($lagToMembers[$pid]) || str_contains(strtolower((string) ($ports[$pid]['ifType'] ?? '')), 'lag'));
             $fVlan = (int) ($f['vlan_id'] ?? 0);
+            $fLocId = isset($devices[$fDevId]['location_id']) ? $devices[$fDevId]['location_id'] : null;
 
             $score = 0;
+            if ($arpVlanHint > 0 && $fVlan === $arpVlanHint) {
+                $score += 150;
+            }
             if (! $isUplink) {
                 $score += 100;
+            }
+            if ($expectedLocationId !== null && $fLocId !== null && (int) $fLocId === (int) $expectedLocationId) {
+                $score += 80;
             }
             if (! $isLag) {
                 $score += 20;
             }
-            if ($arpVlanHint > 0 && $fVlan === $arpVlanHint) {
-                $score += 15;
-            }
+
+            $f['_is_uplink'] = $isUplink;
+            $f['_score'] = $score;
+            $scoredCandidates[] = $f;
             if ($score > $bestFdbScore) {
                 $bestFdbScore = $score;
-                $accessEntry = $f;
-                $accessEntry['_is_uplink'] = $isUplink;
             }
         }
+
+        $topCandidates = array_values(array_filter(
+            $scoredCandidates,
+            static fn (array $c): bool => (int) $c['_score'] === $bestFdbScore && $bestFdbScore >= 0
+        ));
+        $distinctTopDevices = array_values(array_unique(array_map(static fn (array $c): int => (int) ($c['device_id'] ?? 0), $topCandidates)));
+        $accessSwitchAmbiguous = count($distinctTopDevices) > 1;
+        $accessEntry = $topCandidates[0] ?? null;
+        $accessCandidates = array_map(static function (array $c) use ($devices, $ports): array {
+            $cdid = (int) ($c['device_id'] ?? 0);
+            $cpid = (int) ($c['port_id'] ?? 0);
+
+            return [
+                'device_id' => $cdid,
+                'hostname' => (string) ($devices[$cdid]['hostname'] ?? "Device #{$cdid}"),
+                'port_id' => $cpid,
+                'interface' => (string) ($ports[$cpid]['ifName'] ?? ''),
+                'vlan_id' => (int) ($c['vlan_id'] ?? 0),
+                'score' => (int) ($c['_score'] ?? 0),
+            ];
+        }, $topCandidates);
 
         $vlanNumber = null;
         $vlanName = '';
@@ -709,6 +765,8 @@ final class LanTopologyCorrelator
                 'mapping_confidence' => 'inferred',
                 'discovery_protocol' => strtoupper((string) ($step['protocol'] ?? 'LLDP')),
                 'device_id' => $did,
+                'device_groups' => (array) ($dev['device_groups'] ?? []),
+                'source_measurement_at' => (string) ($dev['last_polled'] ?? ''),
                 'interface' => $evalPort['ifName'] ?? null,
                 'access_interface' => $accessPortInfo['ifName'] ?? null,
                 'uplink_interface' => $uplinkPortId > 0 && isset($ports[$uplinkPortId]) ? $ports[$uplinkPortId]['ifName'] : null,
@@ -787,6 +845,8 @@ final class LanTopologyCorrelator
                 'hop' => (int) ($h['hop'] ?? 0),
                 'ip' => $ip,
                 'device_id' => $did,
+                'device_groups' => ($did !== null && isset($devices[$did]['device_groups'])) ? (array) $devices[$did]['device_groups'] : (array) ($h['device_groups'] ?? []),
+                'prefix_classification' => (string) ($h['prefix_classification'] ?? ''),
             ];
         }
 
@@ -801,16 +861,28 @@ final class LanTopologyCorrelator
             $suspectedProblem = 'Suspected problem: '.$l3Issue;
         }
 
+        // 2.8: Capture newest LibreNMS source poll timestamp alongside snapshot capture timestamp
+        $sourceMeasurementAt = '';
+        foreach ($nodes as $nd) {
+            $sm = trim((string) ($nd['source_measurement_at'] ?? ''));
+            if ($sm !== '' && ($sourceMeasurementAt === '' || $sm > $sourceMeasurementAt)) {
+                $sourceMeasurementAt = $sm;
+            }
+        }
+
         return [
             'l2_available' => $l2NodesCount > 0,
             'l2_nodes_count' => $l2NodesCount,
             'partial_topology' => $partialTopology,
+            'access_switch_ambiguous' => $accessSwitchAmbiguous,
+            'access_candidates' => $accessCandidates,
             'vlan' => $vlanNumber,
             'vlan_name' => $vlanName,
             'endpoint_mac' => $endpointMac,
             'fault_layer' => $faultLayer,
             'suspected_problem' => $suspectedProblem,
             'inference_note' => self::L2_INFERENCE_NOTE,
+            'source_measurement_at' => $sourceMeasurementAt !== '' ? $sourceMeasurementAt : null,
             'nodes' => $nodes,
         ];
     }

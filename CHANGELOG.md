@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.9.4 — FDB Ambiguity Detection, End-to-End Group Provenance & Source Poll Timestamps (Audit 2.6 – 2.8)
+- **VLAN/Site-Consistent FDB Scoring & Ambiguity Detection (`LanTopologyCorrelator` — Audit 2.6):** Prioritizes VLAN consistency (`+150`) above non-uplink (`+100`) and site/location consistency (`+80`), and explicitly flags `access_switch_ambiguous: true` with all competing `access_candidates` when multiple switches tie at the top score.
+- **End-to-End LibreNMS Device Groups & Classification Provenance (`LanTopologyCorrelator` & `ResponsibilityDetector` — Audit 2.7):** Queries `device_group_device` / `device_groups` for all correlated nodes so tier-2 LibreNMS group ownership works end-to-end, and returns `classification_source` (e.g. `librenms_device_group`, `explicit_device_ownership`, `ip_prefix_classification`, `hostname_pattern`) and `classification_confidence` (`high`/`medium`/`low`).
+- **Dual Capture & Source Poll Timestamps (`LanTopologyCorrelator` & `LibreNmsMetricsCorrelator` — Audit 2.8):** Preserves both `telemetry_captured_at` (when the MTR snapshot ran) and `source_measurement_at` (`devices.last_polled` from LibreNMS) so engineers can see how fresh the switch counters were relative to the incident.
+
 ## 4.9.3 — Hostname Destination Verification & Binary IPv6 Comparison (Audit 2.5)
 - **Internal DNS Target Resolution (`MtrRunner::resolveTargetIp`):** Resolves hostname targets via the executing host's internal DNS (`requested_target` + `resolved_target`) and verifies the final responding hop against the resolved IP even on short traces (< max TTL), preventing false-healthy results when an intermediate router stops responding.
 - **Normalized Binary IPv6 Comparison (`MtrRunner::ipsEqual`):** Compares IPv4 and IPv6 addresses via `inet_pton()` so expanded and compressed IPv6 notations (e.g. `2001:0db8::0001` vs. `2001:db8::1`) match accurately.

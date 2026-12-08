@@ -1624,4 +1624,36 @@ ok(
     '2.5: compares IPv6 destinations using normalized binary addresses (inet_pton)'
 );
 
+// 2.6, 2.7, 2.8 (v4.9.4): VLAN/Site-consistent FDB scoring + ambiguity detection + provenance + source_measurement_at
+$ambigCtx = [
+    'arp' => [['device_id' => 300, 'port_id' => 3001, 'mac_address' => 'aa:bb:cc:dd:ee:01', 'ipv4_address' => '10.120.50.99', 'vlan_id' => 750]],
+    'fdb' => [
+        // Two equally credible non-uplink access switches on VLAN 750 in the same location -> must flag ambiguous!
+        ['device_id' => 101, 'port_id' => 1101, 'mac_address' => 'aa:bb:cc:dd:ee:01', 'vlan_id' => 750],
+        ['device_id' => 102, 'port_id' => 1201, 'mac_address' => 'aa:bb:cc:dd:ee:01', 'vlan_id' => 750],
+    ],
+    'ports' => [
+        1101 => ['port_id' => 1101, 'device_id' => 101, 'ifName' => '1/1/1', 'ifOperStatus' => 'up'],
+        1201 => ['port_id' => 1201, 'device_id' => 102, 'ifName' => '1/1/1', 'ifOperStatus' => 'up'],
+    ],
+    'devices' => [
+        101 => ['device_id' => 101, 'hostname' => 'sw-a', 'location_id' => 5, 'last_polled' => '2026-12-08 10:00:00', 'device_groups' => ['Plant-LAN']],
+        102 => ['device_id' => 102, 'hostname' => 'sw-b', 'location_id' => 5, 'last_polled' => '2026-12-08 10:00:00', 'device_groups' => ['Plant-LAN']],
+        300 => ['device_id' => 300, 'hostname' => 'core-1', 'location_id' => 5],
+    ],
+];
+$ambigRes = LanTopologyCorrelator::buildCombinedPath(['target' => '10.120.50.99', 'hops' => []], $ambigCtx);
+ok(
+    $ambigRes['access_switch_ambiguous'] === true
+    && count($ambigRes['access_candidates']) === 2
+    && $ambigRes['source_measurement_at'] === '2026-12-08 10:00:00',
+    '2.6 & 2.8: detects ambiguous equally-credible access switches and preserves LibreNMS source_measurement_at timestamp'
+);
+
+ok(
+    $tierResp['classification_source'] === 'librenms_device_group'
+    && $tierResp['classification_confidence'] === 'high',
+    '2.7: emits classification_source (librenms_device_group) and classification_confidence (high) provenance'
+);
+
 echo "\nAll {$passed} unit assertions passed.\n";
