@@ -1690,4 +1690,111 @@ ok(
     '3.4: compares before-incident vs during-incident telemetry (loss, RTT, LACP, CRC, util, STP) and highlights all 6 worsened metrics'
 );
 
+// --- ResponsibilityDetector Accuracy Fixes (v4.10.3) ---
+// 1. Partial telemetry (only Core healthy, all other stages unknown) must return partial/unverified, NOT healthy/sufficient
+$coreOnlyResp = ResponsibilityDetector::evaluate(
+    ['summary' => [], 'hops' => []],
+    [
+        'nodes' => [
+            ['layer' => 'L2', 'role' => 'core', 'title' => 'LAN core', 'status' => 'healthy'],
+        ],
+    ]
+);
+ok(
+    $coreOnlyResp['severity'] === 'partial'
+    && $coreOnlyResp['evidence_sufficient'] === false
+    && $coreOnlyResp['escalation_required'] === false
+    && $coreOnlyResp['lan_assessment'] === 'partially_healthy'
+    && str_contains($coreOnlyResp['summary'], 'End-to-end health remains unverified'),
+    'v4.10.3 #1: classifies single healthy LAN core with unknown access/dist/boundary/destination as partial/unverified rather than healthy'
+);
+
+// 2. Differentiated unconfirmed destination classifications must NOT collapse into "Unreachable (100% loss)"
+$filteredResp = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'warning', 'path_completion' => 'destination_filtered', 'destination_reached' => false], 'hops' => []],
+    ['nodes' => [['layer' => 'L2', 'role' => 'core', 'title' => 'LAN core', 'status' => 'healthy']]]
+);
+$filteredRemote = array_values(array_filter($filteredResp['stages'], static fn (array $s): bool => $s['key'] === 'remote'))[0];
+$maxTtlResp = ResponsibilityDetector::evaluate(
+    ['summary' => ['status' => 'degraded', 'path_completion' => 'incomplete_max_ttl', 'destination_reached' => false], 'hops' => []],
+    ['nodes' => [['layer' => 'L2', 'role' => 'core', 'title' => 'LAN core', 'status' => 'healthy']]]
+);
+$maxTtlRemote = array_values(array_filter($maxTtlResp['stages'], static fn (array $s): bool => $s['key'] === 'remote'))[0];
+$unconfResp = ResponsibilityDetector::evaluate(
+    ['summary' => ['destination_reached' => false], 'hops' => []],
+    ['nodes' => [['layer' => 'L2', 'role' => 'core', 'title' => 'LAN core', 'status' => 'healthy']]]
+);
+$unconfRemote = array_values(array_filter($unconfResp['stages'], static fn (array $s): bool => $s['key'] === 'remote'))[0];
+ok(
+    $filteredRemote['status'] === 'warning'
+    && str_contains($filteredRemote['detail'], 'Destination filtered')
+    && ! str_contains($filteredRemote['detail'], '100% loss')
+    && $maxTtlRemote['status'] === 'degraded'
+    && str_contains($maxTtlRemote['detail'], 'max TTL')
+    && ! str_contains($maxTtlRemote['detail'], '100% loss')
+    && $unconfRemote['status'] === 'warning'
+    && str_contains($unconfRemote['detail'], 'Destination not confirmed')
+    && ! str_contains($unconfRemote['detail'], '100% loss'),
+    'v4.10.3 #2: preserves differentiated destination_filtered, incomplete_max_ttl, and unconfirmed states without asserting 100% loss'
+);
+
+// 3. Last observed hop must ONLY become destination evidence when its identity is confirmed
+$unconfirmedLastHopResp = ResponsibilityDetector::evaluate(
+    [
+        'target' => '10.90.0.1',
+        'summary' => [],
+        'hops' => [
+            ['hop' => 1, 'host' => 'lan-core', 'ip' => '10.10.0.1', 'is_timeout' => false, 'loss' => 0.0, 'avg' => 1.0],
+            ['hop' => 2, 'host' => 'transit-rtr', 'ip' => '10.20.0.1', 'is_timeout' => false, 'loss' => 0.0, 'avg' => 3.0],
+        ],
+    ],
+    ['nodes' => []]
+);
+$unconfLastRemote = array_values(array_filter($unconfirmedLastHopResp['stages'], static fn (array $s): bool => $s['key'] === 'remote'))[0];
+$confirmedLastHopResp = ResponsibilityDetector::evaluate(
+    [
+        'target' => '10.90.0.1',
+        'summary' => [],
+        'hops' => [
+            ['hop' => 1, 'host' => 'lan-core', 'ip' => '10.10.0.1', 'is_timeout' => false, 'loss' => 0.0, 'avg' => 1.0],
+            ['hop' => 2, 'host' => '10.90.0.1', 'ip' => '10.90.0.1', 'is_timeout' => false, 'loss' => 0.0, 'avg' => 12.0],
+        ],
+    ],
+    ['nodes' => []]
+);
+$confLastRemote = array_values(array_filter($confirmedLastHopResp['stages'], static fn (array $s): bool => $s['key'] === 'remote'))[0];
+ok(
+    $unconfLastRemote['status'] === 'unknown'
+    && $confLastRemote['status'] === 'healthy',
+    'v4.10.3 #3: ignores unconfirmed last-hop metrics for remote destination while accepting identity-confirmed destination hops'
+);
+
+// 4. Raw MTR hops must still be merged with provenance even when partial L2 nodes are present
+$mergedPartialResp = ResponsibilityDetector::evaluate(
+    [
+        'target' => '10.90.0.1',
+        'summary' => ['status' => 'degraded', 'end_to_end_loss' => 20.0, 'destination_reached' => true],
+        'hops' => [
+            ['hop' => 1, 'host' => 'fg-site-01', 'ip' => '10.10.0.254', 'is_timeout' => false, 'loss' => 20.0, 'forwarding_loss_pct' => 20.0, 'loss_classification' => 'loss_origin', 'avg' => 4.0],
+            ['hop' => 2, 'host' => '10.90.0.1', 'ip' => '10.90.0.1', 'is_timeout' => false, 'loss' => 20.0, 'avg' => 25.0],
+        ],
+    ],
+    [
+        'partial_topology' => true,
+        'nodes' => [
+            ['layer' => 'L2', 'role' => 'access', 'title' => 'Access switch', 'status' => 'healthy'],
+        ],
+    ]
+);
+$mergedAccess = array_values(array_filter($mergedPartialResp['stages'], static fn (array $s): bool => $s['key'] === 'access'))[0];
+$mergedFw = array_values(array_filter($mergedPartialResp['stages'], static fn (array $s): bool => $s['key'] === 'firewall'))[0];
+ok(
+    $mergedAccess['status'] === 'healthy'
+    && in_array('l2_topology', $mergedAccess['evidence_sources'] ?? [], true)
+    && $mergedFw['status'] === 'degraded'
+    && in_array('mtr_hop', $mergedFw['evidence_sources'] ?? [], true)
+    && $mergedPartialResp['recommended_team'] === 'Security / Firewall team',
+    'v4.10.3 #4: merges raw MTR hop evidence with partial L2 topology while preserving per-stage evidence provenance'
+);
+
 echo "\nAll {$passed} unit assertions passed.\n";

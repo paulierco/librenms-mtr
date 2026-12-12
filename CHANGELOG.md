@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.10.3
+
+### Responsibility Detection Diagnostic Accuracy
+- **Coverage calculated before every final classification** (`src/Services/ResponsibilityDetector.php`): Removed the overly confident early `healthy` return when only partial stages are observed without faults (e.g., only LAN core healthy with access, distribution, site boundary, and destination unknown). Now returns `severity: 'partial'`, `evidence_sufficient: false`, `lan_assessment`, and a clear partial-assessment summary explaining that end-to-end health remains unverified.
+- **Preserved differentiated destination classifications**: Stopped collapsing every `destination_reached === false` trace into `Unreachable (100% loss)`. Now preserves `destination_filtered` (`warning`), `incomplete_max_ttl` (`degraded`), `unreachable`, and unconfirmed/unresponsive destination states distinctly.
+- **Confirmed destination identity before using last-hop metrics**: Added `isLastHopConfirmedDestination()` so last-hop `loss` and `avg` are only used as remote-destination telemetry when the final hop's identity is confirmed via `destination_reached === true` or a normalized IP/hostname match against the requested/resolved target.
+- **Always merge raw MTR hop evidence with partial L2 topology**: Removed the `$nodes === []` gate on raw hop analysis so partial L2 topology never skips L3 hop evidence. Merged evidence per stage with `evidence_sources` (`l2_topology`, `l3_node`, `mtr_hop`, `mtr_summary`) and highest-confidence provenance retention.
+
 ## 4.10.2
 
 ### Schema Resilience Fix for `ports_fdb`
